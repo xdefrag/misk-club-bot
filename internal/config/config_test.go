@@ -100,6 +100,19 @@ func TestLoad(t *testing.T) {
 				assert.Equal(t, "debug", cfg.LogLevel)
 			},
 		},
+		{
+			name: "positive client ids are normalized for bot api",
+			env: map[string]string{
+				"MISK_ENV":           "test",
+				"TELEGRAM_BOT_TOKEN": "token",
+				"CLUB_CHAT_ID":       "5727124138",
+				"CLUB_CHANNEL_ID":    "6085585575",
+			},
+			check: func(t *testing.T, cfg *Config) {
+				assert.Equal(t, int64(-1005727124138), cfg.ClubChatID)
+				assert.Equal(t, int64(-1006085585575), cfg.ClubChannelID)
+			},
+		},
 	}
 
 	for _, tt := range tests {

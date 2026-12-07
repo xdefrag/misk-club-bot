@@ -62,10 +62,10 @@ func load(getenv func(string) string) (*Config, error) {
 	}
 
 	var err error
-	if cfg.ClubChatID, err = parseID(getenv("CLUB_CHAT_ID")); err != nil {
+	if cfg.ClubChatID, err = parseClubID(getenv("CLUB_CHAT_ID")); err != nil {
 		return nil, fmt.Errorf("CLUB_CHAT_ID: %w", err)
 	}
-	if cfg.ClubChannelID, err = parseID(getenv("CLUB_CHANNEL_ID")); err != nil {
+	if cfg.ClubChannelID, err = parseClubID(getenv("CLUB_CHANNEL_ID")); err != nil {
 		return nil, fmt.Errorf("CLUB_CHANNEL_ID: %w", err)
 	}
 
@@ -78,7 +78,10 @@ func load(getenv func(string) string) (*Config, error) {
 	return cfg, nil
 }
 
-func parseID(raw string) (int64, error) {
+// parseClubID принимает идентификатор в том виде, как его показывает клиент
+// Telegram. Для супергрупп и каналов клиент часто показывает положительный
+// внутренний ID, а Bot API требует отрицательный ID с префиксом -100.
+func parseClubID(raw string) (int64, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return 0, nil
@@ -86,6 +89,13 @@ func parseID(raw string) (int64, error) {
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil {
 		return 0, fmt.Errorf("invalid identifier %q", raw)
+	}
+	if id > 0 {
+		normalized, normalizeErr := strconv.ParseInt("-100"+strconv.FormatInt(id, 10), 10, 64)
+		if normalizeErr != nil {
+			return 0, fmt.Errorf("invalid identifier %q", raw)
+		}
+		return normalized, nil
 	}
 	return id, nil
 }
