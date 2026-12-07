@@ -129,6 +129,9 @@ func TestMeetingPageAndNotFound(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), "Тема встречи")
 	assert.Contains(t, rec.Body.String(), "Встреча "+texts.Date(start))
+	asset, err := st.CurrentPoster(context.Background(), m.ID)
+	require.NoError(t, err)
+	assert.Contains(t, rec.Body.String(), fmt.Sprintf("/media/posters/%d", asset.ID))
 
 	missing := request(t, handler, http.MethodGet, "/meetings/unknown")
 	assert.Equal(t, http.StatusNotFound, missing.Code)

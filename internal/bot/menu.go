@@ -156,7 +156,7 @@ func (s *Service) meetingButtons(ctx context.Context, meetingID int64, m store.M
 }
 
 func (s *Service) nextMeetingList(ctx context.Context, chatID int64) bool {
-	meetings, err := s.store.UpcomingMeetings(ctx, s.now().Unix())
+	meetings, err := s.store.UpcomingScheduled(ctx, s.now().Unix())
 	if err != nil {
 		s.failDB(ctx, "upcoming_meetings", err)
 		s.sendCommonError(ctx, chatID)

@@ -72,7 +72,7 @@ func runServe(ctx context.Context, _ *cli.Command) error {
 
 	textsService := texts.New(st)
 	if err := textsService.ValidateAll(ctx); err != nil {
-		logx.Fail(ctx, st, "template.render_failed", err, "template_key", "startup")
+		logx.Fail(ctx, st, "template.render_failed", err, "request_id", "app", "template_key", "startup")
 		return err
 	}
 
@@ -88,12 +88,12 @@ func runServe(ctx context.Context, _ *cli.Command) error {
 
 	botUsername, err := tg.GetMe(ctx)
 	if err != nil {
-		logx.Fail(ctx, st, "telegram.request_failed", err, "operation", "get_me")
+		logx.Fail(ctx, st, "telegram.request_failed", err, "request_id", "app", "operation", "get_me")
 		return err
 	}
 
 	if err := botService.ProcessPending(ctx); err != nil {
-		logx.Fail(ctx, st, "database.request_failed", err, "operation", "process_pending")
+		logx.Fail(ctx, st, "database.request_failed", err, "request_id", "app", "operation", "process_pending")
 	}
 
 	siteServer, err := site.New(st, textsService, site.Options{
@@ -138,7 +138,7 @@ func runServe(ctx context.Context, _ *cli.Command) error {
 	case <-ctx.Done():
 	case err := <-serverErr:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logx.Fail(ctx, st, "http.server_failed", err)
+			logx.Fail(ctx, st, "http.server_failed", err, "request_id", "app")
 			stop()
 		}
 	}
@@ -146,7 +146,7 @@ func runServe(ctx context.Context, _ *cli.Command) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {
-		logx.Fail(shutdownCtx, st, "http.server_shutdown_failed", err)
+		logx.Fail(shutdownCtx, st, "http.server_shutdown_failed", err, "request_id", "app")
 	}
 	wg.Wait()
 

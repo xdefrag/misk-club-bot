@@ -145,6 +145,14 @@ func (s *Store) UpcomingMeetings(ctx context.Context, now int64) ([]Meeting, err
 	return list, err
 }
 
+// UpcomingScheduled возвращает все предстоящие встречи, включая встречи без публикации.
+func (s *Store) UpcomingScheduled(ctx context.Context, now int64) ([]Meeting, error) {
+	var list []Meeting
+	err := s.db.SelectContext(ctx, &list,
+		"SELECT "+meetingCols+" FROM meeting WHERE status = 'scheduled' AND starts_at > ? ORDER BY starts_at ASC", now)
+	return list, err
+}
+
 // VisibleMeetings возвращает все видимые встречи от новых к старым.
 func (s *Store) VisibleMeetings(ctx context.Context) ([]Meeting, error) {
 	var list []Meeting

@@ -346,6 +346,37 @@ func TestCancelDeleteAndRepublish(t *testing.T) {
 	assert.Len(t, fake.photos, 2)
 }
 
+func TestNextMeetingShowsUnpublishedMeeting(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	start := time.Now().Add(2 * time.Hour)
+	_, err := st.CreateMeeting(ctx, store.Meeting{
+		Slug:      "unpublished",
+		StartsAt:  start.Unix(),
+		LocalDate: start.Format("2006-01-02"),
+		LocalTime: start.Format("15:04"),
+		TZ:        "Europe/Belgrade",
+		Status:    "scheduled",
+		Source:    "created",
+	}, nil, store.PosterAsset{Source: "placeholder", MimeType: "image/png", Data: []byte("png")},
+		store.AuditEntry{Action: "meeting.created", ActorType: "admin", ActorTGID: 100, ActorName: "Админ"})
+	require.NoError(t, err)
+
+	fake.send(service, 100, "Ближайшая встреча")
+	last := fake.lastText()
+	assert.Contains(t, last.text, "Публикация: нет")
+	require.NotNil(t, last.markup.Inline)
+	found := false
+	for _, row := range last.markup.Inline.Rows {
+		for _, button := range row {
+			if button.Text == "Опубликовать анонс" {
+				found = true
+			}
+		}
+	}
+	assert.True(t, found)
+}
+
 func TestAdminCheckErrorShowsCommonError(t *testing.T) {
 	_, fake, service := newService(t)
 	fake.adminErr = errors.New("forbidden")

@@ -194,6 +194,9 @@ func (s *Server) meeting(w http.ResponseWriter, r *http.Request) {
 		TopicsHeading: topicsHeading.Text,
 		BackText:      "На главную",
 	}
+	if view.HasPoster {
+		page.OGImage = s.canonical(fmt.Sprintf("/media/posters/%d", view.PosterID))
+	}
 	if !view.Past && !view.Cancelled {
 		page.JSONLD = s.eventJSONLD(view, now)
 	}
