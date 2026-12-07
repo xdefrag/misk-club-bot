@@ -35,7 +35,7 @@ func newSite(t *testing.T, env string) (*store.Store, *texts.Texts, http.Handler
 func seedMeeting(t *testing.T, st *store.Store, tx *texts.Texts, slug string, start time.Time, source string, publish bool, topics []string) store.Meeting {
 	t.Helper()
 	ctx := context.Background()
-	image, err := poster.Placeholder("Институт Мискатоник", texts.Clock(start))
+	image, err := poster.Generate(start)
 	require.NoError(t, err)
 	m, err := st.CreateMeeting(ctx, store.Meeting{
 		Slug:      slug,

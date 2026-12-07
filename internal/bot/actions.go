@@ -44,14 +44,9 @@ func (s *Service) createMeeting(ctx context.Context, user models.User, raw strin
 		return nil
 	}
 	loc := texts.Location()
-	clubName, err := s.setting(ctx, "club.name", "Институт Мискатоник")
+	image, err := poster.Generate(start)
 	if err != nil {
-		s.sendCommonError(ctx, user.ID)
-		return err
-	}
-	image, err := poster.Placeholder(clubName, texts.Clock(start))
-	if err != nil {
-		s.failDB(ctx, "poster_placeholder", err)
+		s.failDB(ctx, "poster_generate", err)
 		s.sendCommonError(ctx, user.ID)
 		return nil
 	}
