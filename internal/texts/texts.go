@@ -117,9 +117,9 @@ func TopicsList(topics []string) string {
 		if i > 0 {
 			b.WriteByte('\n')
 		}
-		bullet := "🟡"
+		bullet := "●"
 		if i%2 == 1 {
-			bullet = "⚪️"
+			bullet = "○"
 		}
 		fmt.Fprintf(&b, "%s %s", bullet, topic)
 	}
