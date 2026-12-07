@@ -62,6 +62,7 @@ func TestLoggerWritesJSONWithRequestIDAndSource(t *testing.T) {
 		assert.NotEmpty(t, source["line"])
 		if i == 2 {
 			assert.Equal(t, "tg-1", record["request_id"])
+			assert.Contains(t, source["file"], "logx_test.go")
 		}
 	}
 }
@@ -83,6 +84,9 @@ func TestFailWritesErrorEntry(t *testing.T) {
 	assert.Equal(t, "telegram.request_failed", record["msg"])
 	assert.Equal(t, float64(7), record["error_id"])
 	assert.Equal(t, "tg-2", record["request_id"])
+	source, ok := record["source"].(map[string]any)
+	require.True(t, ok)
+	assert.Contains(t, source["file"], "logx_test.go")
 }
 
 type fakeStore struct {
