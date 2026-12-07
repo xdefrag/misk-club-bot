@@ -1,0 +1,152 @@
+package store
+
+import "database/sql"
+
+// ClubUser — пользователь, замеченный ботом.
+type ClubUser struct {
+	TGID      int64  `db:"tg_id"`
+	Username  string `db:"username"`
+	FirstName string `db:"first_name"`
+	LastName  string `db:"last_name"`
+	SeenAt    int64  `db:"seen_at"`
+}
+
+// MembershipObservation — наблюдение членства в чате или канале.
+type MembershipObservation struct {
+	ID         int64  `db:"id"`
+	UserID     int64  `db:"user_id"`
+	Resource   string `db:"resource"`
+	State      string `db:"state"`
+	Source     string `db:"source"`
+	ObservedAt int64  `db:"observed_at"`
+}
+
+// Meeting — встреча клуба.
+type Meeting struct {
+	ID        int64  `db:"id"`
+	Slug      string `db:"slug"`
+	StartsAt  int64  `db:"starts_at"`
+	LocalDate string `db:"local_date"`
+	LocalTime string `db:"local_time"`
+	TZ        string `db:"tz"`
+	Place     string `db:"place"`
+	Status    string `db:"status"`
+	Source    string `db:"source"`
+	CreatedAt int64  `db:"created_at"`
+	UpdatedAt int64  `db:"updated_at"`
+}
+
+// MeetingTopic — тема встречи.
+type MeetingTopic struct {
+	ID        int64         `db:"id"`
+	MeetingID int64         `db:"meeting_id"`
+	Position  int64         `db:"position"`
+	Text      string        `db:"text"`
+	DeletedAt sql.NullInt64 `db:"deleted_at"`
+}
+
+// PosterAsset — афиша встречи.
+type PosterAsset struct {
+	ID        int64  `db:"id"`
+	MeetingID int64  `db:"meeting_id"`
+	Source    string `db:"source"`
+	MimeType  string `db:"mime_type"`
+	Data      []byte `db:"data"`
+	TGFileID  string `db:"tg_file_id"`
+	IsCurrent int64  `db:"is_current"`
+	CreatedAt int64  `db:"created_at"`
+}
+
+// ChannelPublication — сообщение анонса в канале.
+type ChannelPublication struct {
+	ID                int64         `db:"id"`
+	MeetingID         int64         `db:"meeting_id"`
+	TGChatID          int64         `db:"tg_chat_id"`
+	TGMessageID       int64         `db:"tg_message_id"`
+	State             string        `db:"state"`
+	TemplateKey       string        `db:"template_key"`
+	TemplateVersionID int64         `db:"template_version_id"`
+	Caption           string        `db:"caption"`
+	PosterID          int64         `db:"poster_id"`
+	PublishedAt       int64         `db:"published_at"`
+	UpdatedAt         int64         `db:"updated_at"`
+	DeletedAt         sql.NullInt64 `db:"deleted_at"`
+}
+
+// Template — описание шаблона.
+type Template struct {
+	Key         string `db:"key"`
+	AllowedVars string `db:"allowed_vars"`
+	Description string `db:"description"`
+}
+
+// TemplateVersion — версия текста шаблона.
+type TemplateVersion struct {
+	ID          int64  `db:"id"`
+	TemplateKey string `db:"template_key"`
+	Version     int64  `db:"version"`
+	Text        string `db:"text"`
+	Author      string `db:"author"`
+	CreatedAt   int64  `db:"created_at"`
+	IsActive    int64  `db:"is_active"`
+}
+
+// Setting — текущее значение настройки.
+type Setting struct {
+	Key       string `db:"key"`
+	Value     string `db:"value"`
+	UpdatedAt int64  `db:"updated_at"`
+}
+
+// AuditEntry — запись журнала действий.
+type AuditEntry struct {
+	ID         int64  `db:"id"`
+	At         int64  `db:"at"`
+	Action     string `db:"action"`
+	EntityType string `db:"entity_type"`
+	EntityID   int64  `db:"entity_id"`
+	ActorType  string `db:"actor_type"`
+	ActorTGID  int64  `db:"actor_tg_id"`
+	ActorName  string `db:"actor_name"`
+	Details    string `db:"details"`
+}
+
+// ErrorEntry — запись журнала ошибок.
+type ErrorEntry struct {
+	ID        int64  `db:"id"`
+	At        int64  `db:"at"`
+	Operation string `db:"operation"`
+	Message   string `db:"message"`
+	Context   string `db:"context"`
+}
+
+// InboundUpdate — входящее обновление Telegram.
+type InboundUpdate struct {
+	UpdateID   int64         `db:"update_id"`
+	ReceivedAt int64         `db:"received_at"`
+	Type       string        `db:"type"`
+	Payload    []byte        `db:"payload"`
+	Status     string        `db:"status"`
+	Attempts   int64         `db:"attempts"`
+	ErrorID    sql.NullInt64 `db:"error_id"`
+}
+
+// DialogState — состояние диалога администратора.
+type DialogState struct {
+	UserTGID  int64  `db:"user_tg_id"`
+	Flow      string `db:"flow"`
+	Step      string `db:"step"`
+	MeetingID int64  `db:"meeting_id"`
+	UpdatedAt int64  `db:"updated_at"`
+}
+
+const (
+	meetingCols = "id, slug, starts_at, local_date, local_time, tz, place, status, source, created_at, updated_at"
+	topicCols   = "id, meeting_id, position, text, deleted_at"
+	posterCols  = "id, meeting_id, source, mime_type, data, tg_file_id, is_current, created_at"
+	pubCols     = "id, meeting_id, tg_chat_id, tg_message_id, state, template_key, template_version_id, caption, poster_id, published_at, updated_at, deleted_at"
+	tmplCols    = "id, template_key, version, text, author, created_at, is_active"
+	auditCols   = "id, at, action, entity_type, entity_id, actor_type, actor_tg_id, actor_name, details"
+	updateCols  = "update_id, received_at, type, payload, status, attempts, error_id"
+	dialogCols  = "user_tg_id, flow, step, meeting_id, updated_at"
+)

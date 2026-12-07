@@ -1,0 +1,384 @@
+package bot_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-telegram/bot/models"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	botpkg "misk-club-bot/internal/bot"
+	"misk-club-bot/internal/store"
+	"misk-club-bot/internal/telegram"
+	"misk-club-bot/internal/texts"
+)
+
+type sentText struct {
+	chatID int64
+	text   string
+	markup telegram.Markup
+}
+
+type sentPhoto struct {
+	chatID  int64
+	photo   telegram.Photo
+	caption string
+}
+
+type captionEdit struct {
+	chatID    int64
+	messageID int64
+	caption   string
+}
+
+type mediaEdit struct {
+	chatID    int64
+	messageID int64
+	photo     telegram.Photo
+	caption   string
+}
+
+type deletedMessage struct {
+	chatID    int64
+	messageID int64
+}
+
+type fakeTelegram struct {
+	admins     map[int64][]int64
+	adminErr   error
+	texts      []sentText
+	photos     []sentPhoto
+	captions   []captionEdit
+	medias     []mediaEdit
+	deleted    []deletedMessage
+	answered   int
+	nextID     int64
+	nextUpdate int64
+}
+
+func (f *fakeTelegram) SendMessage(_ context.Context, chatID int64, text string, markup telegram.Markup) (telegram.SentMessage, error) {
+	f.nextID++
+	f.texts = append(f.texts, sentText{chatID: chatID, text: text, markup: markup})
+	return telegram.SentMessage{ID: f.nextID}, nil
+}
+
+func (f *fakeTelegram) SendPhoto(_ context.Context, chatID int64, photo telegram.Photo, caption string) (telegram.SentMessage, error) {
+	f.nextID++
+	f.photos = append(f.photos, sentPhoto{chatID: chatID, photo: photo, caption: caption})
+	return telegram.SentMessage{ID: f.nextID, FileID: fmt.Sprintf("file-%d", f.nextID)}, nil
+}
+
+func (f *fakeTelegram) EditMessageText(_ context.Context, _ int64, _ int64, _ string, _ telegram.Markup) error {
+	return nil
+}
+
+func (f *fakeTelegram) EditMessageCaption(_ context.Context, chatID, messageID int64, caption string) error {
+	f.captions = append(f.captions, captionEdit{chatID: chatID, messageID: messageID, caption: caption})
+	return nil
+}
+
+func (f *fakeTelegram) EditMessageMedia(_ context.Context, chatID, messageID int64, photo telegram.Photo, caption string) error {
+	f.medias = append(f.medias, mediaEdit{chatID: chatID, messageID: messageID, photo: photo, caption: caption})
+	return nil
+}
+
+func (f *fakeTelegram) DeleteMessage(_ context.Context, chatID, messageID int64) error {
+	f.deleted = append(f.deleted, deletedMessage{chatID: chatID, messageID: messageID})
+	return nil
+}
+
+func (f *fakeTelegram) AnswerCallbackQuery(_ context.Context, _ string) error {
+	f.answered++
+	return nil
+}
+
+func (f *fakeTelegram) GetChatAdministrators(_ context.Context, chatID int64) ([]int64, error) {
+	if f.adminErr != nil {
+		return nil, f.adminErr
+	}
+	return f.admins[chatID], nil
+}
+
+func (f *fakeTelegram) DownloadFile(_ context.Context, _ string) ([]byte, error) {
+	return []byte("jpegdata"), nil
+}
+
+func newService(t *testing.T) (*store.Store, *fakeTelegram, *botpkg.Service) {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.Open(ctx, t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	fake := &fakeTelegram{
+		admins: map[int64][]int64{-100: {100}, -200: {100}},
+	}
+	service := botpkg.New(st, texts.New(st), fake, -100, -200)
+	return st, fake, service
+}
+
+func (f *fakeTelegram) messageUpdate(userID int64, text string) *models.Update {
+	f.nextUpdate++
+	return &models.Update{
+		ID: f.nextUpdate,
+		Message: &models.Message{
+			ID:   int(f.nextUpdate),
+			From: &models.User{ID: userID, FirstName: "Админ"},
+			Chat: models.Chat{ID: userID, Type: models.ChatTypePrivate},
+			Text: text,
+		},
+	}
+}
+
+func (f *fakeTelegram) photoUpdate(userID int64) *models.Update {
+	f.nextUpdate++
+	return &models.Update{
+		ID: f.nextUpdate,
+		Message: &models.Message{
+			ID:   int(f.nextUpdate),
+			From: &models.User{ID: userID, FirstName: "Админ"},
+			Chat: models.Chat{ID: userID, Type: models.ChatTypePrivate},
+			Photo: []models.PhotoSize{
+				{FileID: "small", Width: 10, Height: 10},
+				{FileID: "big", Width: 100, Height: 100},
+			},
+		},
+	}
+}
+
+func (f *fakeTelegram) callbackUpdate(userID int64, data string) *models.Update {
+	f.nextUpdate++
+	return &models.Update{
+		ID: f.nextUpdate,
+		CallbackQuery: &models.CallbackQuery{
+			ID:   fmt.Sprintf("cb-%d", f.nextUpdate),
+			From: models.User{ID: userID, FirstName: "Админ"},
+			Data: data,
+		},
+	}
+}
+
+func (f *fakeTelegram) send(service *botpkg.Service, userID int64, text string) {
+	service.HandleUpdate(context.Background(), f.messageUpdate(userID, text))
+}
+
+func (f *fakeTelegram) callback(service *botpkg.Service, userID int64, data string) {
+	service.HandleUpdate(context.Background(), f.callbackUpdate(userID, data))
+}
+
+func (f *fakeTelegram) lastText() sentText {
+	return f.texts[len(f.texts)-1]
+}
+
+func tomorrow() string {
+	return time.Now().In(texts.Location()).AddDate(0, 0, 1).Format("02.01.2006")
+}
+
+func createMeeting(t *testing.T, st *store.Store, fake *fakeTelegram, service *botpkg.Service) store.Meeting {
+	t.Helper()
+	fake.send(service, 100, "Новая встреча")
+	fake.send(service, 100, tomorrow())
+	m, err := st.NextScheduledMeeting(context.Background(), time.Now().Unix())
+	require.NoError(t, err)
+	require.NotZero(t, m.ID)
+	return m
+}
+
+func TestAdminRights(t *testing.T) {
+	_, fake, service := newService(t)
+
+	fake.send(service, 999, "/start")
+	assert.Equal(t, "Этот бот предназначен для администраторов клуба.", fake.lastText().text)
+
+	fake.send(service, 999, "Отмена")
+	assert.Equal(t, "Этот бот предназначен для администраторов клуба.", fake.lastText().text)
+
+	fake.send(service, 100, "/start")
+	last := fake.lastText()
+	assert.Contains(t, last.text, "Здравствуйте")
+	require.NotNil(t, last.markup.Reply)
+	require.Len(t, last.markup.Reply.Rows, 1)
+	assert.Contains(t, last.markup.Reply.Rows[0], "Новая встреча")
+}
+
+func TestDialogStatePersistsAndInvalidDatesAreRejected(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+
+	fake.send(service, 100, "Новая встреча")
+	state, err := st.Dialog(ctx, 100)
+	require.NoError(t, err)
+	assert.Equal(t, "new_meeting", state.Flow)
+	assert.Equal(t, "datetime", state.Step)
+
+	fake.send(service, 100, "не дата")
+	assert.Contains(t, fake.lastText().text, "Не удалось разобрать дату")
+
+	past := time.Now().In(texts.Location()).AddDate(0, 0, -2).Format("02.01.2006")
+	fake.send(service, 100, past)
+	assert.Contains(t, fake.lastText().text, "Не удалось разобрать дату")
+
+	meetings, err := st.UpcomingMeetings(ctx, time.Now().Unix())
+	require.NoError(t, err)
+	assert.Empty(t, meetings)
+	assert.Empty(t, fake.photos)
+}
+
+func TestCreateMeetingPublishesOnceAndIgnoresDuplicateUpdate(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+
+	fake.send(service, 100, "Новая встреча")
+	update := fake.messageUpdate(100, tomorrow())
+	service.HandleUpdate(ctx, update)
+
+	require.Len(t, fake.photos, 1)
+	assert.Equal(t, int64(-200), fake.photos[0].chatID)
+	assert.Contains(t, fake.photos[0].caption, "Институт Мискатоник")
+	assert.Contains(t, fake.photos[0].caption, "приглашает")
+
+	m, err := st.NextScheduledMeeting(ctx, time.Now().Unix())
+	require.NoError(t, err)
+	assert.Equal(t, "created", m.Source)
+	assert.Equal(t, "scheduled", m.Status)
+
+	publication, err := st.Publication(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "active", publication.State)
+	assert.Equal(t, fake.photos[0].caption, publication.Caption)
+
+	audit, err := st.AuditEntries(ctx, 10)
+	require.NoError(t, err)
+	actions := make([]string, 0, len(audit))
+	for _, entry := range audit {
+		actions = append(actions, entry.Action)
+	}
+	assert.Contains(t, actions, "meeting.created")
+	assert.Contains(t, actions, "announcement.published")
+
+	service.HandleUpdate(ctx, update)
+	assert.Len(t, fake.photos, 1)
+}
+
+func TestEditMeetingUpdatesPublicationOnce(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	m := createMeeting(t, st, fake, service)
+
+	fake.callback(service, 100, fmt.Sprintf("mtg:dt:%d", m.ID))
+	fake.send(service, 100, time.Now().In(texts.Location()).AddDate(0, 0, 2).Format("02.01.2006"))
+
+	require.Len(t, fake.captions, 1)
+	assert.Contains(t, fake.captions[0].caption, "Институт Мискатоник")
+	updated, err := st.Meeting(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, m.Slug, updated.Slug)
+	assert.NotEqual(t, m.StartsAt, updated.StartsAt)
+
+	before := updated.Place
+	fake.callback(service, 100, fmt.Sprintf("mtg:place:%d", m.ID))
+	fake.send(service, 100, strings.Repeat("а", 1100))
+	assert.Contains(t, fake.lastText().text, "длиннее 1024")
+	after, err := st.Meeting(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, before, after.Place)
+	assert.Len(t, fake.captions, 1)
+
+	fake.callback(service, 100, fmt.Sprintf("mtg:topic:%d", m.ID))
+	fake.send(service, 100, "Новая тема")
+	topics, err := st.Topics(ctx, m.ID)
+	require.NoError(t, err)
+	require.Len(t, topics, 1)
+	assert.Equal(t, "Новая тема", topics[0].Text)
+	assert.Len(t, fake.captions, 2)
+
+	fake.callback(service, 100, fmt.Sprintf("mtg:deltopics:%d", m.ID))
+	fake.callback(service, 100, fmt.Sprintf("mtg:dtopic:%d:%d", m.ID, topics[0].ID))
+	topics, err = st.Topics(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Empty(t, topics)
+	assert.Len(t, fake.captions, 3)
+
+	oldPoster, err := st.CurrentPoster(ctx, m.ID)
+	require.NoError(t, err)
+	fake.callback(service, 100, fmt.Sprintf("mtg:poster:%d", m.ID))
+	service.HandleUpdate(ctx, fake.photoUpdate(100))
+	require.Len(t, fake.medias, 1)
+	assert.Equal(t, "big", fake.medias[0].photo.FileID)
+	newPoster, err := st.CurrentPoster(ctx, m.ID)
+	require.NoError(t, err)
+	assert.NotEqual(t, oldPoster.ID, newPoster.ID)
+}
+
+func TestCancelDeleteAndRepublish(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	m := createMeeting(t, st, fake, service)
+	require.Len(t, fake.photos, 1)
+
+	fake.callback(service, 100, fmt.Sprintf("mtg:cancel:%d", m.ID))
+	fake.callback(service, 100, fmt.Sprintf("mtg:cancelyes:%d", m.ID))
+	cancelled, err := st.Meeting(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "cancelled", cancelled.Status)
+	require.Len(t, fake.captions, 1)
+	assert.Contains(t, fake.captions[0].caption, "отменена")
+
+	fake.callback(service, 100, fmt.Sprintf("mtg:delete:%d", m.ID))
+	fake.callback(service, 100, fmt.Sprintf("mtg:deleteyes:%d", m.ID))
+	require.Len(t, fake.deleted, 1)
+	publication, err := st.Publication(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "deleted", publication.State)
+
+	fake.callback(service, 100, fmt.Sprintf("mtg:publish:%d", m.ID))
+	require.Len(t, fake.photos, 2)
+	publication, err = st.Publication(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "active", publication.State)
+
+	fake.callback(service, 100, fmt.Sprintf("mtg:publish:%d", m.ID))
+	assert.Len(t, fake.photos, 2)
+}
+
+func TestAdminCheckErrorShowsCommonError(t *testing.T) {
+	_, fake, service := newService(t)
+	fake.adminErr = errors.New("forbidden")
+	fake.send(service, 100, "/start")
+	assert.Equal(t, "Не удалось выполнить действие. Ошибка записана в журнал.", fake.lastText().text)
+}
+
+func TestPendingUpdateIsProcessedAfterRestart(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+
+	update := fake.messageUpdate(100, "/start")
+	payload, err := json.Marshal(update)
+	require.NoError(t, err)
+	fresh, err := st.AcceptUpdate(ctx, update.ID, "message", payload)
+	require.NoError(t, err)
+	require.True(t, fresh)
+	assert.Empty(t, fake.texts)
+
+	require.NoError(t, service.ProcessPending(ctx))
+	require.NotEmpty(t, fake.texts)
+	assert.Contains(t, fake.lastText().text, "Здравствуйте")
+
+	record, err := st.InboundUpdate(ctx, update.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "done", record.Status)
+}
+
+func TestNonAdminCannotUseCallback(t *testing.T) {
+	st, fake, service := newService(t)
+	m := createMeeting(t, st, fake, service)
+
+	fake.callback(service, 999, fmt.Sprintf("mtg:deleteyes:%d", m.ID))
+	assert.Empty(t, fake.deleted)
+	assert.Equal(t, "Этот бот предназначен для администраторов клуба.", fake.lastText().text)
+}

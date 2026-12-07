@@ -1,0 +1,4 @@
+misk.club {
+    encode gzip
+    reverse_proxy misk:8080
+}

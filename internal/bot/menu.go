@@ -1,0 +1,224 @@
+package bot
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"misk-club-bot/internal/store"
+	"misk-club-bot/internal/telegram"
+	"misk-club-bot/internal/texts"
+)
+
+func (s *Service) mainMenu(ctx context.Context, chatID int64, who actor) bool {
+	newText, ok := s.button(ctx, "bot.menu.new_meeting")
+	if !ok {
+		return false
+	}
+	nextText, ok := s.button(ctx, "bot.menu.next_meeting")
+	if !ok {
+		return false
+	}
+	markup := telegram.Markup{Reply: &telegram.ReplyKeyboard{Rows: [][]string{{newText, nextText}}}}
+	return s.sendKey(ctx, chatID, "bot.start.admin", map[string]any{"Name": who.Name}, markup)
+}
+
+func (s *Service) meetingMenu(ctx context.Context, chatID, meetingID int64) bool {
+	m, err := s.store.Meeting(ctx, meetingID)
+	if err != nil {
+		if store.ErrNoRows(err) {
+			s.sendKey(ctx, chatID, "bot.meeting.not_found", nil, telegram.Markup{})
+			return false
+		}
+		s.failDB(ctx, "meeting", err)
+		s.sendCommonError(ctx, chatID)
+		return false
+	}
+	topics, err := s.store.Topics(ctx, meetingID)
+	if err != nil {
+		s.failDB(ctx, "topics", err)
+		s.sendCommonError(ctx, chatID)
+		return false
+	}
+	publication, err := s.store.Publication(ctx, meetingID)
+	if err != nil && !store.ErrNoRows(err) {
+		s.failDB(ctx, "publication", err)
+		s.sendCommonError(ctx, chatID)
+		return false
+	}
+	active := publication.ID != 0 && publication.State == "active"
+
+	start := meetingStart(m)
+	vars := dateVars(start)
+	status := "Встреча"
+	if m.Status == "cancelled" {
+		status = "Встреча отменена"
+	}
+	place := m.Place
+	if place == "" {
+		place = "не указано"
+	}
+	topicList := texts.TopicsNumbered(topicTexts(topics))
+	if topicList == "" {
+		topicList = "темы уточняются"
+	}
+	publicationText := "нет"
+	if active {
+		publicationText = "опубликовано"
+	}
+	vars["Status"] = status
+	vars["Place"] = place
+	vars["Topics"] = topicList
+	vars["Publication"] = publicationText
+
+	card, ok := s.render(ctx, "bot.meeting.card", vars)
+	if !ok {
+		return false
+	}
+
+	rows, ok := s.meetingButtons(ctx, meetingID, m, len(topics) > 0, active)
+	if !ok {
+		return false
+	}
+	if _, err := s.tg.SendMessage(ctx, chatID, card.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
+		s.failTelegram(ctx, "send_meeting_menu", err)
+		return false
+	}
+	return true
+}
+
+func (s *Service) meetingButtons(ctx context.Context, meetingID int64, m store.Meeting, hasTopics, active bool) ([][]telegram.Button, bool) {
+	add := func(key, data string, row *[]telegram.Button) bool {
+		text, ok := s.button(ctx, key)
+		if !ok {
+			return false
+		}
+		*row = append(*row, telegram.Button{Text: text, Data: data})
+		return true
+	}
+	var rows [][]telegram.Button
+
+	var row []telegram.Button
+	if !add("bot.btn.edit_datetime", fmt.Sprintf("mtg:dt:%d", meetingID), &row) {
+		return nil, false
+	}
+	rows = append(rows, row)
+
+	row = nil
+	if !add("bot.btn.add_topic", fmt.Sprintf("mtg:topic:%d", meetingID), &row) {
+		return nil, false
+	}
+	if hasTopics {
+		if !add("bot.btn.del_topic", fmt.Sprintf("mtg:deltopics:%d", meetingID), &row) {
+			return nil, false
+		}
+	}
+	rows = append(rows, row)
+
+	row = nil
+	if !add("bot.btn.edit_place", fmt.Sprintf("mtg:place:%d", meetingID), &row) {
+		return nil, false
+	}
+	rows = append(rows, row)
+
+	row = nil
+	if !add("bot.btn.replace_poster", fmt.Sprintf("mtg:poster:%d", meetingID), &row) {
+		return nil, false
+	}
+	rows = append(rows, row)
+
+	row = nil
+	if active {
+		if !add("bot.btn.sync", fmt.Sprintf("mtg:sync:%d", meetingID), &row) {
+			return nil, false
+		}
+		if m.Status == "scheduled" {
+			if !add("bot.btn.cancel_meeting", fmt.Sprintf("mtg:cancel:%d", meetingID), &row) {
+				return nil, false
+			}
+		}
+		if !add("bot.btn.delete_announcement", fmt.Sprintf("mtg:delete:%d", meetingID), &row) {
+			return nil, false
+		}
+	} else {
+		if !add("bot.btn.publish_announcement", fmt.Sprintf("mtg:publish:%d", meetingID), &row) {
+			return nil, false
+		}
+	}
+	rows = append(rows, row)
+
+	row = nil
+	if !add("bot.btn.back", "mtg:back", &row) {
+		return nil, false
+	}
+	rows = append(rows, row)
+	return rows, true
+}
+
+func (s *Service) nextMeetingList(ctx context.Context, chatID int64) bool {
+	meetings, err := s.store.UpcomingMeetings(ctx, s.now().Unix())
+	if err != nil {
+		s.failDB(ctx, "upcoming_meetings", err)
+		s.sendCommonError(ctx, chatID)
+		return false
+	}
+	if len(meetings) == 0 {
+		return s.sendKey(ctx, chatID, "bot.meeting.not_found", nil, telegram.Markup{})
+	}
+	if len(meetings) == 1 {
+		return s.meetingMenu(ctx, chatID, meetings[0].ID)
+	}
+
+	heading, ok := s.render(ctx, "bot.menu.next_meeting", nil)
+	if !ok {
+		return false
+	}
+	var rows [][]telegram.Button
+	for _, m := range meetings {
+		start := meetingStart(m)
+		label := fmt.Sprintf("%s, %s", texts.Date(start), texts.Clock(start))
+		rows = append(rows, []telegram.Button{{Text: label, Data: fmt.Sprintf("mtg:open:%d", m.ID)}})
+	}
+	if _, err := s.tg.SendMessage(ctx, chatID, heading.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
+		s.failTelegram(ctx, "send_next_meetings", err)
+		return false
+	}
+	return true
+}
+
+func (s *Service) topicsList(ctx context.Context, chatID, meetingID int64) bool {
+	topics, err := s.store.Topics(ctx, meetingID)
+	if err != nil {
+		s.failDB(ctx, "topics", err)
+		s.sendCommonError(ctx, chatID)
+		return false
+	}
+	if len(topics) == 0 {
+		return s.sendKey(ctx, chatID, "bot.meeting.no_topics", nil, telegram.Markup{})
+	}
+	heading, ok := s.render(ctx, "bot.btn.del_topic", nil)
+	if !ok {
+		return false
+	}
+	var rows [][]telegram.Button
+	for _, topic := range topics {
+		label := truncate(topic.Text, 60)
+		rows = append(rows, []telegram.Button{{
+			Text: label,
+			Data: fmt.Sprintf("mtg:dtopic:%d:%d", meetingID, topic.ID),
+		}})
+	}
+	if _, err := s.tg.SendMessage(ctx, chatID, heading.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
+		s.failTelegram(ctx, "send_topics", err)
+		return false
+	}
+	return true
+}
+
+func truncate(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	return strings.TrimSpace(string(runes[:limit-1])) + "…"
+}

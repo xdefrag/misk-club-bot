@@ -1,0 +1,13 @@
+.git
+.gitignore
+.dockerignore
+data
+*.db
+*.db-wal
+*.db-shm
+deploy/.env
+deploy/.env.*
+!deploy/.env.example
+!deploy/.env.prod.example
+README.md
+docs

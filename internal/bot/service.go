@@ -1,0 +1,338 @@
+package bot
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	tgbot "github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
+
+	"misk-club-bot/internal/logx"
+	"misk-club-bot/internal/store"
+	"misk-club-bot/internal/telegram"
+	"misk-club-bot/internal/texts"
+)
+
+// Telegram — отправка сообщений и данные Telegram, нужные боту.
+type Telegram interface {
+	SendMessage(ctx context.Context, chatID int64, text string, markup telegram.Markup) (telegram.SentMessage, error)
+	SendPhoto(ctx context.Context, chatID int64, photo telegram.Photo, caption string) (telegram.SentMessage, error)
+	EditMessageText(ctx context.Context, chatID, messageID int64, text string, markup telegram.Markup) error
+	EditMessageCaption(ctx context.Context, chatID, messageID int64, caption string) error
+	EditMessageMedia(ctx context.Context, chatID, messageID int64, photo telegram.Photo, caption string) error
+	DeleteMessage(ctx context.Context, chatID, messageID int64) error
+	AnswerCallbackQuery(ctx context.Context, callbackID string) error
+	GetChatAdministrators(ctx context.Context, chatID int64) ([]int64, error)
+	DownloadFile(ctx context.Context, fileID string) ([]byte, error)
+}
+
+// Service обрабатывает обновления Telegram.
+type Service struct {
+	store         *store.Store
+	texts         *texts.Texts
+	tg            Telegram
+	clubChatID    int64
+	clubChannelID int64
+	admins        *adminCache
+	now           func() time.Time
+}
+
+// New создаёт службу бота.
+func New(st *store.Store, tx *texts.Texts, tg Telegram, clubChatID, clubChannelID int64) *Service {
+	return &Service{
+		store:         st,
+		texts:         tx,
+		tg:            tg,
+		clubChatID:    clubChatID,
+		clubChannelID: clubChannelID,
+		admins:        newAdminCache(5*time.Minute, time.Now),
+		now:           time.Now,
+	}
+}
+
+// Install подключает обработчики к клиенту Telegram.
+func (s *Service) Install(client *telegram.Client) {
+	client.SetErrorHandler(s.onPollingError)
+	client.SetDebugHandler(func(method, payload string) {
+		ctx := logx.With(context.Background(), logx.From(context.Background()).With("request_id", "telegram"))
+		logx.From(ctx).Debug("telegram.request", "method", method, "payload", payload)
+	})
+	client.SetDefaultHandler(s.handleDefault)
+	client.RegisterHandlerMatchFunc(func(u *models.Update) bool {
+		return u.Message != nil || u.CallbackQuery != nil || u.ChatMember != nil
+	}, s.HandleUpdate)
+}
+
+func (s *Service) onPollingError(err error) {
+	ctx := logx.With(context.Background(), logx.From(context.Background()).With("request_id", "telegram"))
+	if errors.Is(err, tgbot.ErrorUnauthorized) || errors.Is(err, tgbot.ErrorForbidden) {
+		logx.Fail(ctx, s.store, "telegram.polling_failed", err)
+		return
+	}
+	logx.From(ctx).Debug("telegram.polling_retry", "error", err.Error())
+}
+
+func (s *Service) handleDefault(ctx context.Context, u *models.Update) {
+	if u.MyChatMember != nil {
+		chat := u.MyChatMember.Chat
+		logx.From(ctx).Info("telegram.chat_member",
+			"chat_id", chat.ID,
+			"chat_type", string(chat.Type),
+			"status", string(u.MyChatMember.NewChatMember.Type),
+		)
+		return
+	}
+	logx.From(ctx).Debug("update.ignored", "update_id", u.ID, "types", updateTypes(u))
+}
+
+// HandleUpdate сохраняет обновление и обрабатывает его ровно один раз.
+func (s *Service) HandleUpdate(ctx context.Context, u *models.Update) {
+	ctx = s.requestContext(ctx, u)
+	types := updateTypes(u)
+	logx.From(ctx).Debug("update.received", "update_id", u.ID, "types", strings.Join(types, ","))
+
+	payload, err := json.Marshal(u)
+	if err != nil {
+		logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "marshal_update")
+		return
+	}
+	fresh, err := s.store.AcceptUpdate(ctx, u.ID, strings.Join(types, ","), payload)
+	if err != nil {
+		logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "accept_update")
+		return
+	}
+	if !fresh {
+		return
+	}
+	s.processStored(ctx, u)
+}
+
+// ProcessPending повторно обрабатывает обновления, оставшиеся после перезапуска.
+func (s *Service) ProcessPending(ctx context.Context) error {
+	pending, err := s.store.PendingUpdates(ctx)
+	if err != nil {
+		return err
+	}
+	for _, record := range pending {
+		var u models.Update
+		if err := json.Unmarshal(record.Payload, &u); err != nil {
+			if id := logx.Fail(ctx, s.store, "update.processing_failed", err, "update_id", record.UpdateID); id != 0 {
+				_ = s.store.FinishUpdate(ctx, record.UpdateID, "failed", id)
+			}
+			continue
+		}
+		s.processStored(s.requestContext(ctx, &u), &u)
+	}
+	return nil
+}
+
+func (s *Service) requestContext(ctx context.Context, u *models.Update) context.Context {
+	logger := logx.From(ctx).With("request_id", fmt.Sprintf("tg-%d", u.ID))
+	return logx.With(ctx, logger)
+}
+
+func (s *Service) processStored(ctx context.Context, u *models.Update) {
+	err := s.processSafely(ctx, u)
+	if err != nil {
+		id := logx.Fail(ctx, s.store, "update.processing_failed", err, "update_id", u.ID)
+		if finishErr := s.store.FinishUpdate(ctx, u.ID, "failed", id); finishErr != nil {
+			logx.Fail(ctx, s.store, "database.request_failed", finishErr, "operation", "finish_update")
+		}
+		return
+	}
+	if err := s.store.FinishUpdate(ctx, u.ID, "done", 0); err != nil {
+		logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "finish_update")
+	}
+}
+
+func (s *Service) processSafely(ctx context.Context, u *models.Update) (err error) {
+	defer func() {
+		if value := recover(); value != nil {
+			err = fmt.Errorf("panic: %v", value)
+		}
+	}()
+	switch {
+	case u.Message != nil:
+		return s.handleMessage(ctx, u.Message)
+	case u.CallbackQuery != nil:
+		return s.handleCallback(ctx, u.CallbackQuery)
+	case u.ChatMember != nil:
+		return s.handleChatMember(ctx, u.ChatMember)
+	default:
+		logx.From(ctx).Debug("update.ignored", "update_id", u.ID, "types", updateTypes(u))
+		return nil
+	}
+}
+
+func (s *Service) handleChatMember(ctx context.Context, update *models.ChatMemberUpdated) error {
+	member := chatMemberUser(update.NewChatMember)
+	if member == nil {
+		return nil
+	}
+	if err := s.store.SaveUser(ctx, clubUser(*member)); err != nil {
+		logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "save_user")
+		return nil
+	}
+	resource := "chat"
+	if s.clubChannelID != 0 && update.Chat.ID == s.clubChannelID {
+		resource = "channel"
+	}
+	state := "member"
+	switch update.NewChatMember.Type {
+	case models.ChatMemberTypeLeft, models.ChatMemberTypeBanned:
+		state = "left"
+	}
+	if err := s.store.SaveMembershipObservation(ctx, store.MembershipObservation{
+		UserID:   member.ID,
+		Resource: resource,
+		State:    state,
+		Source:   "event",
+	}); err != nil {
+		logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "save_membership")
+		return nil
+	}
+	logx.From(ctx).Debug("membership.observed", "user_id", member.ID, "resource", resource, "state", state)
+	return nil
+}
+
+func chatMemberUser(member models.ChatMember) *models.User {
+	switch member.Type {
+	case models.ChatMemberTypeOwner:
+		if member.Owner != nil {
+			return member.Owner.User
+		}
+	case models.ChatMemberTypeAdministrator:
+		if member.Administrator != nil {
+			return &member.Administrator.User
+		}
+	case models.ChatMemberTypeMember:
+		if member.Member != nil {
+			return member.Member.User
+		}
+	case models.ChatMemberTypeRestricted:
+		if member.Restricted != nil {
+			return member.Restricted.User
+		}
+	case models.ChatMemberTypeLeft:
+		if member.Left != nil {
+			return member.Left.User
+		}
+	case models.ChatMemberTypeBanned:
+		if member.Banned != nil {
+			return member.Banned.User
+		}
+	}
+	return nil
+}
+
+func updateTypes(u *models.Update) []string {
+	var types []string
+	if u.Message != nil {
+		types = append(types, "message")
+	}
+	if u.CallbackQuery != nil {
+		types = append(types, "callback_query")
+	}
+	if u.ChatMember != nil {
+		types = append(types, "chat_member")
+	}
+	if u.MyChatMember != nil {
+		types = append(types, "my_chat_member")
+	}
+	if u.Poll != nil {
+		types = append(types, "poll")
+	}
+	if u.PollAnswer != nil {
+		types = append(types, "poll_answer")
+	}
+	if len(types) == 0 {
+		types = append(types, "other")
+	}
+	return types
+}
+
+type actor struct {
+	ID   int64
+	Name string
+}
+
+func actorFromUser(user models.User) actor {
+	name := strings.TrimSpace(user.FirstName + " " + user.LastName)
+	if name == "" {
+		name = user.Username
+	}
+	if name == "" {
+		name = fmt.Sprintf("%d", user.ID)
+	}
+	return actor{ID: user.ID, Name: name}
+}
+
+func clubUser(user models.User) store.ClubUser {
+	return store.ClubUser{
+		TGID:      user.ID,
+		Username:  user.Username,
+		FirstName: user.FirstName,
+		LastName:  user.LastName,
+		SeenAt:    time.Now().Unix(),
+	}
+}
+
+// isAdmin проверяет права в чате и канале клуба.
+func (s *Service) isAdmin(ctx context.Context, userID int64) (bool, error) {
+	var resources []int64
+	if s.clubChatID != 0 {
+		resources = append(resources, s.clubChatID)
+	}
+	if s.clubChannelID != 0 {
+		resources = append(resources, s.clubChannelID)
+	}
+	if len(resources) == 0 {
+		return false, nil
+	}
+	for _, chatID := range resources {
+		ids, err := s.admins.administrators(ctx, chatID, s.tg)
+		if err != nil {
+			return false, err
+		}
+		if slices.Contains(ids, userID) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+type adminCache struct {
+	mu      sync.Mutex
+	ttl     time.Duration
+	now     func() time.Time
+	entries map[int64]adminEntry
+}
+
+type adminEntry struct {
+	ids     []int64
+	expires time.Time
+}
+
+func newAdminCache(ttl time.Duration, now func() time.Time) *adminCache {
+	return &adminCache{ttl: ttl, now: now, entries: map[int64]adminEntry{}}
+}
+
+func (c *adminCache) administrators(ctx context.Context, chatID int64, tg Telegram) ([]int64, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if entry, ok := c.entries[chatID]; ok && c.now().Before(entry.expires) {
+		return entry.ids, nil
+	}
+	ids, err := tg.GetChatAdministrators(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	c.entries[chatID] = adminEntry{ids: ids, expires: c.now().Add(c.ttl)}
+	return ids, nil
+}

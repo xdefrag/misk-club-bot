@@ -1,0 +1,10 @@
+/data/
+/misk
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+!.env*.example
+deploy/.env
+deploy/.env.prod

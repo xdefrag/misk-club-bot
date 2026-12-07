@@ -1,0 +1,21 @@
+services:
+  misk:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    ports:
+      - "8080:8080"
+    volumes:
+      - misk-test-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/misk", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  misk-test-data:

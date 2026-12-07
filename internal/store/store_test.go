@@ -1,0 +1,198 @@
+package store_test
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	_ "modernc.org/sqlite"
+
+	"misk-club-bot/internal/store"
+)
+
+func openStore(t *testing.T) (*store.Store, string) {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := store.Open(context.Background(), dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	return st, filepath.Join(dir, "misk.db")
+}
+
+func TestSeedSettingsAndTemplates(t *testing.T) {
+	st, _ := openStore(t)
+	ctx := context.Background()
+
+	name, err := st.Setting(ctx, "club.name")
+	require.NoError(t, err)
+	assert.Equal(t, "Институт Мискатоник", name)
+
+	templates, err := st.ActiveTemplates(ctx)
+	require.NoError(t, err)
+	assert.Len(t, templates, 53)
+
+	version, err := st.ActiveTemplate(ctx, "announcement")
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), version.Version)
+	assert.Equal(t, int64(1), version.IsActive)
+}
+
+func TestAcceptUpdateIgnoresDuplicates(t *testing.T) {
+	st, _ := openStore(t)
+	ctx := context.Background()
+
+	fresh, err := st.AcceptUpdate(ctx, 42, "message", []byte(`{"update_id":42}`))
+	require.NoError(t, err)
+	assert.True(t, fresh)
+
+	fresh, err = st.AcceptUpdate(ctx, 42, "message", []byte(`{"update_id":42}`))
+	require.NoError(t, err)
+	assert.False(t, fresh)
+
+	pending, err := st.PendingUpdates(ctx)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	assert.Equal(t, int64(42), pending[0].UpdateID)
+	assert.Equal(t, "new", pending[0].Status)
+
+	require.NoError(t, st.FinishUpdate(ctx, 42, "done", 0))
+	pending, err = st.PendingUpdates(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, pending)
+
+	require.NoError(t, st.FinishUpdate(ctx, 42, "failed", 5))
+	pending, err = st.PendingUpdates(ctx)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	assert.Equal(t, "failed", pending[0].Status)
+	assert.Equal(t, int64(1), pending[0].Attempts)
+}
+
+func TestCreateMeetingWritesAuditAndTopics(t *testing.T) {
+	st, _ := openStore(t)
+	ctx := context.Background()
+
+	m, err := st.CreateMeeting(ctx, store.Meeting{
+		Slug:      "2026-12-12",
+		StartsAt:  1_800_000_000,
+		LocalDate: "2026-12-12",
+		LocalTime: "19:00",
+		TZ:        "Europe/Belgrade",
+		Status:    "scheduled",
+		Source:    "created",
+	}, []string{"Первая тема", "Вторая тема"}, store.PosterAsset{
+		Source:   "placeholder",
+		MimeType: "image/png",
+		Data:     []byte("png"),
+	}, store.AuditEntry{Action: "meeting.created", ActorType: "admin", ActorTGID: 100, ActorName: "Админ"})
+	require.NoError(t, err)
+	require.NotZero(t, m.ID)
+
+	topics, err := st.Topics(ctx, m.ID)
+	require.NoError(t, err)
+	require.Len(t, topics, 2)
+	assert.Equal(t, int64(1), topics[0].Position)
+	assert.Equal(t, "Первая тема", topics[0].Text)
+
+	audit, err := st.AuditEntries(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, audit, 1)
+	assert.Equal(t, "meeting.created", audit[0].Action)
+	assert.Equal(t, m.ID, audit[0].EntityID)
+	assert.Equal(t, "Админ", audit[0].ActorName)
+
+	poster, err := st.CurrentPoster(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), poster.IsCurrent)
+}
+
+func TestBackupAndRestore(t *testing.T) {
+	ctx := context.Background()
+	sourceDir := t.TempDir()
+	st, err := store.Open(ctx, sourceDir)
+	require.NoError(t, err)
+
+	_, err = st.CreateMeeting(ctx, store.Meeting{
+		Slug:      "2026-12-14",
+		StartsAt:  1_800_000_000,
+		LocalDate: "2026-12-14",
+		LocalTime: "19:00",
+		TZ:        "Europe/Belgrade",
+		Status:    "scheduled",
+		Source:    "manual",
+	}, []string{"Архивная тема"}, store.PosterAsset{Source: "placeholder", MimeType: "image/png", Data: []byte("png")},
+		store.AuditEntry{Action: "meeting.created", ActorType: "admin", ActorTGID: 100, ActorName: "Админ"})
+	require.NoError(t, err)
+
+	backupPath := filepath.Join(t.TempDir(), "backup.db")
+	require.NoError(t, st.Backup(ctx, backupPath))
+	require.NoError(t, st.Close())
+
+	data, err := os.ReadFile(backupPath)
+	require.NoError(t, err)
+	require.NotEmpty(t, data)
+
+	restoreDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(restoreDir, "misk.db"), data, 0o600))
+	restored, err := store.Open(ctx, restoreDir)
+	require.NoError(t, err)
+	defer restored.Close()
+
+	m, err := restored.MeetingBySlug(ctx, "2026-12-14")
+	require.NoError(t, err)
+	assert.Equal(t, "manual", m.Source)
+	topics, err := restored.Topics(ctx, m.ID)
+	require.NoError(t, err)
+	require.Len(t, topics, 1)
+	assert.Equal(t, "Архивная тема", topics[0].Text)
+}
+
+func TestAppendOnlyTriggers(t *testing.T) {
+	st, path := openStore(t)
+	ctx := context.Background()
+
+	_, err := st.CreateMeeting(ctx, store.Meeting{
+		Slug:      "2026-12-13",
+		StartsAt:  1_800_000_000,
+		LocalDate: "2026-12-13",
+		LocalTime: "19:00",
+		TZ:        "Europe/Belgrade",
+		Status:    "scheduled",
+		Source:    "created",
+	}, nil, store.PosterAsset{Source: "placeholder", MimeType: "image/png", Data: []byte("png")},
+		store.AuditEntry{Action: "meeting.created", ActorType: "admin", ActorTGID: 100, ActorName: "Админ"})
+	require.NoError(t, err)
+
+	_, err = st.LogError(ctx, "test", assert.AnError, nil)
+	require.NoError(t, err)
+	_, err = st.AcceptUpdate(ctx, 77, "message", []byte(`{}`))
+	require.NoError(t, err)
+	require.NoError(t, st.SaveUser(ctx, store.ClubUser{TGID: 100}))
+	require.NoError(t, st.SaveMembershipObservation(ctx, store.MembershipObservation{
+		UserID: 100, Resource: "chat", State: "member", Source: "event",
+	}))
+
+	db, err := sql.Open("sqlite", "file:"+path+"?_foreign_keys=1")
+	require.NoError(t, err)
+	defer db.Close()
+
+	for _, query := range []string{
+		"UPDATE audit_entry SET action = 'changed'",
+		"DELETE FROM audit_entry",
+		"UPDATE template_version SET text = 'changed'",
+		"DELETE FROM template_version",
+		"DELETE FROM error_entry",
+		"DELETE FROM inbound_update",
+		"DELETE FROM membership_observation",
+	} {
+		_, err := db.Exec(query)
+		assert.Error(t, err, query)
+	}
+
+	_, err = db.Exec("UPDATE template_version SET is_active = 0 WHERE id = 1")
+	assert.NoError(t, err)
+}

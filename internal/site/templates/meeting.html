@@ -1,0 +1,12 @@
+{{define "meeting"}}{{template "head" .}}
+<article class="meeting">
+<h1>{{.Meeting.Weekday}}, {{.Meeting.Date}}</h1>
+{{if .Meeting.Status}}<p class="status">{{.Meeting.Status}}</p>{{end}}
+{{if .Meeting.HasPoster}}<a class="poster" href="/media/posters/{{.Meeting.PosterID}}"><img src="/media/posters/{{.Meeting.PosterID}}" alt="Афиша встречи {{.Meeting.Date}}"></a>{{end}}
+<p><span class="label">{{.TimeHeading}}:</span> <time datetime="{{.Meeting.TimeISO}}">{{.Meeting.Time}}</time></p>
+{{if .Meeting.Place}}<p><span class="label">{{.PlaceHeading}}:</span> {{.Meeting.Place}}</p>{{end}}
+{{if .Meeting.Topics}}<div><span class="label">{{.TopicsHeading}}:</span>
+<ul class="topics">{{range .Meeting.Topics}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+</article>
+<p class="back"><a href="/">← {{.BackText}}</a></p>
+{{template "foot" .}}{{end}}

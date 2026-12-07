@@ -1,0 +1,323 @@
+// Package site обслуживает публичный сайт клуба.
+package site
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"encoding/xml"
+	"fmt"
+	"html/template"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+
+	"misk-club-bot/internal/logx"
+	"misk-club-bot/internal/store"
+	"misk-club-bot/internal/texts"
+)
+
+//go:embed templates/*.html static/*.css
+var assets embed.FS
+
+// Options — настройки сайта.
+type Options struct {
+	Env         string
+	PublicURL   string
+	BotUsername string
+}
+
+// Server — HTTP-обработчики сайта.
+type Server struct {
+	store  *store.Store
+	texts  *texts.Texts
+	opts   Options
+	tmpl   *template.Template
+	styles template.CSS
+}
+
+// New создаёт сайт.
+func New(st *store.Store, tx *texts.Texts, opts Options) (*Server, error) {
+	tmpl, err := template.ParseFS(assets, "templates/*.html")
+	if err != nil {
+		return nil, err
+	}
+	css, err := assets.ReadFile("static/style.css")
+	if err != nil {
+		return nil, err
+	}
+	return &Server{store: st, texts: tx, opts: opts, tmpl: tmpl, styles: template.CSS(css)}, nil
+}
+
+// Handler возвращает маршрутизатор сайта.
+func (s *Server) Handler() http.Handler {
+	r := chi.NewRouter()
+	r.Use(middleware.RequestID)
+	r.Use(s.withLogger)
+	r.Use(s.recoverer)
+	r.Get("/", s.home)
+	r.Get("/meetings/{slug}", s.meeting)
+	r.Get("/media/posters/{id}", s.poster)
+	r.Get("/robots.txt", s.robots)
+	r.Get("/sitemap.xml", s.sitemap)
+	r.Get("/healthz", s.healthz)
+	r.NotFound(s.notFound)
+	return r
+}
+
+func (s *Server) withLogger(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		reqID := middleware.GetReqID(r.Context())
+		w.Header().Set("X-Request-Id", reqID)
+		logger := logx.From(r.Context()).With("request_id", reqID)
+		ctx := logx.With(r.Context(), logger)
+		r = r.WithContext(ctx)
+		if s.opts.Env == "test" {
+			w.Header().Set("X-Robots-Tag", "noindex")
+		}
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		logger.Debug("http.request",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", rec.status,
+			"duration_ms", time.Since(start).Milliseconds(),
+		)
+	})
+}
+
+func (s *Server) recoverer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if value := recover(); value != nil {
+				err := fmt.Errorf("panic: %v", value)
+				logx.Fail(r.Context(), s.store, "http.handler_panic", err)
+				http.Error(w, "internal server error", http.StatusInternalServerError)
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.Ping(r.Context()); err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte("unavailable"))
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte("ok"))
+}
+
+func (s *Server) home(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	next, err := s.store.NextScheduledMeeting(r.Context(), now.Unix())
+	if err != nil && !store.ErrNoRows(err) {
+		s.fail(w, r, "site.next_meeting", err)
+		return
+	}
+	visible, err := s.store.VisibleMeetings(r.Context())
+	if err != nil {
+		s.fail(w, r, "site.visible_meetings", err)
+		return
+	}
+
+	data, err := s.homeData(r.Context(), now, next, visible)
+	if err != nil {
+		s.fail(w, r, "site.home_render", err)
+		return
+	}
+	s.render(r.Context(), w, "home", data)
+}
+
+func (s *Server) meeting(w http.ResponseWriter, r *http.Request) {
+	slug := chi.URLParam(r, "slug")
+	m, err := s.store.VisibleMeetingBySlug(r.Context(), slug)
+	if err != nil {
+		if store.ErrNoRows(err) {
+			s.notFound(w, r)
+			return
+		}
+		s.fail(w, r, "site.meeting", err)
+		return
+	}
+	now := time.Now()
+	view, err := s.meetingView(r.Context(), m, now)
+	if err != nil {
+		s.fail(w, r, "site.meeting_view", err)
+		return
+	}
+	dateVars := map[string]any{
+		"Date":        view.Date,
+		"Weekday":     view.Weekday,
+		"Time":        view.Time,
+		"TopicsShort": view.TopicsShort,
+	}
+	title, err := s.texts.Render(r.Context(), "site.meta.meeting.title", dateVars)
+	if err != nil {
+		s.fail(w, r, "site.meta_meeting_title", err)
+		return
+	}
+	description, err := s.texts.Render(r.Context(), "site.meta.meeting.description", dateVars)
+	if err != nil {
+		s.fail(w, r, "site.meta_meeting_description", err)
+		return
+	}
+	timeHeading, err := s.texts.Render(r.Context(), "site.time_heading", nil)
+	if err != nil {
+		s.fail(w, r, "site.time_heading", err)
+		return
+	}
+	placeHeading, err := s.texts.Render(r.Context(), "site.place_heading", nil)
+	if err != nil {
+		s.fail(w, r, "site.place_heading", err)
+		return
+	}
+	topicsHeading, err := s.texts.Render(r.Context(), "site.topics_heading", nil)
+	if err != nil {
+		s.fail(w, r, "site.topics_heading", err)
+		return
+	}
+	page := meetingPage{
+		Title:         title.Text,
+		Description:   description.Text,
+		Canonical:     s.canonical("/meetings/" + m.Slug),
+		Meeting:       view,
+		CSS:           s.styles,
+		TimeHeading:   timeHeading.Text,
+		PlaceHeading:  placeHeading.Text,
+		TopicsHeading: topicsHeading.Text,
+		BackText:      "На главную",
+	}
+	if !view.Past && !view.Cancelled {
+		page.JSONLD = s.eventJSONLD(view, now)
+	}
+	s.render(r.Context(), w, "meeting", page)
+}
+
+func (s *Server) poster(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	p, err := s.store.Poster(r.Context(), id)
+	if err != nil {
+		if store.ErrNoRows(err) {
+			s.notFound(w, r)
+			return
+		}
+		s.fail(w, r, "site.poster", err)
+		return
+	}
+	w.Header().Set("Content-Type", p.MimeType)
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	_, _ = w.Write(p.Data)
+}
+
+func (s *Server) robots(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	if s.opts.Env == "test" {
+		_, _ = w.Write([]byte("User-agent: *\nDisallow: /\n"))
+		return
+	}
+	var b strings.Builder
+	b.WriteString("User-agent: *\nAllow: /\n")
+	if s.opts.PublicURL != "" {
+		fmt.Fprintf(&b, "Sitemap: %s/sitemap.xml\n", s.opts.PublicURL)
+	}
+	_, _ = w.Write([]byte(b.String()))
+}
+
+func (s *Server) sitemap(w http.ResponseWriter, r *http.Request) {
+	visible, err := s.store.VisibleMeetings(r.Context())
+	if err != nil {
+		s.fail(w, r, "site.sitemap", err)
+		return
+	}
+	urls := []sitemapURL{{Loc: s.canonical("/")}}
+	for _, m := range visible {
+		urls = append(urls, sitemapURL{Loc: s.canonical("/meetings/" + m.Slug), LastMod: time.Unix(m.UpdatedAt, 0).UTC().Format("2006-01-02")})
+	}
+	doc := sitemapDoc{URLs: urls}
+	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+	_, _ = w.Write([]byte(xml.Header))
+	_ = xml.NewEncoder(w).Encode(doc)
+}
+
+func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusNotFound)
+	if err := s.tmpl.ExecuteTemplate(w, "notfound", simplePage{
+		Title:       "Страница не найдена — Институт Мискатоник",
+		Description: "Страница не найдена.",
+		Canonical:   s.canonical(r.URL.Path),
+		CSS:         s.styles,
+	}); err != nil {
+		logx.Fail(r.Context(), s.store, "template.render_failed", err, "template_key", "notfound")
+	}
+}
+
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, operation string, err error) {
+	logx.Fail(r.Context(), s.store, "database.request_failed", err, "operation", operation)
+	http.Error(w, "internal server error", http.StatusInternalServerError)
+}
+
+func (s *Server) render(ctx context.Context, w http.ResponseWriter, name string, data any) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := s.tmpl.ExecuteTemplate(w, name, data); err != nil {
+		logx.Fail(ctx, s.store, "template.render_failed", err, "template_key", name)
+	}
+}
+
+func (s *Server) canonical(path string) string {
+	return s.opts.PublicURL + path
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+type sitemapDoc struct {
+	XMLName xml.Name     `xml:"urlset"`
+	XMLNS   string       `xml:"xmlns,attr"`
+	URLs    []sitemapURL `xml:"url"`
+}
+
+type sitemapURL struct {
+	Loc     string `xml:"loc"`
+	LastMod string `xml:"lastmod,omitempty"`
+}
+
+func (s *Server) eventJSONLD(view meetingView, now time.Time) template.JS {
+	event := map[string]any{
+		"@context":    "https://schema.org",
+		"@type":       "Event",
+		"name":        "Встреча клуба Институт Мискатоник",
+		"startDate":   view.TimeISO,
+		"eventStatus": "https://schema.org/EventScheduled",
+		"url":         s.canonical("/meetings/" + view.Slug),
+	}
+	if view.Place != "" {
+		event["location"] = map[string]any{"@type": "Place", "name": view.Place}
+	}
+	if view.Cancelled {
+		event["eventStatus"] = "https://schema.org/EventCancelled"
+	}
+	encoded, err := json.Marshal(event)
+	if err != nil {
+		return ""
+	}
+	return template.JS(encoded)
+}
