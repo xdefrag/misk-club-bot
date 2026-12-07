@@ -331,7 +331,9 @@ func (c *Client) redact(err error) error {
 
 func redactPayload(payload string) string {
 	var value any
-	if err := json.Unmarshal([]byte(payload), &value); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(payload))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
 		return "<redacted>"
 	}
 	redactValue(value)
