@@ -161,6 +161,22 @@ func (s *Service) handleCallback(ctx context.Context, cq *models.CallbackQuery) 
 		}
 		s.mainMenu(ctx, user.ID, actorFromUser(user))
 
+	case data == "mtg:cancelinput":
+		state, err := s.store.Dialog(ctx, user.ID)
+		if err != nil {
+			s.failDB(ctx, "dialog", err)
+			return err
+		}
+		if err := s.resetDialog(ctx, user.ID); err != nil {
+			return err
+		}
+		s.sendKey(ctx, user.ID, "bot.common.cancelled", nil, telegram.Markup{})
+		if state.Flow == "meeting" && state.MeetingID != 0 {
+			s.meetingMenu(ctx, user.ID, state.MeetingID)
+		} else {
+			s.mainMenu(ctx, user.ID, actorFromUser(user))
+		}
+
 	case strings.HasPrefix(data, "mtg:open:"):
 		id, ok := callbackID(data, "mtg:open:")
 		if !ok {
@@ -294,7 +310,7 @@ func (s *Service) startNewMeeting(ctx context.Context, chatID int64) error {
 		s.sendCommonError(ctx, chatID)
 		return err
 	}
-	s.sendKey(ctx, chatID, "bot.meeting.ask_datetime", map[string]any{"DefaultTime": defaultTime}, telegram.Markup{})
+	s.sendInputKey(ctx, chatID, "bot.meeting.ask_datetime", map[string]any{"DefaultTime": defaultTime})
 	return nil
 }
 
@@ -328,13 +344,13 @@ func (s *Service) startStep(ctx context.Context, chatID, meetingID int64, step s
 			s.sendCommonError(ctx, chatID)
 			return err
 		}
-		s.sendKey(ctx, chatID, "bot.meeting.ask_datetime", map[string]any{"DefaultTime": defaultTime}, telegram.Markup{})
+		s.sendInputKey(ctx, chatID, "bot.meeting.ask_datetime", map[string]any{"DefaultTime": defaultTime})
 	case "topic":
-		s.sendKey(ctx, chatID, "bot.meeting.ask_topic", nil, telegram.Markup{})
+		s.sendInputKey(ctx, chatID, "bot.meeting.ask_topic", nil)
 	case "place":
-		s.sendKey(ctx, chatID, "bot.meeting.ask_place", nil, telegram.Markup{})
+		s.sendInputKey(ctx, chatID, "bot.meeting.ask_place", nil)
 	case "poster":
-		s.sendKey(ctx, chatID, "bot.meeting.ask_poster", nil, telegram.Markup{})
+		s.sendInputKey(ctx, chatID, "bot.meeting.ask_poster", nil)
 	}
 	return nil
 }

@@ -47,6 +47,20 @@ func (s *Service) sendKey(ctx context.Context, chatID int64, key string, vars ma
 	return true
 }
 
+func (s *Service) inputCancelMarkup(ctx context.Context) telegram.Markup {
+	text, ok := s.button(ctx, "bot.btn.cancel")
+	if !ok {
+		return telegram.Markup{}
+	}
+	return telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: [][]telegram.Button{{
+		{Text: text, Data: "mtg:cancelinput"},
+	}}}}
+}
+
+func (s *Service) sendInputKey(ctx context.Context, chatID int64, key string, vars map[string]any) bool {
+	return s.sendKey(ctx, chatID, key, vars, s.inputCancelMarkup(ctx))
+}
+
 func (s *Service) sendCommonError(ctx context.Context, chatID int64) {
 	out, err := s.texts.Render(ctx, "bot.common.error", nil)
 	if err != nil {

@@ -27,17 +27,41 @@ func TestSeedTemplatesParseAndRender(t *testing.T) {
 	assert.NotZero(t, out.TemplateVersionID)
 
 	announcement, err := service.Render(context.Background(), "announcement", map[string]any{
-		"ClubName": "Институт Мискатоник",
-		"Weekday":  "суббота",
-		"Date":     "12 декабря 2026",
-		"Time":     "19:00",
-		"Place":    "Белград",
-		"Topics":   "1. Тема",
+		"ClubName":    "Институт Мискатоник",
+		"Weekday":     "суббота",
+		"Date":        "12 декабря 2026",
+		"DateNumeric": "12.12.2026",
+		"Time":        "19:00",
+		"Place":       "Белград",
+		"Topics":      "1. Тема",
 	})
 	require.NoError(t, err)
-	assert.Contains(t, announcement.Text, "Институт Мискатоник")
+	assert.Contains(t, announcement.Text, "12.12.2026")
 	assert.Contains(t, announcement.Text, "Белград")
 	assert.Contains(t, announcement.Text, "1. Тема")
+	assert.Contains(t, announcement.Text, "Цена: 500rsd")
+}
+
+func TestAnnouncementDefaults(t *testing.T) {
+	st, err := store.Open(context.Background(), t.TempDir())
+	require.NoError(t, err)
+	defer func() { _ = st.Close() }()
+
+	service := texts.New(st)
+	announcement, err := service.Render(context.Background(), "announcement", map[string]any{
+		"ClubName":    "Институт Мискатоник",
+		"Weekday":     "среда",
+		"Date":        "9 декабря 2026",
+		"DateNumeric": "09.12.2026",
+		"Time":        "19:00",
+		"Place":       "",
+		"Topics":      "",
+	})
+	require.NoError(t, err)
+	assert.Contains(t, announcement.Text, "09.12.2026 19:00")
+	assert.Contains(t, announcement.Text, `<a href="https://t.me/cardak_caja/670">Чердак Чая</a>`)
+	assert.Contains(t, announcement.Text, "Темы\n\nTBD")
+	assert.Contains(t, announcement.Text, `<a href="https://t.me/cardak_caja/645?single">чай</a>`)
 }
 
 func TestMissingVariableIsError(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"html"
 
 	"github.com/go-telegram/bot/models"
 
@@ -38,7 +39,7 @@ func (s *Service) createMeeting(ctx context.Context, user models.User, raw strin
 	}
 	start, err := parseMeetingTime(raw, defaultTime, s.now())
 	if err != nil {
-		s.sendKey(ctx, user.ID, "bot.meeting.invalid_datetime", nil, telegram.Markup{})
+		s.sendInputKey(ctx, user.ID, "bot.meeting.invalid_datetime", nil)
 		return nil
 	}
 	loc := texts.Location()
@@ -78,7 +79,7 @@ func (s *Service) createMeeting(ctx context.Context, user models.User, raw strin
 		return err
 	}
 	if !captionFits(caption.Text) {
-		s.sendKey(ctx, user.ID, "bot.meeting.too_long", nil, telegram.Markup{})
+		s.sendInputKey(ctx, user.ID, "bot.meeting.too_long", nil)
 		return nil
 	}
 
@@ -175,7 +176,7 @@ func (s *Service) changeDatetime(ctx context.Context, user models.User, meetingI
 	}
 	start, err := parseMeetingTime(raw, defaultTime, s.now())
 	if err != nil {
-		s.sendKey(ctx, user.ID, "bot.meeting.invalid_datetime", nil, telegram.Markup{})
+		s.sendInputKey(ctx, user.ID, "bot.meeting.invalid_datetime", nil)
 		return nil
 	}
 	loc := texts.Location()
@@ -195,7 +196,7 @@ func (s *Service) changeDatetime(ctx context.Context, user models.User, meetingI
 		return err
 	}
 	if !captionFits(caption.Text) {
-		s.sendKey(ctx, user.ID, "bot.meeting.too_long", nil, telegram.Markup{})
+		s.sendInputKey(ctx, user.ID, "bot.meeting.too_long", nil)
 		return nil
 	}
 	if err := s.store.UpdateMeeting(ctx, meetingID, map[string]any{
@@ -248,7 +249,7 @@ func (s *Service) addTopic(ctx context.Context, user models.User, meetingID int6
 		return err
 	}
 	if !captionFits(caption.Text) {
-		s.sendKey(ctx, user.ID, "bot.meeting.too_long", nil, telegram.Markup{})
+		s.sendInputKey(ctx, user.ID, "bot.meeting.too_long", nil)
 		return nil
 	}
 	topic, err := s.store.AddTopic(ctx, meetingID, text, auditEntry(who, "meeting.topic_added", "topic", 0, mergeTemplate(map[string]any{"meeting_id": meetingID}, caption)))
@@ -290,7 +291,7 @@ func (s *Service) deleteTopic(ctx context.Context, user models.User, meetingID, 
 		return err
 	}
 	if !captionFits(caption.Text) {
-		s.sendKey(ctx, user.ID, "bot.meeting.too_long", nil, telegram.Markup{})
+		s.sendInputKey(ctx, user.ID, "bot.meeting.too_long", nil)
 		return nil
 	}
 	if err := s.store.DeleteTopic(ctx, topicID, auditEntry(who, "meeting.topic_removed", "topic", topicID, mergeTemplate(map[string]any{"meeting_id": meetingID}, caption))); err != nil {
@@ -327,7 +328,7 @@ func (s *Service) changePlace(ctx context.Context, user models.User, meetingID i
 		return err
 	}
 	if !captionFits(caption.Text) {
-		s.sendKey(ctx, user.ID, "bot.meeting.too_long", nil, telegram.Markup{})
+		s.sendInputKey(ctx, user.ID, "bot.meeting.too_long", nil)
 		return nil
 	}
 	if err := s.store.UpdateMeeting(ctx, meetingID, map[string]any{"place": place}, auditEntry(who, "meeting.place_changed", "meeting", meetingID, mergeTemplate(nil, caption))); err != nil {
@@ -516,7 +517,7 @@ func (s *Service) publishAnnouncement(ctx context.Context, user models.User, mee
 		return err
 	}
 	if !captionFits(caption.Text) {
-		s.sendKey(ctx, user.ID, "bot.meeting.too_long", nil, telegram.Markup{})
+		s.sendInputKey(ctx, user.ID, "bot.meeting.too_long", nil)
 		return nil
 	}
 	action := "announcement.published"
@@ -625,10 +626,12 @@ func (s *Service) renderAnnouncement(ctx context.Context, m store.Meeting, topic
 	if err != nil {
 		return texts.Rendered{}, err
 	}
-	vars := dateVars(meetingStart(m))
-	vars["ClubName"] = clubName
-	vars["Place"] = place
-	vars["Topics"] = texts.TopicsNumbered(topics)
+	start := meetingStart(m)
+	vars := dateVars(start)
+	vars["DateNumeric"] = start.Format("02.01.2006")
+	vars["ClubName"] = html.EscapeString(clubName)
+	vars["Place"] = html.EscapeString(place)
+	vars["Topics"] = html.EscapeString(texts.TopicsNumbered(topics))
 	out, ok := s.render(ctx, "announcement", vars)
 	if !ok {
 		return texts.Rendered{}, fmt.Errorf("render announcement")

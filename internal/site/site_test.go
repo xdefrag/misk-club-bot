@@ -60,12 +60,13 @@ func seedMeeting(t *testing.T, st *store.Store, tx *texts.Texts, slug string, st
 	version, err := st.ActiveTemplate(ctx, "announcement")
 	require.NoError(t, err)
 	caption, err := tx.Render(ctx, "announcement", map[string]any{
-		"ClubName": "Институт Мискатоник",
-		"Weekday":  texts.Weekday(start),
-		"Date":     texts.Date(start),
-		"Time":     texts.Clock(start),
-		"Place":    "Белград",
-		"Topics":   texts.TopicsNumbered(topics),
+		"ClubName":    "Институт Мискатоник",
+		"Weekday":     texts.Weekday(start),
+		"Date":        texts.Date(start),
+		"DateNumeric": start.Format("02.01.2006"),
+		"Time":        texts.Clock(start),
+		"Place":       "Белград",
+		"Topics":      texts.TopicsNumbered(topics),
 	})
 	require.NoError(t, err)
 	_, err = st.SavePublication(ctx, store.ChannelPublication{

@@ -181,23 +181,32 @@ UPDATE template_version
 SET is_active = 0
 WHERE template_key = 'announcement' AND is_active = 1;
 
+UPDATE template
+SET allowed_vars = '["ClubName","Weekday","Date","DateNumeric","Time","Place","Topics"]'
+WHERE key = 'announcement';
+
 INSERT INTO template_version (template_key, version, text, author, created_at, is_active)
 VALUES (
     'announcement',
     (SELECT MAX(version) + 1 FROM template_version WHERE template_key = 'announcement'),
-    '{{.ClubName}} приглашает на встречу клуба
+    '😅 TBD
 
-{{.Weekday}}, {{.Date}}, в {{.Time}}
-{{if .Place}}Место: {{.Place}}
-{{end}}
-Темы:
-{{if .Topics}}{{.Topics}}{{else}}Темы уточняются{{end}}',
+⌛ {{.DateNumeric}} {{.Time}}
+📍 {{if .Place}}{{.Place}}{{else}}<a href="https://t.me/cardak_caja/670">Чердак Чая</a>, Белград{{end}}
+
+Темы
+
+{{if .Topics}}{{.Topics}}{{else}}TBD{{end}}
+
+Цена: 500rsd + <a href="https://t.me/cardak_caja/645?single">чай</a>',
     'admin',
     unixepoch(),
     1
 );
 COMMIT;
 ```
+
+Подписи анонсов отправляются с `parse_mode=HTML`, поэтому в шаблоне можно использовать ссылки `<a href="...">текст</a>`. Значения `Place`, `Topics` и `ClubName` экранируются перед подстановкой.
 
 Перед запуском приложение разбирает все активные шаблоны. Ошибка разбора попадает в `error_entry` и журнал событием `template.render_failed`.
 

@@ -253,8 +253,8 @@ func TestCreateMeetingPublishesOnceAndIgnoresDuplicateUpdate(t *testing.T) {
 
 	require.Len(t, fake.photos, 1)
 	assert.Equal(t, int64(-200), fake.photos[0].chatID)
-	assert.Contains(t, fake.photos[0].caption, "Институт Мискатоник")
-	assert.Contains(t, fake.photos[0].caption, "приглашает")
+	assert.Contains(t, fake.photos[0].caption, "Чердак Чая")
+	assert.Contains(t, fake.photos[0].caption, "Цена: 500rsd")
 
 	m, err := st.NextScheduledMeeting(ctx, time.Now().Unix())
 	require.NoError(t, err)
@@ -288,7 +288,7 @@ func TestEditMeetingUpdatesPublicationOnce(t *testing.T) {
 	fake.send(service, 100, time.Now().In(texts.Location()).AddDate(0, 0, 2).Format("02.01.2006"))
 
 	require.Len(t, fake.captions, 1)
-	assert.Contains(t, fake.captions[0].caption, "Институт Мискатоник")
+	assert.Contains(t, fake.captions[0].caption, "Цена: 500rsd")
 	updated, err := st.Meeting(ctx, m.ID)
 	require.NoError(t, err)
 	assert.Equal(t, m.Slug, updated.Slug)
@@ -563,4 +563,48 @@ func chatMemberUpdate(updateID, chatID, userID int64) *models.Update {
 			},
 		},
 	}
+}
+
+func TestInputCancelButtonReturnsToMeetingMenu(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	m := createMeeting(t, st, fake, service)
+
+	fake.callback(service, 100, fmt.Sprintf("mtg:topic:%d", m.ID))
+	last := fake.lastText()
+	require.NotNil(t, last.markup.Inline)
+	cancelFound := false
+	for _, row := range last.markup.Inline.Rows {
+		for _, button := range row {
+			if button.Text == "Отмена" && button.Data == "mtg:cancelinput" {
+				cancelFound = true
+			}
+		}
+	}
+	assert.True(t, cancelFound)
+
+	fake.callback(service, 100, "mtg:cancelinput")
+	state, err := st.Dialog(ctx, 100)
+	require.NoError(t, err)
+	assert.Empty(t, state.Flow)
+	assert.Empty(t, state.Step)
+	assert.Contains(t, fake.lastText().text, "Публикация")
+}
+
+func TestInputCancelForNewMeetingReturnsMainMenu(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+
+	fake.send(service, 100, "Новая встреча")
+	last := fake.lastText()
+	require.NotNil(t, last.markup.Inline)
+	require.Len(t, last.markup.Inline.Rows, 1)
+	assert.Equal(t, "mtg:cancelinput", last.markup.Inline.Rows[0][0].Data)
+
+	fake.callback(service, 100, "mtg:cancelinput")
+	state, err := st.Dialog(ctx, 100)
+	require.NoError(t, err)
+	assert.Empty(t, state.Flow)
+	assert.Empty(t, state.Step)
+	assert.Contains(t, fake.lastText().text, "Здравствуйте")
 }

@@ -196,9 +196,10 @@ func (c *Client) SendPhoto(ctx context.Context, chatID int64, photo Photo, capti
 		return SentMessage{}, err
 	}
 	msg, err := c.api.SendPhoto(ctx, &tgbot.SendPhotoParams{
-		ChatID:  chatID,
-		Photo:   inputFile(photo),
-		Caption: caption,
+		ChatID:    chatID,
+		Photo:     inputFile(photo),
+		Caption:   caption,
+		ParseMode: models.ParseModeHTML,
 	})
 	if err != nil {
 		return SentMessage{}, c.redact(err)
@@ -229,6 +230,7 @@ func (c *Client) EditMessageCaption(ctx context.Context, chatID, messageID int64
 		ChatID:    chatID,
 		MessageID: int(messageID),
 		Caption:   caption,
+		ParseMode: models.ParseModeHTML,
 	})
 	return c.redact(err)
 }
@@ -238,7 +240,7 @@ func (c *Client) EditMessageMedia(ctx context.Context, chatID, messageID int64, 
 	if err := c.guard(ctx, chatID, "edit_message_media"); err != nil {
 		return err
 	}
-	media := &models.InputMediaPhoto{Caption: caption}
+	media := &models.InputMediaPhoto{Caption: caption, ParseMode: models.ParseModeHTML}
 	if photo.FileID != "" {
 		media.Media = photo.FileID
 	} else {

@@ -37,7 +37,7 @@ func TestSeedSettingsAndTemplates(t *testing.T) {
 
 	version, err := st.ActiveTemplate(ctx, "announcement")
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), version.Version)
+	assert.Equal(t, int64(2), version.Version)
 	assert.Equal(t, int64(1), version.IsActive)
 }
 
