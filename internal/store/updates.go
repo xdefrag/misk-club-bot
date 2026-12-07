@@ -10,6 +10,7 @@ import (
 // AcceptUpdate сохраняет входящее обновление; false означает повтор.
 // Ключ inbound_update — update_id, поэтому нужен собственный INSERT ... ON CONFLICT.
 func (s *Store) AcceptUpdate(ctx context.Context, updateID int64, typ string, payload []byte) (bool, error) {
+	//nolint:forbidigo // inbound_update has a non-id key and needs INSERT ... ON CONFLICT.
 	res, err := s.db.ExecContext(ctx,
 		`INSERT INTO inbound_update (update_id, received_at, type, payload, status, attempts, error_id)
 		 VALUES (?, ?, ?, ?, 'new', 0, NULL)
@@ -42,6 +43,7 @@ func (s *Store) FinishUpdate(ctx context.Context, updateID int64, status string,
 	if err != nil {
 		return err
 	}
+	//nolint:forbidigo // inbound_update has a non-id key; the query itself is built with Squirrel.
 	_, err = s.db.ExecContext(ctx, query, args...)
 	return err
 }
@@ -59,6 +61,7 @@ func (s *Store) PendingUpdates(ctx context.Context) ([]InboundUpdate, error) {
 // SaveDialog сохраняет состояние диалога.
 // Ключ dialog_state — user_tg_id, поэтому нужен собственный upsert.
 func (s *Store) SaveDialog(ctx context.Context, state DialogState) error {
+	//nolint:forbidigo // dialog_state has a non-id key and needs an upsert.
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO dialog_state (user_tg_id, flow, step, meeting_id, updated_at)
 		 VALUES (?, ?, ?, ?, ?)
@@ -88,6 +91,7 @@ func (s *Store) Dialog(ctx context.Context, userTGID int64) (DialogState, error)
 
 // ResetDialog удаляет состояние диалога.
 func (s *Store) ResetDialog(ctx context.Context, userTGID int64) error {
+	//nolint:forbidigo // dialog_state has a non-id key; DELETE is not an INSERT or UPDATE.
 	_, err := s.db.ExecContext(ctx, "DELETE FROM dialog_state WHERE user_tg_id = ?", userTGID)
 	return err
 }

@@ -1,0 +1,10 @@
+version: "2"
+
+linters:
+  enable:
+    - forbidigo
+  settings:
+    forbidigo:
+      forbid:
+        - pattern: '\.(ExecContext|GetContext|SelectContext)$'
+          msg: "Use the centralized Squirrel-based store helpers"

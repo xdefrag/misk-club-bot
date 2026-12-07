@@ -61,6 +61,7 @@ func (s *Store) Ping(ctx context.Context) error {
 
 // Backup создаёт резервную копию базы.
 func (s *Store) Backup(ctx context.Context, path string) error {
+	//nolint:forbidigo // VACUUM INTO is a SQLite maintenance command, not a query built with Squirrel.
 	_, err := s.db.ExecContext(ctx, "VACUUM INTO ?", path)
 	return err
 }
@@ -93,6 +94,7 @@ func getSelect(ctx context.Context, db reader, dest any, builder squirrel.Select
 	if err != nil {
 		return err
 	}
+	//nolint:forbidigo // The helper accepts a Squirrel SelectBuilder and executes its generated query.
 	return db.GetContext(ctx, dest, query, args...)
 }
 
@@ -101,6 +103,7 @@ func selectSelect(ctx context.Context, db reader, dest any, builder squirrel.Sel
 	if err != nil {
 		return err
 	}
+	//nolint:forbidigo // The helper accepts a Squirrel SelectBuilder and executes its generated query.
 	return db.SelectContext(ctx, dest, query, args...)
 }
 
@@ -110,6 +113,7 @@ func insertRow(ctx context.Context, db execer, table string, row map[string]any)
 	if err != nil {
 		return 0, err
 	}
+	//nolint:forbidigo // The helper constructs the query from a table and Squirrel SetMap.
 	res, err := db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, err
@@ -123,6 +127,7 @@ func updateRow(ctx context.Context, db execer, table string, id int64, changes m
 	if err != nil {
 		return err
 	}
+	//nolint:forbidigo // The helper constructs the query with squirrel.Update.
 	_, err = db.ExecContext(ctx, query, args...)
 	return err
 }

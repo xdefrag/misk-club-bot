@@ -3,8 +3,10 @@ package telegram
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
+	tgbot "github.com/go-telegram/bot"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -45,4 +47,22 @@ func TestRedactToken(t *testing.T) {
 	err := client.redact(errors.New("Get https://api.telegram.org/bot123:secret/getFile: dial tcp"))
 	assert.NotContains(t, err.Error(), "123:secret")
 	assert.Contains(t, err.Error(), "***")
+}
+
+func TestRedactPreservesTelegramErrorChain(t *testing.T) {
+	client := &Client{token: "123:secret"}
+
+	gone := fmt.Errorf("%w, message to delete not found for https://api.telegram.org/bot123:secret/deleteMessage", tgbot.ErrorBadRequest)
+	redactedGone := client.redact(gone)
+	assert.NotContains(t, redactedGone.Error(), "123:secret")
+	assert.True(t, errors.Is(redactedGone, tgbot.ErrorBadRequest))
+	assert.True(t, IsMessageGone(redactedGone))
+
+	notModified := fmt.Errorf("%w, message is not modified", tgbot.ErrorBadRequest)
+	redactedNotModified := client.redact(notModified)
+	assert.True(t, errors.Is(redactedNotModified, tgbot.ErrorBadRequest))
+	assert.True(t, IsMessageNotModified(redactedNotModified))
+
+	assert.False(t, IsMessageGone(client.redact(errors.New("network failure"))))
+	assert.False(t, IsMessageNotModified(client.redact(errors.New("network failure"))))
 }

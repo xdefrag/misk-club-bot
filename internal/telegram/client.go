@@ -318,6 +318,15 @@ func (c *Client) DownloadFile(ctx context.Context, fileID string) ([]byte, error
 	return data, nil
 }
 
+type redactedError struct {
+	err     error
+	message string
+}
+
+func (e *redactedError) Error() string { return e.message }
+
+func (e *redactedError) Unwrap() error { return e.err }
+
 func (c *Client) redact(err error) error {
 	if err == nil {
 		return nil
@@ -326,7 +335,7 @@ func (c *Client) redact(err error) error {
 	if c.token != "" {
 		message = strings.ReplaceAll(message, c.token, "***")
 	}
-	return errors.New(message)
+	return &redactedError{err: err, message: message}
 }
 
 func redactPayload(payload string) string {
