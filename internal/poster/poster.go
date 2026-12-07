@@ -28,7 +28,7 @@ func Placeholder(clubName, clock string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer face.Close()
+	defer func() { _ = face.Close() }()
 	d := &font.Drawer{Dst: img, Src: image.NewUniform(color.White), Face: face}
 
 	lines := []string{clubName, clock}

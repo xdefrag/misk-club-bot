@@ -4,6 +4,7 @@ package telegram
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -63,6 +64,7 @@ func (e *GuardError) Error() string {
 // Client — обёртка над ботом.
 type Client struct {
 	api           *tgbot.Bot
+	token         string
 	clubChatID    int64
 	clubChannelID int64
 	guardReporter func(ctx context.Context, chatID int64, operation string)
@@ -74,7 +76,7 @@ type Client struct {
 
 // New создаёт клиента с подпиской на обновления этапов 4–5.
 func New(token string, clubChatID, clubChannelID int64, guardReporter func(ctx context.Context, chatID int64, operation string)) (*Client, error) {
-	c := &Client{clubChatID: clubChatID, clubChannelID: clubChannelID, guardReporter: guardReporter}
+	c := &Client{token: token, clubChatID: clubChatID, clubChannelID: clubChannelID, guardReporter: guardReporter}
 	opts := []tgbot.Option{
 		tgbot.WithAllowedUpdates(tgbot.AllowedUpdates{
 			models.AllowedUpdateMessage,
@@ -106,10 +108,10 @@ func New(token string, clubChatID, clubChannelID int64, guardReporter func(ctx c
 					payload = parts[1]
 				}
 				method := path.Base(strings.SplitN(url, "?", 2)[0])
-				c.debugHandler(method, payload)
+				c.debugHandler(method, redactPayload(payload))
 				return
 			}
-			c.debugHandler("", msg)
+			c.debugHandler("", "<redacted>")
 		}),
 		tgbot.WithDefaultHandler(func(ctx context.Context, _ *tgbot.Bot, update *models.Update) {
 			if c.defaultHandler != nil {
@@ -119,7 +121,7 @@ func New(token string, clubChatID, clubChannelID int64, guardReporter func(ctx c
 	}
 	api, err := tgbot.New(token, opts...)
 	if err != nil {
-		return nil, err
+		return nil, c.redact(err)
 	}
 	c.api = api
 	return c, nil
@@ -152,7 +154,7 @@ func (c *Client) Start(ctx context.Context) {
 func (c *Client) GetMe(ctx context.Context) (string, error) {
 	me, err := c.api.GetMe(ctx)
 	if err != nil {
-		return "", err
+		return "", c.redact(err)
 	}
 	return me.Username, nil
 }
@@ -183,7 +185,7 @@ func (c *Client) SendMessage(ctx context.Context, chatID int64, text string, mar
 		ReplyMarkup: replyMarkup(markup),
 	})
 	if err != nil {
-		return SentMessage{}, err
+		return SentMessage{}, c.redact(err)
 	}
 	return SentMessage{ID: int64(msg.ID)}, nil
 }
@@ -199,7 +201,7 @@ func (c *Client) SendPhoto(ctx context.Context, chatID int64, photo Photo, capti
 		Caption: caption,
 	})
 	if err != nil {
-		return SentMessage{}, err
+		return SentMessage{}, c.redact(err)
 	}
 	return SentMessage{ID: int64(msg.ID), FileID: largestPhoto(msg.Photo)}, nil
 }
@@ -215,7 +217,7 @@ func (c *Client) EditMessageText(ctx context.Context, chatID, messageID int64, t
 		Text:        text,
 		ReplyMarkup: replyMarkup(markup),
 	})
-	return err
+	return c.redact(err)
 }
 
 // EditMessageCaption изменяет подпись сообщения.
@@ -228,7 +230,7 @@ func (c *Client) EditMessageCaption(ctx context.Context, chatID, messageID int64
 		MessageID: int(messageID),
 		Caption:   caption,
 	})
-	return err
+	return c.redact(err)
 }
 
 // EditMessageMedia заменяет изображение и подпись сообщения.
@@ -248,7 +250,7 @@ func (c *Client) EditMessageMedia(ctx context.Context, chatID, messageID int64, 
 		MessageID: int(messageID),
 		Media:     media,
 	})
-	return err
+	return c.redact(err)
 }
 
 // DeleteMessage удаляет сообщение.
@@ -257,13 +259,13 @@ func (c *Client) DeleteMessage(ctx context.Context, chatID, messageID int64) err
 		return err
 	}
 	_, err := c.api.DeleteMessage(ctx, &tgbot.DeleteMessageParams{ChatID: chatID, MessageID: int(messageID)})
-	return err
+	return c.redact(err)
 }
 
 // AnswerCallbackQuery отвечает на нажатие кнопки.
 func (c *Client) AnswerCallbackQuery(ctx context.Context, callbackID string) error {
 	_, err := c.api.AnswerCallbackQuery(ctx, &tgbot.AnswerCallbackQueryParams{CallbackQueryID: callbackID})
-	return err
+	return c.redact(err)
 }
 
 // GetChatAdministrators возвращает идентификаторы администраторов.
@@ -273,7 +275,7 @@ func (c *Client) GetChatAdministrators(ctx context.Context, chatID int64) ([]int
 	}
 	members, err := c.api.GetChatAdministrators(ctx, &tgbot.GetChatAdministratorsParams{ChatID: chatID})
 	if err != nil {
-		return nil, err
+		return nil, c.redact(err)
 	}
 	ids := make([]int64, 0, len(members))
 	for _, member := range members {
@@ -295,21 +297,69 @@ func (c *Client) GetChatAdministrators(ctx context.Context, chatID int64) ([]int
 func (c *Client) DownloadFile(ctx context.Context, fileID string) ([]byte, error) {
 	file, err := c.api.GetFile(ctx, &tgbot.GetFileParams{FileID: fileID})
 	if err != nil {
-		return nil, err
+		return nil, c.redact(err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.api.FileDownloadLink(file), nil)
 	if err != nil {
-		return nil, err
+		return nil, c.redact(err)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, c.redact(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("download file: status %s", resp.Status)
 	}
-	return io.ReadAll(resp.Body)
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, c.redact(err)
+	}
+	return data, nil
+}
+
+func (c *Client) redact(err error) error {
+	if err == nil {
+		return nil
+	}
+	message := err.Error()
+	if c.token != "" {
+		message = strings.ReplaceAll(message, c.token, "***")
+	}
+	return errors.New(message)
+}
+
+func redactPayload(payload string) string {
+	var value any
+	if err := json.Unmarshal([]byte(payload), &value); err != nil {
+		return "<redacted>"
+	}
+	redactValue(value)
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return "<redacted>"
+	}
+	return strings.TrimSpace(buf.String())
+}
+
+func redactValue(value any) {
+	switch typed := value.(type) {
+	case map[string]any:
+		for key, item := range typed {
+			switch strings.ToLower(key) {
+			case "text", "caption", "question", "explanation":
+				typed[key] = "<redacted>"
+			default:
+				redactValue(item)
+			}
+		}
+	case []any:
+		for _, item := range typed {
+			redactValue(item)
+		}
+	}
 }
 
 func inputFile(photo Photo) models.InputFile {
@@ -366,4 +416,19 @@ func largestPhoto(sizes []models.PhotoSize) string {
 func IsGuardError(err error) bool {
 	var guard *GuardError
 	return errors.As(err, &guard)
+}
+
+// IsMessageNotModified сообщает, что Telegram уже имеет такое содержимое сообщения.
+func IsMessageNotModified(err error) bool {
+	return errors.Is(err, tgbot.ErrorBadRequest) && strings.Contains(err.Error(), "message is not modified")
+}
+
+// IsMessageGone сообщает, что сообщение уже удалено или недоступно.
+func IsMessageGone(err error) bool {
+	if !errors.Is(err, tgbot.ErrorBadRequest) {
+		return false
+	}
+	message := err.Error()
+	return strings.Contains(message, "message to delete not found") ||
+		strings.Contains(message, "message not found")
 }

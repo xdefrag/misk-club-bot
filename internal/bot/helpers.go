@@ -66,6 +66,24 @@ func (s *Service) failDB(ctx context.Context, operation string, err error) {
 	logx.Fail(ctx, s.store, "database.request_failed", err, "operation", operation)
 }
 
+// finishAction сбрасывает диалог и открывает меню встречи. Ошибка сброса
+// не отменяет уже выполненное действие, поэтому только журналируется.
+func (s *Service) finishAction(ctx context.Context, chatID, meetingID int64) {
+	if err := s.resetDialog(ctx, chatID); err != nil {
+		s.failDB(ctx, "reset_dialog", err)
+	}
+	s.meetingMenu(ctx, chatID, meetingID)
+}
+
+func (s *Service) setting(ctx context.Context, key, fallback string) (string, error) {
+	value, err := s.store.SettingOr(ctx, key, fallback)
+	if err != nil {
+		logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "setting", "key", key)
+		return "", err
+	}
+	return value, nil
+}
+
 func mergeTemplate(details map[string]any, caption texts.Rendered) map[string]any {
 	if details == nil {
 		details = map[string]any{}

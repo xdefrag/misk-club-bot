@@ -209,7 +209,7 @@ func (s *Server) poster(w http.ResponseWriter, r *http.Request) {
 		s.notFound(w, r)
 		return
 	}
-	p, err := s.store.Poster(r.Context(), id)
+	p, err := s.store.VisiblePoster(r.Context(), id)
 	if err != nil {
 		if store.ErrNoRows(err) {
 			s.notFound(w, r)

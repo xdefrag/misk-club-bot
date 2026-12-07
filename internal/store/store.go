@@ -83,6 +83,27 @@ type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
+type reader interface {
+	GetContext(ctx context.Context, dest any, query string, args ...any) error
+	SelectContext(ctx context.Context, dest any, query string, args ...any) error
+}
+
+func getSelect(ctx context.Context, db reader, dest any, builder squirrel.SelectBuilder) error {
+	query, args, err := builder.PlaceholderFormat(squirrel.Question).ToSql()
+	if err != nil {
+		return err
+	}
+	return db.GetContext(ctx, dest, query, args...)
+}
+
+func selectSelect(ctx context.Context, db reader, dest any, builder squirrel.SelectBuilder) error {
+	query, args, err := builder.PlaceholderFormat(squirrel.Question).ToSql()
+	if err != nil {
+		return err
+	}
+	return db.SelectContext(ctx, dest, query, args...)
+}
+
 // insertRow вставляет строку и возвращает идентификатор.
 func insertRow(ctx context.Context, db execer, table string, row map[string]any) (int64, error) {
 	query, args, err := squirrel.Insert(table).SetMap(row).PlaceholderFormat(squirrel.Question).ToSql()
@@ -121,8 +142,4 @@ func (s *Store) LogError(ctx context.Context, operation string, err error, detai
 		"message":   err.Error(),
 		"context":   string(encoded),
 	})
-}
-
-func nowUnix() int64 {
-	return time.Now().Unix()
 }

@@ -68,7 +68,7 @@ func runServe(ctx context.Context, _ *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
 	textsService := texts.New(st)
 	if err := textsService.ValidateAll(ctx); err != nil {
@@ -172,7 +172,7 @@ func runBackup(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	return st.Backup(ctx, path)
 }
 
@@ -195,7 +195,7 @@ func runHealthcheck(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("healthcheck returned %s", resp.Status)
 	}

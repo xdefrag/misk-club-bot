@@ -2,6 +2,7 @@ package bot_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	tgbot "github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -60,6 +62,9 @@ type fakeTelegram struct {
 	answered   int
 	nextID     int64
 	nextUpdate int64
+	captionErr error
+	mediaErr   error
+	deleteErr  error
 }
 
 func (f *fakeTelegram) SendMessage(_ context.Context, chatID int64, text string, markup telegram.Markup) (telegram.SentMessage, error) {
@@ -79,16 +84,25 @@ func (f *fakeTelegram) EditMessageText(_ context.Context, _ int64, _ int64, _ st
 }
 
 func (f *fakeTelegram) EditMessageCaption(_ context.Context, chatID, messageID int64, caption string) error {
+	if f.captionErr != nil {
+		return f.captionErr
+	}
 	f.captions = append(f.captions, captionEdit{chatID: chatID, messageID: messageID, caption: caption})
 	return nil
 }
 
 func (f *fakeTelegram) EditMessageMedia(_ context.Context, chatID, messageID int64, photo telegram.Photo, caption string) error {
+	if f.mediaErr != nil {
+		return f.mediaErr
+	}
 	f.medias = append(f.medias, mediaEdit{chatID: chatID, messageID: messageID, photo: photo, caption: caption})
 	return nil
 }
 
 func (f *fakeTelegram) DeleteMessage(_ context.Context, chatID, messageID int64) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
 	f.deleted = append(f.deleted, deletedMessage{chatID: chatID, messageID: messageID})
 	return nil
 }
@@ -412,4 +426,141 @@ func TestNonAdminCannotUseCallback(t *testing.T) {
 	fake.callback(service, 999, fmt.Sprintf("mtg:deleteyes:%d", m.ID))
 	assert.Empty(t, fake.deleted)
 	assert.Equal(t, "Этот бот предназначен для администраторов клуба.", fake.lastText().text)
+}
+
+func TestCancelDoesNotClaimSuccessWhenCaptionFails(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	m := createMeeting(t, st, fake, service)
+	fake.captionErr = errors.New("network failure")
+
+	fake.callback(service, 100, fmt.Sprintf("mtg:cancel:%d", m.ID))
+	fake.callback(service, 100, fmt.Sprintf("mtg:cancelyes:%d", m.ID))
+
+	cancelled, err := st.Meeting(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "cancelled", cancelled.Status)
+
+	success := false
+	commonError := false
+	for _, message := range fake.texts {
+		if strings.Contains(message.text, "Анонс в канале заменён") {
+			success = true
+		}
+		if message.text == "Не удалось выполнить действие. Ошибка записана в журнал." {
+			commonError = true
+		}
+	}
+	assert.False(t, success, "бот не должен подтверждать неудачную замену подписи")
+	assert.True(t, commonError)
+}
+
+func TestDeleteAnnouncementToleratesAlreadyDeletedMessage(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	m := createMeeting(t, st, fake, service)
+	fake.deleteErr = fmt.Errorf("%w, message to delete not found", tgbot.ErrorBadRequest)
+
+	fake.callback(service, 100, fmt.Sprintf("mtg:deleteyes:%d", m.ID))
+
+	publication, err := st.Publication(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "deleted", publication.State)
+}
+
+func TestRetryOfMeetingCreationDoesNotDuplicate(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	start := time.Now().Add(24 * time.Hour).Truncate(time.Minute)
+	_, err := st.CreateMeeting(ctx, store.Meeting{
+		Slug:           "retry-meeting",
+		StartsAt:       start.Unix(),
+		LocalDate:      start.Format("2006-01-02"),
+		LocalTime:      start.Format("15:04"),
+		TZ:             "Europe/Belgrade",
+		Status:         "scheduled",
+		Source:         "created",
+		OriginUpdateID: sql.NullInt64{Int64: 700, Valid: true},
+	}, nil, store.PosterAsset{Source: "placeholder", MimeType: "image/png", Data: []byte("png")},
+		store.AuditEntry{Action: "meeting.created", ActorType: "admin", ActorTGID: 100, ActorName: "Админ"})
+	require.NoError(t, err)
+	require.NoError(t, st.SaveDialog(ctx, store.DialogState{
+		UserTGID: 100, Flow: "new_meeting", Step: "datetime",
+	}))
+
+	update := fake.messageUpdate(100, tomorrow())
+	update.ID = 700
+	service.HandleUpdate(ctx, update)
+
+	meetings, err := st.UpcomingScheduled(ctx, time.Now().Unix())
+	require.NoError(t, err)
+	assert.Len(t, meetings, 1)
+	assert.Empty(t, fake.photos)
+	record, err := st.InboundUpdate(ctx, 700)
+	require.NoError(t, err)
+	assert.Equal(t, "done", record.Status)
+}
+
+func TestForeignChatMembershipIgnored(t *testing.T) {
+	st, _, service := newService(t)
+	ctx := context.Background()
+
+	service.HandleUpdate(ctx, chatMemberUpdate(800, -999, 200))
+	observations, err := st.MembershipObservations(ctx, 10)
+	require.NoError(t, err)
+	assert.Empty(t, observations)
+
+	service.HandleUpdate(ctx, chatMemberUpdate(801, -100, 200))
+	observations, err = st.MembershipObservations(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, observations, 1)
+	assert.Equal(t, "chat", observations[0].Resource)
+	assert.Equal(t, int64(200), observations[0].UserID)
+}
+
+func TestPollAndMyChatMemberAreStored(t *testing.T) {
+	st, _, service := newService(t)
+	ctx := context.Background()
+
+	myChatMember := &models.Update{
+		ID: 900,
+		MyChatMember: &models.ChatMemberUpdated{
+			Chat: models.Chat{ID: -200, Type: models.ChatTypeChannel},
+			OldChatMember: models.ChatMember{
+				Type:   models.ChatMemberTypeMember,
+				Member: &models.ChatMemberMember{User: &models.User{ID: 1}},
+			},
+			NewChatMember: models.ChatMember{
+				Type:          models.ChatMemberTypeAdministrator,
+				Administrator: &models.ChatMemberAdministrator{User: models.User{ID: 1}},
+			},
+		},
+	}
+	service.HandleUpdate(ctx, myChatMember)
+	record, err := st.InboundUpdate(ctx, 900)
+	require.NoError(t, err)
+	assert.Equal(t, "done", record.Status)
+
+	poll := &models.Update{ID: 901, Poll: &models.Poll{}}
+	service.HandleUpdate(ctx, poll)
+	record, err = st.InboundUpdate(ctx, 901)
+	require.NoError(t, err)
+	assert.Equal(t, "done", record.Status)
+}
+
+func chatMemberUpdate(updateID, chatID, userID int64) *models.Update {
+	return &models.Update{
+		ID: updateID,
+		ChatMember: &models.ChatMemberUpdated{
+			Chat: models.Chat{ID: chatID, Type: models.ChatTypeSupergroup},
+			OldChatMember: models.ChatMember{
+				Type: models.ChatMemberTypeLeft,
+				Left: &models.ChatMemberLeft{User: &models.User{ID: userID, FirstName: "Участник"}},
+			},
+			NewChatMember: models.ChatMember{
+				Type:   models.ChatMemberTypeMember,
+				Member: &models.ChatMemberMember{User: &models.User{ID: userID, FirstName: "Участник"}},
+			},
+		},
+	}
 }

@@ -23,17 +23,18 @@ type MembershipObservation struct {
 
 // Meeting — встреча клуба.
 type Meeting struct {
-	ID        int64  `db:"id"`
-	Slug      string `db:"slug"`
-	StartsAt  int64  `db:"starts_at"`
-	LocalDate string `db:"local_date"`
-	LocalTime string `db:"local_time"`
-	TZ        string `db:"tz"`
-	Place     string `db:"place"`
-	Status    string `db:"status"`
-	Source    string `db:"source"`
-	CreatedAt int64  `db:"created_at"`
-	UpdatedAt int64  `db:"updated_at"`
+	ID             int64         `db:"id"`
+	Slug           string        `db:"slug"`
+	StartsAt       int64         `db:"starts_at"`
+	LocalDate      string        `db:"local_date"`
+	LocalTime      string        `db:"local_time"`
+	TZ             string        `db:"tz"`
+	Place          string        `db:"place"`
+	Status         string        `db:"status"`
+	Source         string        `db:"source"`
+	CreatedAt      int64         `db:"created_at"`
+	UpdatedAt      int64         `db:"updated_at"`
+	OriginUpdateID sql.NullInt64 `db:"origin_update_id"`
 }
 
 // MeetingTopic — тема встречи.
@@ -140,13 +141,21 @@ type DialogState struct {
 	UpdatedAt int64  `db:"updated_at"`
 }
 
-const (
-	meetingCols = "id, slug, starts_at, local_date, local_time, tz, place, status, source, created_at, updated_at"
-	topicCols   = "id, meeting_id, position, text, deleted_at"
-	posterCols  = "id, meeting_id, source, mime_type, data, tg_file_id, is_current, created_at"
-	pubCols     = "id, meeting_id, tg_chat_id, tg_message_id, state, template_key, template_version_id, caption, poster_id, published_at, updated_at, deleted_at"
-	tmplCols    = "id, template_key, version, text, author, created_at, is_active"
-	auditCols   = "id, at, action, entity_type, entity_id, actor_type, actor_tg_id, actor_name, details"
-	updateCols  = "update_id, received_at, type, payload, status, attempts, error_id"
-	dialogCols  = "user_tg_id, flow, step, meeting_id, updated_at"
+var (
+	meetingColumns = []string{
+		"id", "slug", "starts_at", "local_date", "local_time", "tz",
+		"place", "status", "source", "created_at", "updated_at", "origin_update_id",
+	}
+	meetingColumnsPrefixed = []string{
+		"m.id", "m.slug", "m.starts_at", "m.local_date", "m.local_time", "m.tz",
+		"m.place", "m.status", "m.source", "m.created_at", "m.updated_at", "m.origin_update_id",
+	}
+	topicColumns          = []string{"id", "meeting_id", "position", "text", "deleted_at"}
+	posterColumns         = []string{"id", "meeting_id", "source", "mime_type", "data", "tg_file_id", "is_current", "created_at"}
+	posterColumnsPrefixed = []string{"p.id", "p.meeting_id", "p.source", "p.mime_type", "p.data", "p.tg_file_id", "p.is_current", "p.created_at"}
+	publicationColumns    = []string{"id", "meeting_id", "tg_chat_id", "tg_message_id", "state", "template_key", "template_version_id", "caption", "poster_id", "published_at", "updated_at", "deleted_at"}
+	templateColumns       = []string{"id", "template_key", "version", "text", "author", "created_at", "is_active"}
+	auditColumns          = []string{"id", "at", "action", "entity_type", "entity_id", "actor_type", "actor_tg_id", "actor_name", "details"}
+	updateColumns         = []string{"update_id", "received_at", "type", "payload", "status", "attempts", "error_id"}
+	dialogColumns         = []string{"user_tg_id", "flow", "step", "meeting_id", "updated_at"}
 )

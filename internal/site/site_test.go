@@ -154,6 +154,11 @@ func TestHiddenMeetingIsNotShown(t *testing.T) {
 	page := request(t, handler, http.MethodGet, "/meetings/"+hidden.Slug)
 	assert.Equal(t, http.StatusNotFound, page.Code)
 
+	asset, err := st.CurrentPoster(context.Background(), hidden.ID)
+	require.NoError(t, err)
+	posterRec := request(t, handler, http.MethodGet, fmt.Sprintf("/media/posters/%d", asset.ID))
+	assert.Equal(t, http.StatusNotFound, posterRec.Code)
+
 	sitemap := request(t, handler, http.MethodGet, "/sitemap.xml")
 	assert.NotContains(t, sitemap.Body.String(), hidden.Slug)
 }

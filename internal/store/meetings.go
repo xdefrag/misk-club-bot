@@ -5,9 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"time"
-)
 
-const meetingColsPrefixed = "m.id, m.slug, m.starts_at, m.local_date, m.local_time, m.tz, m.place, m.status, m.source, m.created_at, m.updated_at"
+	"github.com/Masterminds/squirrel"
+)
 
 const visibleCondition = `(EXISTS (SELECT 1 FROM channel_publication p WHERE p.meeting_id = m.id AND p.state = 'active') OR m.source = 'manual')`
 
@@ -17,7 +17,7 @@ func (s *Store) CreateMeeting(ctx context.Context, m Meeting, topics []string, p
 	if err != nil {
 		return Meeting{}, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	now := time.Now().Unix()
 	if m.CreatedAt == 0 {
@@ -27,16 +27,17 @@ func (s *Store) CreateMeeting(ctx context.Context, m Meeting, topics []string, p
 		m.UpdatedAt = now
 	}
 	id, err := insertRow(ctx, tx, "meeting", map[string]any{
-		"slug":       m.Slug,
-		"starts_at":  m.StartsAt,
-		"local_date": m.LocalDate,
-		"local_time": m.LocalTime,
-		"tz":         m.TZ,
-		"place":      m.Place,
-		"status":     m.Status,
-		"source":     m.Source,
-		"created_at": m.CreatedAt,
-		"updated_at": m.UpdatedAt,
+		"slug":             m.Slug,
+		"starts_at":        m.StartsAt,
+		"local_date":       m.LocalDate,
+		"local_time":       m.LocalTime,
+		"tz":               m.TZ,
+		"place":            m.Place,
+		"status":           m.Status,
+		"source":           m.Source,
+		"created_at":       m.CreatedAt,
+		"updated_at":       m.UpdatedAt,
+		"origin_update_id": nullInt64(m.OriginUpdateID),
 	})
 	if err != nil {
 		return Meeting{}, err
@@ -89,7 +90,7 @@ func (s *Store) UpdateMeeting(ctx context.Context, id int64, changes map[string]
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	if changes == nil {
 		changes = map[string]any{}
 	}
@@ -110,62 +111,94 @@ func (s *Store) UpdateMeeting(ctx context.Context, id int64, changes map[string]
 // Meeting возвращает встречу по идентификатору.
 func (s *Store) Meeting(ctx context.Context, id int64) (Meeting, error) {
 	var m Meeting
-	err := s.db.GetContext(ctx, &m, "SELECT "+meetingCols+" FROM meeting WHERE id = ?", id)
+	err := getSelect(ctx, s.db, &m, squirrel.Select(meetingColumns...).
+		From("meeting").
+		Where(squirrel.Eq{"id": id}))
 	return m, err
 }
 
 // MeetingBySlug возвращает встречу по адресу страницы.
 func (s *Store) MeetingBySlug(ctx context.Context, slug string) (Meeting, error) {
 	var m Meeting
-	err := s.db.GetContext(ctx, &m, "SELECT "+meetingCols+" FROM meeting WHERE slug = ?", slug)
+	err := getSelect(ctx, s.db, &m, squirrel.Select(meetingColumns...).
+		From("meeting").
+		Where(squirrel.Eq{"slug": slug}))
+	return m, err
+}
+
+// MeetingByOriginUpdate возвращает встречу, созданную этим обновлением Telegram.
+func (s *Store) MeetingByOriginUpdate(ctx context.Context, updateID int64) (Meeting, error) {
+	var m Meeting
+	err := getSelect(ctx, s.db, &m, squirrel.Select(meetingColumns...).
+		From("meeting").
+		Where(squirrel.Eq{"origin_update_id": updateID}))
 	return m, err
 }
 
 // VisibleMeetingBySlug возвращает видимую встречу по адресу страницы.
 func (s *Store) VisibleMeetingBySlug(ctx context.Context, slug string) (Meeting, error) {
 	var m Meeting
-	err := s.db.GetContext(ctx, &m,
-		"SELECT "+meetingColsPrefixed+" FROM meeting m WHERE m.slug = ? AND "+visibleCondition, slug)
+	err := getSelect(ctx, s.db, &m, squirrel.Select(meetingColumnsPrefixed...).
+		From("meeting m").
+		Where(squirrel.Eq{"m.slug": slug}).
+		Where(visibleCondition))
 	return m, err
 }
 
 // NextScheduledMeeting возвращает ближайшую предстоящую видимую встречу.
 func (s *Store) NextScheduledMeeting(ctx context.Context, now int64) (Meeting, error) {
 	var m Meeting
-	err := s.db.GetContext(ctx, &m,
-		"SELECT "+meetingColsPrefixed+" FROM meeting m WHERE m.status = 'scheduled' AND m.starts_at > ? AND "+visibleCondition+" ORDER BY m.starts_at ASC LIMIT 1", now)
+	err := getSelect(ctx, s.db, &m, squirrel.Select(meetingColumnsPrefixed...).
+		From("meeting m").
+		Where(squirrel.Eq{"m.status": "scheduled"}).
+		Where(squirrel.Gt{"m.starts_at": now}).
+		Where(visibleCondition).
+		OrderBy("m.starts_at ASC").
+		Limit(1))
 	return m, err
 }
 
 // UpcomingMeetings возвращает все предстоящие видимые встречи по возрастанию времени.
 func (s *Store) UpcomingMeetings(ctx context.Context, now int64) ([]Meeting, error) {
 	var list []Meeting
-	err := s.db.SelectContext(ctx, &list,
-		"SELECT "+meetingColsPrefixed+" FROM meeting m WHERE m.status = 'scheduled' AND m.starts_at > ? AND "+visibleCondition+" ORDER BY m.starts_at ASC", now)
+	err := selectSelect(ctx, s.db, &list, squirrel.Select(meetingColumnsPrefixed...).
+		From("meeting m").
+		Where(squirrel.Eq{"m.status": "scheduled"}).
+		Where(squirrel.Gt{"m.starts_at": now}).
+		Where(visibleCondition).
+		OrderBy("m.starts_at ASC"))
 	return list, err
 }
 
 // UpcomingScheduled возвращает все предстоящие встречи, включая встречи без публикации.
 func (s *Store) UpcomingScheduled(ctx context.Context, now int64) ([]Meeting, error) {
 	var list []Meeting
-	err := s.db.SelectContext(ctx, &list,
-		"SELECT "+meetingCols+" FROM meeting WHERE status = 'scheduled' AND starts_at > ? ORDER BY starts_at ASC", now)
+	err := selectSelect(ctx, s.db, &list, squirrel.Select(meetingColumns...).
+		From("meeting").
+		Where(squirrel.Eq{"status": "scheduled"}).
+		Where(squirrel.Gt{"starts_at": now}).
+		OrderBy("starts_at ASC"))
 	return list, err
 }
 
 // VisibleMeetings возвращает все видимые встречи от новых к старым.
 func (s *Store) VisibleMeetings(ctx context.Context) ([]Meeting, error) {
 	var list []Meeting
-	err := s.db.SelectContext(ctx, &list,
-		"SELECT "+meetingColsPrefixed+" FROM meeting m WHERE "+visibleCondition+" ORDER BY m.starts_at DESC")
+	err := selectSelect(ctx, s.db, &list, squirrel.Select(meetingColumnsPrefixed...).
+		From("meeting m").
+		Where(visibleCondition).
+		OrderBy("m.starts_at DESC"))
 	return list, err
 }
 
 // Topics возвращает активные темы встречи по порядку.
 func (s *Store) Topics(ctx context.Context, meetingID int64) ([]MeetingTopic, error) {
 	var list []MeetingTopic
-	err := s.db.SelectContext(ctx, &list,
-		"SELECT "+topicCols+" FROM meeting_topic WHERE meeting_id = ? AND deleted_at IS NULL ORDER BY position", meetingID)
+	err := selectSelect(ctx, s.db, &list, squirrel.Select(topicColumns...).
+		From("meeting_topic").
+		Where(squirrel.Eq{"meeting_id": meetingID}).
+		Where("deleted_at IS NULL").
+		OrderBy("position"))
 	return list, err
 }
 
@@ -175,10 +208,12 @@ func (s *Store) AddTopic(ctx context.Context, meetingID int64, text string, audi
 	if err != nil {
 		return MeetingTopic{}, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	var max sql.NullInt64
-	if err := tx.GetContext(ctx, &max, "SELECT MAX(position) FROM meeting_topic WHERE meeting_id = ?", meetingID); err != nil {
+	if err := getSelect(ctx, tx, &max, squirrel.Select("MAX(position)").
+		From("meeting_topic").
+		Where(squirrel.Eq{"meeting_id": meetingID})); err != nil {
 		return MeetingTopic{}, err
 	}
 	topic := MeetingTopic{MeetingID: meetingID, Position: max.Int64 + 1, Text: text}
@@ -209,10 +244,12 @@ func (s *Store) DeleteTopic(ctx context.Context, topicID int64, audit AuditEntry
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	var topic MeetingTopic
-	if err := tx.GetContext(ctx, &topic, "SELECT "+topicCols+" FROM meeting_topic WHERE id = ?", topicID); err != nil {
+	if err := getSelect(ctx, tx, &topic, squirrel.Select(topicColumns...).
+		From("meeting_topic").
+		Where(squirrel.Eq{"id": topicID})); err != nil {
 		return err
 	}
 	if err := updateRow(ctx, tx, "meeting_topic", topicID, map[string]any{"deleted_at": time.Now().Unix()}); err != nil {
@@ -230,8 +267,9 @@ func (s *Store) DeleteTopic(ctx context.Context, topicID int64, audit AuditEntry
 // CurrentPoster возвращает текущую афишу встречи.
 func (s *Store) CurrentPoster(ctx context.Context, meetingID int64) (PosterAsset, error) {
 	var p PosterAsset
-	err := s.db.GetContext(ctx, &p,
-		"SELECT "+posterCols+" FROM poster_asset WHERE meeting_id = ? AND is_current = 1", meetingID)
+	err := getSelect(ctx, s.db, &p, squirrel.Select(posterColumns...).
+		From("poster_asset").
+		Where(squirrel.Eq{"meeting_id": meetingID, "is_current": 1}))
 	return p, err
 }
 
@@ -243,7 +281,20 @@ func (s *Store) SetPosterFileID(ctx context.Context, id int64, fileID string) er
 // Poster возвращает афишу по идентификатору.
 func (s *Store) Poster(ctx context.Context, id int64) (PosterAsset, error) {
 	var p PosterAsset
-	err := s.db.GetContext(ctx, &p, "SELECT "+posterCols+" FROM poster_asset WHERE id = ?", id)
+	err := getSelect(ctx, s.db, &p, squirrel.Select(posterColumns...).
+		From("poster_asset").
+		Where(squirrel.Eq{"id": id}))
+	return p, err
+}
+
+// VisiblePoster возвращает афишу только видимой встречи.
+func (s *Store) VisiblePoster(ctx context.Context, id int64) (PosterAsset, error) {
+	var p PosterAsset
+	err := getSelect(ctx, s.db, &p, squirrel.Select(posterColumnsPrefixed...).
+		From("poster_asset p").
+		Join("meeting m ON m.id = p.meeting_id").
+		Where(squirrel.Eq{"p.id": id}).
+		Where(visibleCondition))
 	return p, err
 }
 
@@ -253,10 +304,12 @@ func (s *Store) ReplacePoster(ctx context.Context, meetingID int64, poster Poste
 	if err != nil {
 		return PosterAsset{}, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	var currentID int64
-	err = tx.GetContext(ctx, &currentID, "SELECT id FROM poster_asset WHERE meeting_id = ? AND is_current = 1", meetingID)
+	err = getSelect(ctx, tx, &currentID, squirrel.Select("id").
+		From("poster_asset").
+		Where(squirrel.Eq{"meeting_id": meetingID, "is_current": 1}))
 	if err != nil && !ErrNoRows(err) {
 		return PosterAsset{}, err
 	}
@@ -298,8 +351,9 @@ func (s *Store) ReplacePoster(ctx context.Context, meetingID int64, poster Poste
 // Publication возвращает публикацию встречи.
 func (s *Store) Publication(ctx context.Context, meetingID int64) (ChannelPublication, error) {
 	var p ChannelPublication
-	err := s.db.GetContext(ctx, &p,
-		"SELECT "+pubCols+" FROM channel_publication WHERE meeting_id = ?", meetingID)
+	err := getSelect(ctx, s.db, &p, squirrel.Select(publicationColumns...).
+		From("channel_publication").
+		Where(squirrel.Eq{"meeting_id": meetingID}))
 	return p, err
 }
 
@@ -309,7 +363,7 @@ func (s *Store) SavePublication(ctx context.Context, p ChannelPublication, audit
 	if err != nil {
 		return ChannelPublication{}, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	now := time.Now().Unix()
 	if p.PublishedAt == 0 {
@@ -319,7 +373,9 @@ func (s *Store) SavePublication(ctx context.Context, p ChannelPublication, audit
 	p.DeletedAt = sql.NullInt64{}
 
 	var existingID int64
-	err = tx.GetContext(ctx, &existingID, "SELECT id FROM channel_publication WHERE meeting_id = ?", p.MeetingID)
+	err = getSelect(ctx, tx, &existingID, squirrel.Select("id").
+		From("channel_publication").
+		Where(squirrel.Eq{"meeting_id": p.MeetingID}))
 	if err != nil && !ErrNoRows(err) {
 		return ChannelPublication{}, err
 	}
@@ -366,7 +422,7 @@ func (s *Store) UpdatePublication(ctx context.Context, id int64, changes map[str
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	if _, ok := changes["updated_at"]; !ok {
 		changes["updated_at"] = time.Now().Unix()
 	}
@@ -442,4 +498,11 @@ func mergeDetails(encoded string, extra map[string]any) string {
 		return encoded
 	}
 	return string(out)
+}
+
+func nullInt64(v sql.NullInt64) any {
+	if v.Valid {
+		return v.Int64
+	}
+	return nil
 }

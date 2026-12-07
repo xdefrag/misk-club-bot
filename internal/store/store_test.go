@@ -140,7 +140,7 @@ func TestBackupAndRestore(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(restoreDir, "misk.db"), data, 0o600))
 	restored, err := store.Open(ctx, restoreDir)
 	require.NoError(t, err)
-	defer restored.Close()
+	defer func() { _ = restored.Close() }()
 
 	m, err := restored.MeetingBySlug(ctx, "2026-12-14")
 	require.NoError(t, err)
@@ -178,7 +178,7 @@ func TestAppendOnlyTriggers(t *testing.T) {
 
 	db, err := sql.Open("sqlite", "file:"+path+"?_foreign_keys=1")
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	for _, query := range []string{
 		"UPDATE audit_entry SET action = 'changed'",
@@ -194,5 +194,51 @@ func TestAppendOnlyTriggers(t *testing.T) {
 	}
 
 	_, err = db.Exec("UPDATE template_version SET is_active = 0 WHERE id = 1")
+	assert.NoError(t, err)
+}
+
+func TestSettingOrDistinguishesMissingAndError(t *testing.T) {
+	st, _ := openStore(t)
+	ctx := context.Background()
+
+	value, err := st.SettingOr(ctx, "missing.setting", "fallback")
+	require.NoError(t, err)
+	assert.Equal(t, "fallback", value)
+
+	closed, err := store.Open(ctx, t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, closed.Close())
+	_, err = closed.SettingOr(ctx, "club.name", "")
+	assert.Error(t, err)
+}
+
+func TestMeetingByOriginUpdateAndVisiblePoster(t *testing.T) {
+	st, _ := openStore(t)
+	ctx := context.Background()
+
+	m, err := st.CreateMeeting(ctx, store.Meeting{
+		Slug:           "origin",
+		StartsAt:       1_800_000_000,
+		LocalDate:      "2026-12-20",
+		LocalTime:      "19:00",
+		TZ:             "Europe/Belgrade",
+		Status:         "scheduled",
+		Source:         "created",
+		OriginUpdateID: sql.NullInt64{Int64: 555, Valid: true},
+	}, nil, store.PosterAsset{Source: "placeholder", MimeType: "image/png", Data: []byte("png")},
+		store.AuditEntry{Action: "meeting.created", ActorType: "admin", ActorTGID: 100, ActorName: "Админ"})
+	require.NoError(t, err)
+
+	found, err := st.MeetingByOriginUpdate(ctx, 555)
+	require.NoError(t, err)
+	assert.Equal(t, m.ID, found.ID)
+
+	poster, err := st.CurrentPoster(ctx, m.ID)
+	require.NoError(t, err)
+	_, err = st.VisiblePoster(ctx, poster.ID)
+	assert.True(t, store.ErrNoRows(err))
+
+	require.NoError(t, st.UpdateMeeting(ctx, m.ID, map[string]any{"source": "manual"}, store.AuditEntry{Action: "meeting.source_changed"}))
+	_, err = st.VisiblePoster(ctx, poster.ID)
 	assert.NoError(t, err)
 }

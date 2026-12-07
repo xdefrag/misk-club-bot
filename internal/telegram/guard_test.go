@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,4 +30,19 @@ func TestEnvironmentGuard(t *testing.T) {
 	assert.True(t, IsGuardError(err))
 	assert.Equal(t, int64(-300), rejectedChat)
 	assert.Equal(t, "send_message", rejectedOperation)
+}
+
+func TestRedactPayload(t *testing.T) {
+	payload := `{"chat_id":1,"text":"секретная тема","caption":"секретное место","nested":{"text":"ещё текст"}}`
+	got := redactPayload(payload)
+	assert.NotContains(t, got, "секрет")
+	assert.NotContains(t, got, "ещё текст")
+	assert.Contains(t, got, "<redacted>")
+}
+
+func TestRedactToken(t *testing.T) {
+	client := &Client{token: "123:secret"}
+	err := client.redact(errors.New("Get https://api.telegram.org/bot123:secret/getFile: dial tcp"))
+	assert.NotContains(t, err.Error(), "123:secret")
+	assert.Contains(t, err.Error(), "***")
 }

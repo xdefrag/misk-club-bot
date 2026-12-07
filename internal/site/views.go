@@ -144,7 +144,11 @@ func (s *Server) homeData(ctx context.Context, now time.Time, next store.Meeting
 	if s.opts.BotUsername != "" {
 		page.BotURL = "https://t.me/" + s.opts.BotUsername
 	}
-	page.ChannelURL = s.store.SettingOr(ctx, "site.channel_link", "")
+	channelURL, err := s.store.SettingOr(ctx, "site.channel_link", "")
+	if err != nil {
+		return homePage{}, err
+	}
+	page.ChannelURL = channelURL
 
 	if next.ID != 0 {
 		view, err := s.meetingView(ctx, next, now)

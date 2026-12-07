@@ -15,7 +15,7 @@ import (
 func TestSeedTemplatesParseAndRender(t *testing.T) {
 	st, err := store.Open(context.Background(), t.TempDir())
 	require.NoError(t, err)
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
 	service := texts.New(st)
 	require.NoError(t, service.ValidateAll(context.Background()))
@@ -43,7 +43,7 @@ func TestSeedTemplatesParseAndRender(t *testing.T) {
 func TestMissingVariableIsError(t *testing.T) {
 	st, err := store.Open(context.Background(), t.TempDir())
 	require.NoError(t, err)
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
 	service := texts.New(st)
 	_, err = service.Render(context.Background(), "bot.start.admin", map[string]any{})

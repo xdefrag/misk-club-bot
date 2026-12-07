@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"time"
+
+	"github.com/Masterminds/squirrel"
 )
 
 // AcceptUpdate сохраняет входящее обновление; false означает повтор.
@@ -23,18 +25,33 @@ func (s *Store) AcceptUpdate(ctx context.Context, updateID int64, typ string, pa
 }
 
 // FinishUpdate отмечает обновление обработанным или сбойным.
+// Ключ inbound_update — update_id, поэтому запрос строится отдельно от updateRow.
 func (s *Store) FinishUpdate(ctx context.Context, updateID int64, status string, errorID int64) error {
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE inbound_update SET status = ?, error_id = ?, attempts = attempts + CASE WHEN ? = 'failed' THEN 1 ELSE 0 END WHERE update_id = ?`,
-		status, nullInt(errorID), status, updateID)
+	increment := 0
+	if status == "failed" {
+		increment = 1
+	}
+	query, args, err := squirrel.Update("inbound_update").
+		Set("status", status).
+		Set("error_id", nullInt(errorID)).
+		Set("attempts", squirrel.Expr("attempts + ?", increment)).
+		Where(squirrel.Eq{"update_id": updateID}).
+		PlaceholderFormat(squirrel.Question).
+		ToSql()
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, query, args...)
 	return err
 }
 
 // PendingUpdates возвращает необработанные и сбойные обновления.
 func (s *Store) PendingUpdates(ctx context.Context) ([]InboundUpdate, error) {
 	var list []InboundUpdate
-	err := s.db.SelectContext(ctx, &list,
-		"SELECT "+updateCols+" FROM inbound_update WHERE status IN ('new', 'failed') ORDER BY update_id")
+	err := selectSelect(ctx, s.db, &list, squirrel.Select(updateColumns...).
+		From("inbound_update").
+		Where("status IN (?, ?)", "new", "failed").
+		OrderBy("update_id"))
 	return list, err
 }
 
@@ -55,7 +72,9 @@ func (s *Store) SaveDialog(ctx context.Context, state DialogState) error {
 // Dialog возвращает состояние диалога; отсутствие записи — пустое состояние.
 func (s *Store) Dialog(ctx context.Context, userTGID int64) (DialogState, error) {
 	var state DialogState
-	err := s.db.GetContext(ctx, &state, "SELECT "+dialogCols+" FROM dialog_state WHERE user_tg_id = ?", userTGID)
+	err := getSelect(ctx, s.db, &state, squirrel.Select(dialogColumns...).
+		From("dialog_state").
+		Where(squirrel.Eq{"user_tg_id": userTGID}))
 	if err != nil {
 		if ErrNoRows(err) {
 			return DialogState{UserTGID: userTGID}, nil

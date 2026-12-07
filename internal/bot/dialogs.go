@@ -289,7 +289,11 @@ func (s *Service) startNewMeeting(ctx context.Context, chatID int64) error {
 		s.failDB(ctx, "save_dialog", err)
 		return err
 	}
-	defaultTime := s.store.SettingOr(ctx, "meeting.default_time", "19:00")
+	defaultTime, err := s.setting(ctx, "meeting.default_time", "19:00")
+	if err != nil {
+		s.sendCommonError(ctx, chatID)
+		return err
+	}
 	s.sendKey(ctx, chatID, "bot.meeting.ask_datetime", map[string]any{"DefaultTime": defaultTime}, telegram.Markup{})
 	return nil
 }
@@ -319,7 +323,11 @@ func (s *Service) startStep(ctx context.Context, chatID, meetingID int64, step s
 	}
 	switch step {
 	case "datetime":
-		defaultTime := s.store.SettingOr(ctx, "meeting.default_time", "19:00")
+		defaultTime, err := s.setting(ctx, "meeting.default_time", "19:00")
+		if err != nil {
+			s.sendCommonError(ctx, chatID)
+			return err
+		}
 		s.sendKey(ctx, chatID, "bot.meeting.ask_datetime", map[string]any{"DefaultTime": defaultTime}, telegram.Markup{})
 	case "topic":
 		s.sendKey(ctx, chatID, "bot.meeting.ask_topic", nil, telegram.Markup{})

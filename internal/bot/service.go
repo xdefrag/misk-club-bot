@@ -79,16 +79,9 @@ func (s *Service) onPollingError(err error) {
 }
 
 func (s *Service) handleDefault(ctx context.Context, u *models.Update) {
-	if u.MyChatMember != nil {
-		chat := u.MyChatMember.Chat
-		logx.From(ctx).Info("telegram.chat_member",
-			"chat_id", chat.ID,
-			"chat_type", string(chat.Type),
-			"status", string(u.MyChatMember.NewChatMember.Type),
-		)
-		return
-	}
-	logx.From(ctx).Debug("update.ignored", "update_id", u.ID, "types", updateTypes(u))
+	// Обновления остальных типов тоже проходят через общий конвейер:
+	// сохраняются в inbound_update и получают request_id tg-<update_id>.
+	s.HandleUpdate(ctx, u)
 }
 
 // HandleUpdate сохраняет обновление и обрабатывает его ровно один раз.
@@ -132,9 +125,17 @@ func (s *Service) ProcessPending(ctx context.Context) error {
 	return nil
 }
 
+type updateIDKey struct{}
+
 func (s *Service) requestContext(ctx context.Context, u *models.Update) context.Context {
+	ctx = context.WithValue(ctx, updateIDKey{}, u.ID)
 	logger := logx.From(ctx).With("request_id", fmt.Sprintf("tg-%d", u.ID))
 	return logx.With(ctx, logger)
+}
+
+func updateIDFromContext(ctx context.Context) (int64, bool) {
+	id, ok := ctx.Value(updateIDKey{}).(int64)
+	return id, ok
 }
 
 func (s *Service) processStored(ctx context.Context, u *models.Update) {
@@ -164,6 +165,11 @@ func (s *Service) processSafely(ctx context.Context, u *models.Update) (err erro
 		return s.handleCallback(ctx, u.CallbackQuery)
 	case u.ChatMember != nil:
 		return s.handleChatMember(ctx, u.ChatMember)
+	case u.MyChatMember != nil:
+		return s.handleMyChatMember(ctx, u.MyChatMember)
+	case u.Poll != nil, u.PollAnswer != nil:
+		logx.From(ctx).Debug("update.stored", "update_id", u.ID, "types", updateTypes(u))
+		return nil
 	default:
 		logx.From(ctx).Debug("update.ignored", "update_id", u.ID, "types", updateTypes(u))
 		return nil
@@ -171,17 +177,24 @@ func (s *Service) processSafely(ctx context.Context, u *models.Update) (err erro
 }
 
 func (s *Service) handleChatMember(ctx context.Context, update *models.ChatMemberUpdated) error {
+	resource := ""
+	switch update.Chat.ID {
+	case s.clubChatID:
+		resource = "chat"
+	case s.clubChannelID:
+		resource = "channel"
+	}
+	if resource == "" {
+		logx.From(ctx).Debug("membership.foreign_chat", "chat_id", update.Chat.ID)
+		return nil
+	}
 	member := chatMemberUser(update.NewChatMember)
 	if member == nil {
 		return nil
 	}
 	if err := s.store.SaveUser(ctx, clubUser(*member)); err != nil {
 		logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "save_user")
-		return nil
-	}
-	resource := "chat"
-	if s.clubChannelID != 0 && update.Chat.ID == s.clubChannelID {
-		resource = "channel"
+		return err
 	}
 	state := "member"
 	switch update.NewChatMember.Type {
@@ -195,9 +208,19 @@ func (s *Service) handleChatMember(ctx context.Context, update *models.ChatMembe
 		Source:   "event",
 	}); err != nil {
 		logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "save_membership")
-		return nil
+		return err
 	}
 	logx.From(ctx).Debug("membership.observed", "user_id", member.ID, "resource", resource, "state", state)
+	return nil
+}
+
+func (s *Service) handleMyChatMember(ctx context.Context, update *models.ChatMemberUpdated) error {
+	chat := update.Chat
+	logx.From(ctx).Info("telegram.chat_member",
+		"chat_id", chat.ID,
+		"chat_type", string(chat.Type),
+		"status", string(update.NewChatMember.Type),
+	)
 	return nil
 }
 

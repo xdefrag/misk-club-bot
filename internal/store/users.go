@@ -3,13 +3,16 @@ package store
 import (
 	"context"
 	"time"
+
+	"github.com/Masterminds/squirrel"
 )
 
 // SaveUser сохраняет пользователя, если он ещё не известен.
 func (s *Store) SaveUser(ctx context.Context, user ClubUser) error {
 	var exists int64
-	err := s.db.GetContext(ctx, &exists, "SELECT COUNT(*) FROM club_user WHERE tg_id = ?", user.TGID)
-	if err != nil {
+	if err := getSelect(ctx, s.db, &exists, squirrel.Select("COUNT(*)").
+		From("club_user").
+		Where(squirrel.Eq{"tg_id": user.TGID})); err != nil {
 		return err
 	}
 	if exists > 0 {
@@ -18,7 +21,7 @@ func (s *Store) SaveUser(ctx context.Context, user ClubUser) error {
 	if user.SeenAt == 0 {
 		user.SeenAt = time.Now().Unix()
 	}
-	_, err = insertRow(ctx, s.db, "club_user", map[string]any{
+	_, err := insertRow(ctx, s.db, "club_user", map[string]any{
 		"tg_id":      user.TGID,
 		"username":   user.Username,
 		"first_name": user.FirstName,
