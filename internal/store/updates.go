@@ -8,6 +8,7 @@ import (
 )
 
 // AcceptUpdate сохраняет входящее обновление; false означает повтор.
+// Ключ inbound_update — update_id, поэтому нужен собственный INSERT ... ON CONFLICT.
 func (s *Store) AcceptUpdate(ctx context.Context, updateID int64, typ string, payload []byte) (bool, error) {
 	res, err := s.db.ExecContext(ctx,
 		`INSERT INTO inbound_update (update_id, received_at, type, payload, status, attempts, error_id)
@@ -56,6 +57,7 @@ func (s *Store) PendingUpdates(ctx context.Context) ([]InboundUpdate, error) {
 }
 
 // SaveDialog сохраняет состояние диалога.
+// Ключ dialog_state — user_tg_id, поэтому нужен собственный upsert.
 func (s *Store) SaveDialog(ctx context.Context, state DialogState) error {
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO dialog_state (user_tg_id, flow, step, meeting_id, updated_at)
