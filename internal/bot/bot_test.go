@@ -608,3 +608,16 @@ func TestInputCancelForNewMeetingReturnsMainMenu(t *testing.T) {
 	assert.Empty(t, state.Step)
 	assert.Contains(t, fake.lastText().text, "Здравствуйте")
 }
+
+func TestMeetingCardIsMultiline(t *testing.T) {
+	st, fake, service := newService(t)
+	createMeeting(t, st, fake, service)
+
+	text := fake.lastText().text
+	assert.Contains(t, text, "\n")
+	assert.Contains(t, text, "⌛")
+	assert.Contains(t, text, "Темы")
+	assert.Contains(t, text, "TBD")
+	assert.Contains(t, text, "Публикация:")
+	assert.Contains(t, text, "Чердак Чая")
+}

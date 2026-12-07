@@ -80,6 +80,9 @@ var weekdays = [...]string{
 	"четверг", "пятница", "суббота",
 }
 
+// DefaultPlace — место встречи по умолчанию.
+const DefaultPlace = "Чердак Чая"
+
 // Location возвращает часовой пояс Белграда.
 func Location() *time.Location {
 	loc, err := time.LoadLocation("Europe/Belgrade")

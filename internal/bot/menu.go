@@ -50,17 +50,18 @@ func (s *Service) meetingMenu(ctx context.Context, chatID, meetingID int64) bool
 
 	start := meetingStart(m)
 	vars := dateVars(start)
+	vars["DateNumeric"] = start.Format("02.01.2006")
 	status := "Встреча"
 	if m.Status == "cancelled" {
 		status = "Встреча отменена"
 	}
 	place := m.Place
 	if place == "" {
-		place = "не указано"
+		place = texts.DefaultPlace
 	}
 	topicList := texts.TopicsNumbered(topicTexts(topics))
 	if topicList == "" {
-		topicList = "темы уточняются"
+		topicList = "TBD"
 	}
 	publicationText := "нет"
 	if active {

@@ -190,13 +190,17 @@ func (s *Server) meetingView(ctx context.Context, m store.Meeting, now time.Time
 	if err != nil && !store.ErrNoRows(err) {
 		return meetingView{}, err
 	}
+	place := m.Place
+	if place == "" {
+		place = texts.DefaultPlace
+	}
 	view := meetingView{
 		Slug:        m.Slug,
 		Date:        texts.Date(start),
 		Weekday:     texts.Weekday(start),
 		Time:        texts.Clock(start),
 		TimeISO:     start.Format(time.RFC3339),
-		Place:       m.Place,
+		Place:       place,
 		Topics:      names,
 		TopicsShort: texts.TopicsShort(names),
 		HasPoster:   poster.ID != 0,
