@@ -30,6 +30,8 @@ type Meeting struct {
 	LocalTime      string        `db:"local_time"`
 	TZ             string        `db:"tz"`
 	Place          string        `db:"place"`
+	Title          string        `db:"title"`
+	Description    string        `db:"description"`
 	Status         string        `db:"status"`
 	Source         string        `db:"source"`
 	CreatedAt      int64         `db:"created_at"`
@@ -144,11 +146,11 @@ type DialogState struct {
 var (
 	meetingColumns = []string{
 		"id", "slug", "starts_at", "local_date", "local_time", "tz",
-		"place", "status", "source", "created_at", "updated_at", "origin_update_id",
+		"place", "title", "description", "status", "source", "created_at", "updated_at", "origin_update_id",
 	}
 	meetingColumnsPrefixed = []string{
 		"m.id", "m.slug", "m.starts_at", "m.local_date", "m.local_time", "m.tz",
-		"m.place", "m.status", "m.source", "m.created_at", "m.updated_at", "m.origin_update_id",
+		"m.place", "m.title", "m.description", "m.status", "m.source", "m.created_at", "m.updated_at", "m.origin_update_id",
 	}
 	topicColumns          = []string{"id", "meeting_id", "position", "text", "deleted_at"}
 	posterColumns         = []string{"id", "meeting_id", "source", "mime_type", "data", "tg_file_id", "is_current", "created_at"}

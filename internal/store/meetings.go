@@ -33,6 +33,8 @@ func (s *Store) CreateMeeting(ctx context.Context, m Meeting, topics []string, p
 		"local_time":       m.LocalTime,
 		"tz":               m.TZ,
 		"place":            m.Place,
+		"title":            m.Title,
+		"description":      m.Description,
 		"status":           m.Status,
 		"source":           m.Source,
 		"created_at":       m.CreatedAt,

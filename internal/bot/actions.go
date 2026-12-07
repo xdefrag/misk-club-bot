@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"html"
+	"strings"
 
 	"github.com/go-telegram/bot/models"
 
@@ -342,6 +343,86 @@ func (s *Service) changePlace(ctx context.Context, user models.User, meetingID i
 	return nil
 }
 
+func (s *Service) updateTitle(ctx context.Context, user models.User, meetingID int64, raw string) error {
+	title := strings.TrimSpace(raw)
+	if title == "" {
+		s.sendInputKey(ctx, user.ID, "bot.meeting.title_required", nil)
+		return nil
+	}
+	who := actorFromUser(user)
+	m, err := s.store.Meeting(ctx, meetingID)
+	if err != nil {
+		s.failDB(ctx, "meeting", err)
+		return err
+	}
+	if !s.ensureEditable(ctx, user.ID, m) {
+		return nil
+	}
+	topics, err := s.store.Topics(ctx, meetingID)
+	if err != nil {
+		s.failDB(ctx, "topics", err)
+		return err
+	}
+	updated := m
+	updated.Title = title
+	caption, err := s.renderAnnouncement(ctx, updated, topicTexts(topics), updated.Place)
+	if err != nil {
+		s.sendCommonError(ctx, user.ID)
+		return err
+	}
+	if !captionFits(caption.Text) {
+		s.sendInputKey(ctx, user.ID, "bot.meeting.too_long", nil)
+		return nil
+	}
+	if err := s.store.UpdateMeeting(ctx, meetingID, map[string]any{"title": title}, auditEntry(who, "meeting.title_changed", "meeting", meetingID, mergeTemplate(nil, caption))); err != nil {
+		s.failDB(ctx, "update_title", err)
+		s.sendCommonError(ctx, user.ID)
+		return err
+	}
+	logx.From(ctx).Info("meeting.title_changed", "meeting_id", meetingID)
+	s.syncPublication(ctx, updated, who, "")
+	s.finishAction(ctx, user.ID, meetingID)
+	return nil
+}
+
+func (s *Service) updateDescription(ctx context.Context, user models.User, meetingID int64, raw string) error {
+	description := strings.TrimSpace(raw)
+	who := actorFromUser(user)
+	m, err := s.store.Meeting(ctx, meetingID)
+	if err != nil {
+		s.failDB(ctx, "meeting", err)
+		return err
+	}
+	if !s.ensureEditable(ctx, user.ID, m) {
+		return nil
+	}
+	topics, err := s.store.Topics(ctx, meetingID)
+	if err != nil {
+		s.failDB(ctx, "topics", err)
+		return err
+	}
+	updated := m
+	updated.Description = description
+	caption, err := s.renderAnnouncement(ctx, updated, topicTexts(topics), updated.Place)
+	if err != nil {
+		s.sendCommonError(ctx, user.ID)
+		return err
+	}
+	if !captionFits(caption.Text) {
+		s.sendInputKey(ctx, user.ID, "bot.meeting.too_long", nil)
+		return nil
+	}
+	if err := s.store.UpdateMeeting(ctx, meetingID, map[string]any{"description": description}, auditEntry(who, "meeting.description_changed", "meeting", meetingID, mergeTemplate(nil, caption))); err != nil {
+		s.failDB(ctx, "update_description", err)
+		s.sendCommonError(ctx, user.ID)
+		return err
+	}
+	logx.From(ctx).Info("meeting.description_changed", "meeting_id", meetingID)
+	s.syncPublication(ctx, updated, who, "")
+	s.finishAction(ctx, user.ID, meetingID)
+	return nil
+}
+
 func (s *Service) replacePoster(ctx context.Context, user models.User, meetingID int64, msg *models.Message) error {
 	who := actorFromUser(user)
 	m, err := s.store.Meeting(ctx, meetingID)
@@ -631,6 +712,8 @@ func (s *Service) renderAnnouncement(ctx context.Context, m store.Meeting, topic
 	vars["DateNumeric"] = start.Format("02.01.2006")
 	vars["ClubName"] = html.EscapeString(clubName)
 	vars["Place"] = html.EscapeString(place)
+	vars["Title"] = html.EscapeString(m.Title)
+	vars["Description"] = html.EscapeString(m.Description)
 	vars["Topics"] = html.EscapeString(texts.TopicsList(topics))
 	out, ok := s.render(ctx, "announcement", vars)
 	if !ok {

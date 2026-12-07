@@ -615,9 +615,46 @@ func TestMeetingCardIsMultiline(t *testing.T) {
 
 	text := fake.lastText().text
 	assert.Contains(t, text, "\n")
-	assert.Contains(t, text, "⌛")
+	assert.Contains(t, text, "📅")
 	assert.Contains(t, text, "Темы")
 	assert.Contains(t, text, "TBD")
 	assert.Contains(t, text, "Публикация:")
 	assert.Contains(t, text, "Чердак Чая")
+}
+
+func TestEditTitleAndDescription(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	m := createMeeting(t, st, fake, service)
+
+	fake.callback(service, 100, fmt.Sprintf("mtg:title:%d", m.ID))
+	fake.send(service, 100, "Название встречи")
+	updated, err := st.Meeting(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Название встречи", updated.Title)
+	require.NotEmpty(t, fake.captions)
+	assert.Contains(t, fake.captions[len(fake.captions)-1].caption, "Название встречи")
+	assert.Contains(t, fake.lastText().text, "Название встречи")
+
+	fake.callback(service, 100, fmt.Sprintf("mtg:description:%d", m.ID))
+	fake.send(service, 100, "Описание встречи")
+	updated, err = st.Meeting(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Описание встречи", updated.Description)
+	assert.Contains(t, fake.captions[len(fake.captions)-1].caption, "Описание встречи")
+	assert.Contains(t, fake.lastText().text, "Описание встречи")
+}
+
+func TestSkipDescriptionKeepsExistingValue(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	m := createMeeting(t, st, fake, service)
+
+	require.NoError(t, st.UpdateMeeting(ctx, m.ID, map[string]any{"description": "Старое описание"}, store.AuditEntry{Action: "meeting.description_changed"}))
+	fake.callback(service, 100, fmt.Sprintf("mtg:description:%d", m.ID))
+	fake.callback(service, 100, "mtg:skipdescription")
+
+	updated, err := st.Meeting(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Старое описание", updated.Description)
 }

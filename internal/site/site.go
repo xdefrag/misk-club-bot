@@ -304,10 +304,14 @@ type sitemapURL struct {
 }
 
 func (s *Server) eventJSONLD(view meetingView, now time.Time) template.JS {
+	name := "Встреча клуба Институт Мискатоник"
+	if view.Title != "" {
+		name = view.Title
+	}
 	event := map[string]any{
 		"@context":    "https://schema.org",
 		"@type":       "Event",
-		"name":        "Встреча клуба Институт Мискатоник",
+		"name":        name,
 		"startDate":   view.TimeISO,
 		"eventStatus": "https://schema.org/EventScheduled",
 		"url":         s.canonical("/meetings/" + view.Slug),

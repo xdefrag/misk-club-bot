@@ -112,6 +112,10 @@ func (s *Service) handleTextInput(ctx context.Context, user models.User, state s
 		switch state.Step {
 		case "datetime":
 			return s.changeDatetime(ctx, user, state.MeetingID, text)
+		case "title":
+			return s.updateTitle(ctx, user, state.MeetingID, text)
+		case "description":
+			return s.updateDescription(ctx, user, state.MeetingID, text)
 		case "topic":
 			return s.addTopic(ctx, user, state.MeetingID, text)
 		case "place":
@@ -192,6 +196,23 @@ func (s *Service) handleCallback(ctx context.Context, cq *models.CallbackQuery) 
 			return nil
 		}
 		return s.startStep(ctx, user.ID, id, "datetime")
+
+	case strings.HasPrefix(data, "mtg:title:"):
+		id, ok := callbackID(data, "mtg:title:")
+		if !ok {
+			return nil
+		}
+		return s.startStep(ctx, user.ID, id, "title")
+
+	case strings.HasPrefix(data, "mtg:description:"):
+		id, ok := callbackID(data, "mtg:description:")
+		if !ok {
+			return nil
+		}
+		return s.startStep(ctx, user.ID, id, "description")
+
+	case data == "mtg:skipdescription":
+		return s.skipDescription(ctx, user)
 
 	case strings.HasPrefix(data, "mtg:topic:"):
 		id, ok := callbackID(data, "mtg:topic:")
@@ -345,6 +366,10 @@ func (s *Service) startStep(ctx context.Context, chatID, meetingID int64, step s
 			return err
 		}
 		s.sendInputKey(ctx, chatID, "bot.meeting.ask_datetime", map[string]any{"DefaultTime": defaultTime})
+	case "title":
+		s.sendInputKey(ctx, chatID, "bot.meeting.ask_title", nil)
+	case "description":
+		s.sendKey(ctx, chatID, "bot.meeting.ask_description", nil, s.descriptionMarkup(ctx))
 	case "topic":
 		s.sendInputKey(ctx, chatID, "bot.meeting.ask_topic", nil)
 	case "place":
@@ -352,6 +377,20 @@ func (s *Service) startStep(ctx context.Context, chatID, meetingID int64, step s
 	case "poster":
 		s.sendInputKey(ctx, chatID, "bot.meeting.ask_poster", nil)
 	}
+	return nil
+}
+
+func (s *Service) skipDescription(ctx context.Context, user models.User) error {
+	state, err := s.store.Dialog(ctx, user.ID)
+	if err != nil {
+		s.failDB(ctx, "dialog", err)
+		return err
+	}
+	if state.Flow == "meeting" && state.Step == "description" && state.MeetingID != 0 {
+		s.finishAction(ctx, user.ID, state.MeetingID)
+		return nil
+	}
+	s.mainMenu(ctx, user.ID, actorFromUser(user))
 	return nil
 }
 

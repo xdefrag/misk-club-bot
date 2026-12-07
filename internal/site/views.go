@@ -12,6 +12,8 @@ import (
 
 type meetingView struct {
 	Slug        string
+	Title       string
+	Description string
 	Date        string
 	Weekday     string
 	Time        string
@@ -196,6 +198,8 @@ func (s *Server) meetingView(ctx context.Context, m store.Meeting, now time.Time
 	}
 	view := meetingView{
 		Slug:        m.Slug,
+		Title:       m.Title,
+		Description: m.Description,
 		Date:        texts.Date(start),
 		Weekday:     texts.Weekday(start),
 		Time:        texts.Clock(start),

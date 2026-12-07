@@ -51,7 +51,7 @@ func (s *Service) meetingMenu(ctx context.Context, chatID, meetingID int64) bool
 	start := meetingStart(m)
 	vars := dateVars(start)
 	vars["DateNumeric"] = start.Format("02.01.2006")
-	status := "Встреча"
+	status := ""
 	if m.Status == "cancelled" {
 		status = "Встреча отменена"
 	}
@@ -69,6 +69,8 @@ func (s *Service) meetingMenu(ctx context.Context, chatID, meetingID int64) bool
 	}
 	vars["Status"] = status
 	vars["Place"] = place
+	vars["Title"] = m.Title
+	vars["Description"] = m.Description
 	vars["Topics"] = topicList
 	vars["Publication"] = publicationText
 
@@ -101,6 +103,15 @@ func (s *Service) meetingButtons(ctx context.Context, meetingID int64, m store.M
 
 	var row []telegram.Button
 	if !add("bot.btn.edit_datetime", fmt.Sprintf("mtg:dt:%d", meetingID), &row) {
+		return nil, false
+	}
+	rows = append(rows, row)
+
+	row = nil
+	if !add("bot.btn.edit_title", fmt.Sprintf("mtg:title:%d", meetingID), &row) {
+		return nil, false
+	}
+	if !add("bot.btn.edit_description", fmt.Sprintf("mtg:description:%d", meetingID), &row) {
 		return nil, false
 	}
 	rows = append(rows, row)

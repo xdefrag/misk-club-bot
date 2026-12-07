@@ -67,6 +67,8 @@ func seedMeeting(t *testing.T, st *store.Store, tx *texts.Texts, slug string, st
 		"Time":        texts.Clock(start),
 		"Place":       "Белград",
 		"Topics":      texts.TopicsList(topics),
+		"Title":       "",
+		"Description": "",
 	})
 	require.NoError(t, err)
 	_, err = st.SavePublication(ctx, store.ChannelPublication{
@@ -197,4 +199,19 @@ func TestHealthz(t *testing.T) {
 	rec := request(t, handler, http.MethodGet, "/healthz")
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "ok", rec.Body.String())
+}
+
+func TestMeetingPageShowsTitleAndDescription(t *testing.T) {
+	st, tx, handler := newSite(t, "test")
+	start := time.Now().In(texts.Location()).AddDate(0, 0, 6).Truncate(time.Minute)
+	m := seedMeeting(t, st, tx, "2026-12-19", start, "created", true, []string{"Тема"})
+	require.NoError(t, st.UpdateMeeting(context.Background(), m.ID, map[string]any{
+		"title":       "Название встречи",
+		"description": "Описание встречи",
+	}, store.AuditEntry{Action: "meeting.title_changed"}))
+
+	rec := request(t, handler, http.MethodGet, "/meetings/"+m.Slug)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "Название встречи")
+	assert.Contains(t, rec.Body.String(), "Описание встречи")
 }

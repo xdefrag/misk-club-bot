@@ -34,8 +34,12 @@ func TestSeedTemplatesParseAndRender(t *testing.T) {
 		"Time":        "19:00",
 		"Place":       "Белград",
 		"Topics":      "● Тема",
+		"Title":       "Тестовая встреча",
+		"Description": "Описание встречи",
 	})
 	require.NoError(t, err)
+	assert.Contains(t, announcement.Text, "Тестовая встреча")
+	assert.Contains(t, announcement.Text, "Описание встречи")
 	assert.Contains(t, announcement.Text, "12.12.2026")
 	assert.Contains(t, announcement.Text, "Белград")
 	assert.Contains(t, announcement.Text, "● Тема")
@@ -56,8 +60,11 @@ func TestAnnouncementDefaults(t *testing.T) {
 		"Time":        "19:00",
 		"Place":       "",
 		"Topics":      "",
+		"Title":       "",
+		"Description": "",
 	})
 	require.NoError(t, err)
+	assert.Contains(t, announcement.Text, "TBD")
 	assert.Contains(t, announcement.Text, "09.12.2026 19:00")
 	assert.Contains(t, announcement.Text, `<a href="https://t.me/cardak_caja/670">Чердак Чая</a>`)
 	assert.Contains(t, announcement.Text, "Темы\n\nTBD")

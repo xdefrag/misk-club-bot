@@ -104,9 +104,11 @@ go run ./cmd/misk serve
 
 Администратор работает с ботом в личном диалоге. `/start` показывает меню. Кнопка «Новая встреча» запрашивает дату в формате `ДД.ММ.ГГГГ` или `ДД.ММ.ГГГГ ЧЧ:ММ`; без времени используется `meeting.default_time` (по умолчанию 19:00 Белград). После создания в канал публикуется фото с афишей-заглушкой и подписью.
 
-Меню встречи позволяет изменить дату и время, добавить и удалить темы, изменить место, заменить афишу, обновить публикацию, отменить встречу, удалить анонс и опубликовать его снова. Каждое действие пишется в `audit_entry` в той же транзакции, что и изменение.
+Меню встречи позволяет изменить дату и время, название и описание, добавить и удалить темы, изменить место, заменить афишу, обновить публикацию, отменить встречу, удалить анонс и опубликовать его снова. Каждое действие пишется в `audit_entry` в той же транзакции, что и изменение.
 
-Во время запроса данных (дата, тема, место, афиша) под сообщением есть кнопка «Отмена». Она сбрасывает ввод и возвращает в меню встречи, а для новой встречи — в главное меню.
+Название встречи задаётся кнопкой «Изменить название», описание — кнопкой «Изменить описание». Описание необязательно: в запросе есть кнопка «Пропустить». Название и описание показываются в анонсе, карточке встречи и на сайте.
+
+Во время запроса данных (дата, название, описание, тема, место, афиша) под сообщением есть кнопка «Отмена». Она сбрасывает ввод и возвращает в меню встречи, а для новой встречи — в главное меню.
 
 Место по умолчанию — «Чердак Чая». Оно показывается в карточке встречи и на сайте, если у встречи не задано другое место.
 
@@ -159,14 +161,16 @@ docker compose -f deploy/docker-compose.test.yml exec misk /misk backup /data/ba
 
 ```sql
 BEGIN;
-INSERT INTO meeting (slug, starts_at, local_date, local_time, tz, place, status, source, created_at, updated_at)
+INSERT INTO meeting (slug, starts_at, local_date, local_time, tz, place, title, description, status, source, created_at, updated_at)
 VALUES (
     '2024-01-20',
     CAST(strftime('%s', '2024-01-20 19:00:00+01:00') AS INTEGER),
     '2024-01-20',
     '19:00',
     'Europe/Belgrade',
-    'Белград',
+    'Чердак Чая',
+    'Название архивной встречи',
+    'Необязательное описание',
     'scheduled',
     'manual',
     unixepoch(),
@@ -188,16 +192,18 @@ SET is_active = 0
 WHERE template_key = 'announcement' AND is_active = 1;
 
 UPDATE template
-SET allowed_vars = '["ClubName","Weekday","Date","DateNumeric","Time","Place","Topics"]'
+SET allowed_vars = '["ClubName","Weekday","Date","DateNumeric","Time","Place","Topics","Title","Description"]'
 WHERE key = 'announcement';
 
 INSERT INTO template_version (template_key, version, text, author, created_at, is_active)
 VALUES (
     'announcement',
     (SELECT MAX(version) + 1 FROM template_version WHERE template_key = 'announcement'),
-    '😅 TBD
-
-⌛ {{.DateNumeric}} {{.Time}}
+    '{{if .Title}}{{.Title}}{{else}}TBD{{end}}
+{{if .Description}}
+{{.Description}}
+{{end}}
+📅 {{.DateNumeric}} {{.Time}}
 📍 {{if .Place}}{{.Place}}{{else}}<a href="https://t.me/cardak_caja/670">Чердак Чая</a>, Белград{{end}}
 
 Темы
