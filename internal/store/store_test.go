@@ -242,3 +242,79 @@ func TestMeetingByOriginUpdateAndVisiblePoster(t *testing.T) {
 	_, err = st.VisiblePoster(ctx, poster.ID)
 	assert.NoError(t, err)
 }
+
+func TestImportArchiveMeetingIsIdempotent(t *testing.T) {
+	st, _ := openStore(t)
+	ctx := context.Background()
+
+	m := store.Meeting{
+		Slug:        "2025-07-22",
+		StartsAt:    1_753_210_800,
+		LocalDate:   "2025-07-22",
+		LocalTime:   "19:00",
+		TZ:          "Europe/Belgrade",
+		Place:       "Чайный Чел",
+		Title:       "Первое собрание",
+		Description: "Описание",
+		Status:      "scheduled",
+		Source:      "manual",
+	}
+	poster := &store.PosterAsset{MimeType: "image/jpeg", Data: []byte("jpeg")}
+
+	created, err := st.ImportArchiveMeeting(ctx, m, []string{"Первая тема"}, poster)
+	require.NoError(t, err)
+	assert.True(t, created)
+
+	created, err = st.ImportArchiveMeeting(ctx, m, []string{"Первая тема"}, poster)
+	require.NoError(t, err)
+	assert.False(t, created)
+
+	found, err := st.MeetingBySlug(ctx, m.Slug)
+	require.NoError(t, err)
+	assert.Equal(t, "manual", found.Source)
+	topics, err := st.Topics(ctx, found.ID)
+	require.NoError(t, err)
+	require.Len(t, topics, 1)
+	assert.Equal(t, "Первая тема", topics[0].Text)
+
+	current, err := st.CurrentPoster(ctx, found.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []byte("jpeg"), current.Data)
+
+	created, err = st.ImportArchiveMeeting(ctx, m, []string{"Обновлённая тема"}, nil)
+	require.NoError(t, err)
+	assert.False(t, created)
+	topics, err = st.Topics(ctx, found.ID)
+	require.NoError(t, err)
+	require.Len(t, topics, 1)
+	assert.Equal(t, "Обновлённая тема", topics[0].Text)
+}
+
+func TestImportArchiveMeetingRejectsCreatedSlug(t *testing.T) {
+	st, _ := openStore(t)
+	ctx := context.Background()
+
+	_, err := st.CreateMeeting(ctx, store.Meeting{
+		Slug:      "2026-12-21",
+		StartsAt:  1_800_000_000,
+		LocalDate: "2026-12-21",
+		LocalTime: "19:00",
+		TZ:        "Europe/Belgrade",
+		Status:    "scheduled",
+		Source:    "created",
+	}, nil, store.PosterAsset{Source: "placeholder", MimeType: "image/png", Data: []byte("png")},
+		store.AuditEntry{Action: "meeting.created"})
+	require.NoError(t, err)
+
+	_, err = st.ImportArchiveMeeting(ctx, store.Meeting{
+		Slug:      "2026-12-21",
+		StartsAt:  1_800_000_000,
+		LocalDate: "2026-12-21",
+		LocalTime: "19:00",
+		TZ:        "Europe/Belgrade",
+		Place:     "Чердак Чая",
+		Status:    "scheduled",
+		Source:    "manual",
+	}, []string{"Тема"}, nil)
+	assert.Error(t, err)
+}

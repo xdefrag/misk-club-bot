@@ -26,6 +26,14 @@ func Load() (*Config, error) {
 	return load(os.Getenv)
 }
 
+// LoadDataDir возвращает каталог базы для команд, которым не нужен Telegram.
+func LoadDataDir() string {
+	if dir := strings.TrimSpace(os.Getenv("MISK_DATA_DIR")); dir != "" {
+		return dir
+	}
+	return "./data"
+}
+
 func load(getenv func(string) string) (*Config, error) {
 	cfg := &Config{
 		Env:             strings.TrimSpace(getenv("MISK_ENV")),

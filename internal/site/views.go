@@ -11,22 +11,23 @@ import (
 )
 
 type meetingView struct {
-	Slug        string
-	Title       string
-	Description string
-	Date        string
-	Weekday     string
-	Time        string
-	TimeISO     string
-	Place       string
-	Topics      []string
-	TopicsShort string
-	PosterID    int64
-	HasPoster   bool
-	Cancelled   bool
-	Past        bool
-	Status      string
-	URL         string
+	Slug            string
+	Title           string
+	Description     string
+	DescriptionHTML template.HTML
+	Date            string
+	Weekday         string
+	Time            string
+	TimeISO         string
+	Place           string
+	Topics          []string
+	TopicsShort     string
+	PosterID        int64
+	HasPoster       bool
+	Cancelled       bool
+	Past            bool
+	Status          string
+	URL             string
 }
 
 type homePage struct {
@@ -197,21 +198,22 @@ func (s *Server) meetingView(ctx context.Context, m store.Meeting, now time.Time
 		place = texts.DefaultPlace
 	}
 	view := meetingView{
-		Slug:        m.Slug,
-		Title:       m.Title,
-		Description: m.Description,
-		Date:        texts.Date(start),
-		Weekday:     texts.Weekday(start),
-		Time:        texts.Clock(start),
-		TimeISO:     start.Format(time.RFC3339),
-		Place:       place,
-		Topics:      names,
-		TopicsShort: texts.TopicsShort(names),
-		HasPoster:   poster.ID != 0,
-		PosterID:    poster.ID,
-		Cancelled:   m.Status == "cancelled",
-		Past:        !start.After(now),
-		URL:         s.canonical("/meetings/" + m.Slug),
+		Slug:            m.Slug,
+		Title:           m.Title,
+		Description:     m.Description,
+		DescriptionHTML: linkify(m.Description),
+		Date:            texts.Date(start),
+		Weekday:         texts.Weekday(start),
+		Time:            texts.Clock(start),
+		TimeISO:         start.Format(time.RFC3339),
+		Place:           place,
+		Topics:          names,
+		TopicsShort:     texts.TopicsShort(names),
+		HasPoster:       poster.ID != 0,
+		PosterID:        poster.ID,
+		Cancelled:       m.Status == "cancelled",
+		Past:            !start.After(now),
+		URL:             s.canonical("/meetings/" + m.Slug),
 	}
 	switch {
 	case view.Cancelled:

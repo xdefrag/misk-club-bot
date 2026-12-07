@@ -11,3 +11,4 @@ deploy/.env.*
 !deploy/.env.prod.example
 README.md
 docs
+deploy/archive

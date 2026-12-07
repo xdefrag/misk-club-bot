@@ -8,3 +8,9 @@
 !.env*.example
 deploy/.env
 deploy/.env.prod
+
+# Исходники архива: не коммитятся, используются только при импорте.
+/docs/[0-9]*.jpg
+/docs/[0-9]*.mp4
+/docs/archive-dump.md
+/deploy/archive/posters/

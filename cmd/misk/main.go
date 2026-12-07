@@ -40,6 +40,24 @@ func main() {
 			{Name: "serve", Usage: "запустить бота и сайт", Action: runServe},
 			{Name: "backup", Usage: "создать резервную копию базы", ArgsUsage: "<файл>", Action: runBackup},
 			{Name: "healthcheck", Usage: "проверить, что приложение отвечает", Action: runHealthcheck},
+			{
+				Name:  "archive",
+				Usage: "операции с архивом встреч",
+				Commands: []*cli.Command{
+					{
+						Name:      "import",
+						Usage:     "импортировать архив встреч из каталога",
+						ArgsUsage: "<каталог>",
+						Flags: []cli.Flag{
+							&cli.BoolFlag{
+								Name:  "skip-posters",
+								Usage: "не загружать афиши, только тексты",
+							},
+						},
+						Action: runArchiveImport,
+					},
+				},
+			},
 		},
 	}
 	if err := cmd.Run(context.Background(), os.Args); err != nil {

@@ -9,7 +9,7 @@
 {{if .Next.HasPoster}}<a class="poster" href="{{.Next.URL}}"><img src="/media/posters/{{.Next.PosterID}}" alt="Афиша встречи {{.Next.Date}}"></a>{{end}}
 <h3><a href="{{.Next.URL}}">{{if .Next.Title}}{{.Next.Title}}{{else}}{{.Next.Weekday}}, {{.Next.Date}}{{end}}</a></h3>
 {{if .Next.Status}}<p class="status">{{.Next.Status}}</p>{{end}}
-{{if .Next.Description}}<p class="description">{{.Next.Description}}</p>{{end}}
+{{if .Next.DescriptionHTML}}<p class="description">{{.Next.DescriptionHTML}}</p>{{end}}
 <p><span class="label">{{.TimeHeading}}:</span> <time datetime="{{.Next.TimeISO}}">{{.Next.Weekday}}, {{.Next.Date}}, {{.Next.Time}}</time></p>
 {{if .Next.Place}}<p><span class="label">{{.PlaceHeading}}:</span> {{.Next.Place}}</p>{{end}}
 {{if .Next.Topics}}<div><span class="label">{{.TopicsHeading}}:</span>

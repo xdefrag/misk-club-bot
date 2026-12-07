@@ -2,7 +2,7 @@
 <article class="meeting">
 <h1>{{if .Meeting.Title}}{{.Meeting.Title}}{{else}}{{.Meeting.Weekday}}, {{.Meeting.Date}}{{end}}</h1>
 {{if .Meeting.Status}}<p class="status">{{.Meeting.Status}}</p>{{end}}
-{{if .Meeting.Description}}<p class="description">{{.Meeting.Description}}</p>{{end}}
+{{if .Meeting.DescriptionHTML}}<p class="description">{{.Meeting.DescriptionHTML}}</p>{{end}}
 {{if .Meeting.HasPoster}}<a class="poster" href="/media/posters/{{.Meeting.PosterID}}"><img src="/media/posters/{{.Meeting.PosterID}}" alt="Афиша встречи {{.Meeting.Date}}"></a>{{end}}
 <p><span class="label">{{.TimeHeading}}:</span> <time datetime="{{.Meeting.TimeISO}}">{{.Meeting.Weekday}}, {{.Meeting.Date}}, {{.Meeting.Time}}</time></p>
 {{if .Meeting.Place}}<p><span class="label">{{.PlaceHeading}}:</span> {{.Meeting.Place}}</p>{{end}}
