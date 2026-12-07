@@ -215,15 +215,8 @@ func (s *Server) meetingView(ctx context.Context, m store.Meeting, now time.Time
 		Past:            !start.After(now),
 		URL:             s.canonical("/meetings/" + m.Slug),
 	}
-	switch {
-	case view.Cancelled:
+	if view.Cancelled {
 		status, err := s.texts.Render(ctx, "site.status.cancelled", nil)
-		if err != nil {
-			return meetingView{}, err
-		}
-		view.Status = status.Text
-	case view.Past:
-		status, err := s.texts.Render(ctx, "site.status.past", nil)
 		if err != nil {
 			return meetingView{}, err
 		}

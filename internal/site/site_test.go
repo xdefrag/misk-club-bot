@@ -201,6 +201,33 @@ func TestHealthz(t *testing.T) {
 	assert.Equal(t, "ok", rec.Body.String())
 }
 
+func TestPastMeetingHasNoStatus(t *testing.T) {
+	st, tx, handler := newSite(t, "test")
+	loc := texts.Location()
+	past := seedMeeting(t, st, tx, "2024-01-21", time.Now().In(loc).AddDate(0, -1, 0), "manual", false, []string{"Архивная тема"})
+
+	page := request(t, handler, http.MethodGet, "/meetings/"+past.Slug)
+	require.Equal(t, http.StatusOK, page.Code)
+	assert.NotContains(t, page.Body.String(), "Встреча прошла")
+
+	home := request(t, handler, http.MethodGet, "/")
+	assert.NotContains(t, home.Body.String(), "Встреча прошла")
+}
+
+func TestCancelledMeetingShowsStatus(t *testing.T) {
+	st, tx, handler := newSite(t, "test")
+	loc := texts.Location()
+	start := time.Now().In(loc).AddDate(0, 0, 7).Truncate(time.Minute)
+	m := seedMeeting(t, st, tx, "2026-12-20", start, "created", true, []string{"Тема"})
+	require.NoError(t, st.UpdateMeeting(context.Background(), m.ID, map[string]any{
+		"status": "cancelled",
+	}, store.AuditEntry{Action: "meeting.cancelled"}))
+
+	page := request(t, handler, http.MethodGet, "/meetings/"+m.Slug)
+	require.Equal(t, http.StatusOK, page.Code)
+	assert.Contains(t, page.Body.String(), "Встреча отменена")
+}
+
 func TestMeetingPageShowsTitleAndDescription(t *testing.T) {
 	st, tx, handler := newSite(t, "test")
 	start := time.Now().In(texts.Location()).AddDate(0, 0, 6).Truncate(time.Minute)
