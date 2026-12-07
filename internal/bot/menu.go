@@ -59,7 +59,7 @@ func (s *Service) meetingMenu(ctx context.Context, chatID, meetingID int64) bool
 	if place == "" {
 		place = texts.DefaultPlace
 	}
-	topicList := texts.TopicsNumbered(topicTexts(topics))
+	topicList := texts.TopicsList(topicTexts(topics))
 	if topicList == "" {
 		topicList = "TBD"
 	}

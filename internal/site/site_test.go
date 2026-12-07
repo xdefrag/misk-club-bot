@@ -66,7 +66,7 @@ func seedMeeting(t *testing.T, st *store.Store, tx *texts.Texts, slug string, st
 		"DateNumeric": start.Format("02.01.2006"),
 		"Time":        texts.Clock(start),
 		"Place":       "Белград",
-		"Topics":      texts.TopicsNumbered(topics),
+		"Topics":      texts.TopicsList(topics),
 	})
 	require.NoError(t, err)
 	_, err = st.SavePublication(ctx, store.ChannelPublication{

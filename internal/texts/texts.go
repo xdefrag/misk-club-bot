@@ -107,8 +107,8 @@ func Clock(t time.Time) string {
 	return t.Format("15:04")
 }
 
-// TopicsNumbered форматирует темы нумерованным списком.
-func TopicsNumbered(topics []string) string {
+// TopicsList форматирует темы списком с чередующимися точками-эмодзи.
+func TopicsList(topics []string) string {
 	if len(topics) == 0 {
 		return ""
 	}
@@ -117,7 +117,11 @@ func TopicsNumbered(topics []string) string {
 		if i > 0 {
 			b.WriteByte('\n')
 		}
-		fmt.Fprintf(&b, "%d. %s", i+1, topic)
+		bullet := "🟡"
+		if i%2 == 1 {
+			bullet = "⚪️"
+		}
+		fmt.Fprintf(&b, "%s %s", bullet, topic)
 	}
 	return b.String()
 }

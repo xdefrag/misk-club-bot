@@ -33,12 +33,12 @@ func TestSeedTemplatesParseAndRender(t *testing.T) {
 		"DateNumeric": "12.12.2026",
 		"Time":        "19:00",
 		"Place":       "Белград",
-		"Topics":      "1. Тема",
+		"Topics":      "🟡 Тема",
 	})
 	require.NoError(t, err)
 	assert.Contains(t, announcement.Text, "12.12.2026")
 	assert.Contains(t, announcement.Text, "Белград")
-	assert.Contains(t, announcement.Text, "1. Тема")
+	assert.Contains(t, announcement.Text, "🟡 Тема")
 	assert.Contains(t, announcement.Text, "Цена: 500rsd")
 }
 
@@ -81,7 +81,7 @@ func TestFormatting(t *testing.T) {
 	assert.Equal(t, "12 декабря 2026", texts.Date(when))
 	assert.Equal(t, "суббота", texts.Weekday(when))
 	assert.Equal(t, "19:00", texts.Clock(when))
-	assert.Equal(t, "1. Одна\n2. Две", texts.TopicsNumbered([]string{"Одна", "Две"}))
+	assert.Equal(t, "🟡 Одна\n⚪️ Две", texts.TopicsList([]string{"Одна", "Две"}))
 	assert.Equal(t, "темы уточняются", texts.TopicsShort(nil))
 	assert.Equal(t, "Одна, Две", texts.TopicsShort([]string{"Одна", "Две"}))
 }

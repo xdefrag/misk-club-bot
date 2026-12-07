@@ -631,7 +631,7 @@ func (s *Service) renderAnnouncement(ctx context.Context, m store.Meeting, topic
 	vars["DateNumeric"] = start.Format("02.01.2006")
 	vars["ClubName"] = html.EscapeString(clubName)
 	vars["Place"] = html.EscapeString(place)
-	vars["Topics"] = html.EscapeString(texts.TopicsNumbered(topics))
+	vars["Topics"] = html.EscapeString(texts.TopicsList(topics))
 	out, ok := s.render(ctx, "announcement", vars)
 	if !ok {
 		return texts.Rendered{}, fmt.Errorf("render announcement")
