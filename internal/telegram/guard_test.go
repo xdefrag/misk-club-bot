@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	tgbot "github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -49,6 +50,42 @@ func TestGetChatMemberGuardRejectsForeignChat(t *testing.T) {
 	assert.True(t, IsGuardError(err))
 	assert.Empty(t, state)
 	assert.Equal(t, int64(42), rejectedChat)
+}
+
+func TestPollAndGroupURLGuardOnlyAllowsClubChat(t *testing.T) {
+	client := &Client{clubChatID: -100, clubChannelID: -200}
+	ctx := context.Background()
+
+	_, err := client.SendPoll(ctx, -300, "вопрос", []string{"да", "нет"})
+	assert.Error(t, err)
+	assert.True(t, IsGuardError(err))
+
+	err = client.StopPoll(ctx, -300, 1)
+	assert.Error(t, err)
+	assert.True(t, IsGuardError(err))
+
+	err = client.PinChatMessage(ctx, -300, 1)
+	assert.Error(t, err)
+	assert.True(t, IsGuardError(err))
+
+	_, err = client.SendGroupURLMessage(ctx, -300, "текст", "кнопка", "https://t.me/bot?startapp=survey_1")
+	assert.Error(t, err)
+	assert.True(t, IsGuardError(err))
+}
+
+func TestReplyMarkupKeepsURLButton(t *testing.T) {
+	markup := replyMarkup(Markup{Inline: &InlineKeyboard{Rows: [][]Button{{
+		{Text: "Открыть", URL: "https://t.me/bot?startapp=survey_1"},
+	}}}})
+	keyboard, ok := markup.(models.InlineKeyboardMarkup)
+	if !ok {
+		t.Fatalf("unexpected markup type %T", markup)
+	}
+	if len(keyboard.InlineKeyboard) != 1 || len(keyboard.InlineKeyboard[0]) != 1 {
+		t.Fatalf("unexpected keyboard shape: %#v", keyboard)
+	}
+	assert.Equal(t, "https://t.me/bot?startapp=survey_1", keyboard.InlineKeyboard[0][0].URL)
+	assert.Empty(t, keyboard.InlineKeyboard[0][0].CallbackData)
 }
 
 func TestRedactPayload(t *testing.T) {

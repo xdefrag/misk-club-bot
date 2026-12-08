@@ -16,10 +16,11 @@ import (
 	"github.com/go-telegram/bot/models"
 )
 
-// Button — кнопка инлайн-клавиатуры.
+// Button — кнопка инлайн-клавиатуры. Data задаёт callback, URL — обычную ссылку.
 type Button struct {
 	Text string
 	Data string
+	URL  string
 }
 
 // InlineKeyboard — инлайн-клавиатура.
@@ -49,6 +50,7 @@ type Photo struct {
 type SentMessage struct {
 	ID     int64
 	FileID string
+	PollID string
 }
 
 // MemberState — подтверждённое состояние членства в клубном ресурсе.
@@ -184,6 +186,17 @@ func (c *Client) guard(ctx context.Context, chatID int64, operation string) erro
 	return &GuardError{ChatID: chatID, Operation: operation}
 }
 
+// guardClubChat разрешает действие только в настроенном клубном чате.
+func (c *Client) guardClubChat(ctx context.Context, chatID int64, operation string) error {
+	if c.clubChatID != 0 && chatID == c.clubChatID {
+		return nil
+	}
+	if c.guardReporter != nil {
+		c.guardReporter(ctx, chatID, operation)
+	}
+	return &GuardError{ChatID: chatID, Operation: operation}
+}
+
 // SendMessage отправляет текст.
 func (c *Client) SendMessage(ctx context.Context, chatID int64, text string, markup Markup) (SentMessage, error) {
 	if err := c.guard(ctx, chatID, "send_message"); err != nil {
@@ -193,6 +206,78 @@ func (c *Client) SendMessage(ctx context.Context, chatID int64, text string, mar
 		ChatID:      chatID,
 		Text:        text,
 		ReplyMarkup: replyMarkup(markup),
+	})
+	if err != nil {
+		return SentMessage{}, c.redact(err)
+	}
+	return SentMessage{ID: int64(msg.ID)}, nil
+}
+
+// SendPoll отправляет открытый опрос только в настроенный клубный чат.
+func (c *Client) SendPoll(ctx context.Context, chatID int64, question string, options []string) (SentMessage, error) {
+	if err := c.guardClubChat(ctx, chatID, "send_poll"); err != nil {
+		return SentMessage{}, err
+	}
+	inputs := make([]models.InputPollOption, 0, len(options))
+	for _, option := range options {
+		inputs = append(inputs, models.InputPollOption{Text: option})
+	}
+	anonymous := false
+	msg, err := c.api.SendPoll(ctx, &tgbot.SendPollParams{
+		ChatID:                chatID,
+		Question:              question,
+		Options:               inputs,
+		IsAnonymous:           &anonymous,
+		AllowsMultipleAnswers: false,
+		AllowsRevoting:        true,
+	})
+	if err != nil {
+		return SentMessage{}, c.redact(err)
+	}
+	pollID := ""
+	if msg.Poll != nil {
+		pollID = msg.Poll.ID
+	}
+	return SentMessage{ID: int64(msg.ID), PollID: pollID}, nil
+}
+
+// StopPoll закрывает опрос в настроенном клубном чате.
+func (c *Client) StopPoll(ctx context.Context, chatID, messageID int64) error {
+	if err := c.guardClubChat(ctx, chatID, "stop_poll"); err != nil {
+		return err
+	}
+	_, err := c.api.StopPoll(ctx, &tgbot.StopPollParams{
+		ChatID:    chatID,
+		MessageID: int(messageID),
+	})
+	return c.redact(err)
+}
+
+// PinChatMessage закрепляет сообщение в настроенном клубном чате с уведомлением.
+func (c *Client) PinChatMessage(ctx context.Context, chatID, messageID int64) error {
+	if err := c.guardClubChat(ctx, chatID, "pin_chat_message"); err != nil {
+		return err
+	}
+	_, err := c.api.PinChatMessage(ctx, &tgbot.PinChatMessageParams{
+		ChatID:              chatID,
+		MessageID:           int(messageID),
+		DisableNotification: false,
+	})
+	return c.redact(err)
+}
+
+// SendGroupURLMessage отправляет сообщение с обычной URL-кнопкой в клубный чат.
+// Кнопка web_app недоступна в группах, поэтому для Direct Link используется URL.
+func (c *Client) SendGroupURLMessage(ctx context.Context, chatID int64, text, buttonText, url string) (SentMessage, error) {
+	if err := c.guardClubChat(ctx, chatID, "send_group_url_message"); err != nil {
+		return SentMessage{}, err
+	}
+	msg, err := c.api.SendMessage(ctx, &tgbot.SendMessageParams{
+		ChatID: chatID,
+		Text:   text,
+		ReplyMarkup: models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
+			{Text: buttonText, URL: url},
+		}}},
 	})
 	if err != nil {
 		return SentMessage{}, c.redact(err)
@@ -426,7 +511,11 @@ func replyMarkup(markup Markup) models.ReplyMarkup {
 		for _, row := range markup.Inline.Rows {
 			buttons := make([]models.InlineKeyboardButton, 0, len(row))
 			for _, button := range row {
-				buttons = append(buttons, models.InlineKeyboardButton{Text: button.Text, CallbackData: button.Data})
+				buttons = append(buttons, models.InlineKeyboardButton{
+					Text:         button.Text,
+					CallbackData: button.Data,
+					URL:          button.URL,
+				})
 			}
 			rows = append(rows, buttons)
 		}
