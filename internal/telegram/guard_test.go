@@ -34,6 +34,23 @@ func TestEnvironmentGuard(t *testing.T) {
 	assert.Equal(t, "send_message", rejectedOperation)
 }
 
+func TestGetChatMemberGuardRejectsForeignChat(t *testing.T) {
+	var rejectedChat int64
+	client := &Client{
+		clubChatID:    -100,
+		clubChannelID: -200,
+		guardReporter: func(_ context.Context, chatID int64, _ string) {
+			rejectedChat = chatID
+		},
+	}
+
+	state, err := client.GetChatMember(context.Background(), 42, 7)
+	assert.Error(t, err)
+	assert.True(t, IsGuardError(err))
+	assert.Empty(t, state)
+	assert.Equal(t, int64(42), rejectedChat)
+}
+
 func TestRedactPayload(t *testing.T) {
 	payload := `{"chat_id":1,"text":"секретная тема","caption":"секретное место","nested":{"text":"ещё текст"}}`
 	got := redactPayload(payload)

@@ -29,6 +29,7 @@ type Telegram interface {
 	DeleteMessage(ctx context.Context, chatID, messageID int64) error
 	AnswerCallbackQuery(ctx context.Context, callbackID string) error
 	GetChatAdministrators(ctx context.Context, chatID int64) ([]int64, error)
+	GetChatMember(ctx context.Context, chatID, userID int64) (telegram.MemberState, error)
 	DownloadFile(ctx context.Context, fileID string) ([]byte, error)
 }
 

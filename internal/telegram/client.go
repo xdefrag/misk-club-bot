@@ -51,6 +51,16 @@ type SentMessage struct {
 	FileID string
 }
 
+// MemberState — подтверждённое состояние членства в клубном ресурсе.
+type MemberState string
+
+const (
+	// MemberStateMember — пользователь состоит в ресурсе.
+	MemberStateMember MemberState = "member"
+	// MemberStateLeft — пользователь вышел или заблокирован.
+	MemberStateLeft MemberState = "left"
+)
+
 // GuardError — запрещённая среда отправки.
 type GuardError struct {
 	ChatID    int64
@@ -268,6 +278,27 @@ func (c *Client) DeleteMessage(ctx context.Context, chatID, messageID int64) err
 func (c *Client) AnswerCallbackQuery(ctx context.Context, callbackID string) error {
 	_, err := c.api.AnswerCallbackQuery(ctx, &tgbot.AnswerCallbackQueryParams{CallbackQueryID: callbackID})
 	return c.redact(err)
+}
+
+// GetChatMember проверяет членство пользователя в клубном чате или канале.
+// Любое состояние кроме left/banned считается членством по правилам проекта.
+func (c *Client) GetChatMember(ctx context.Context, chatID, userID int64) (MemberState, error) {
+	if chatID != c.clubChatID && chatID != c.clubChannelID {
+		if c.guardReporter != nil {
+			c.guardReporter(ctx, chatID, "get_chat_member")
+		}
+		return "", &GuardError{ChatID: chatID, Operation: "get_chat_member"}
+	}
+	member, err := c.api.GetChatMember(ctx, &tgbot.GetChatMemberParams{ChatID: chatID, UserID: userID})
+	if err != nil {
+		return "", c.redact(err)
+	}
+	switch member.Type {
+	case models.ChatMemberTypeLeft, models.ChatMemberTypeBanned:
+		return MemberStateLeft, nil
+	default:
+		return MemberStateMember, nil
+	}
 }
 
 // GetChatAdministrators возвращает идентификаторы администраторов.

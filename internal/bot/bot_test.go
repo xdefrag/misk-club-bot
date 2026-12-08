@@ -54,6 +54,8 @@ type deletedMessage struct {
 type fakeTelegram struct {
 	admins     map[int64][]int64
 	adminErr   error
+	members    map[int64]map[int64]telegram.MemberState
+	memberErr  error
 	texts      []sentText
 	photos     []sentPhoto
 	captions   []captionEdit
@@ -119,6 +121,16 @@ func (f *fakeTelegram) GetChatAdministrators(_ context.Context, chatID int64) ([
 	return f.admins[chatID], nil
 }
 
+func (f *fakeTelegram) GetChatMember(_ context.Context, chatID, userID int64) (telegram.MemberState, error) {
+	if f.memberErr != nil {
+		return "", f.memberErr
+	}
+	if state, ok := f.members[chatID][userID]; ok {
+		return state, nil
+	}
+	return telegram.MemberStateLeft, nil
+}
+
 func (f *fakeTelegram) DownloadFile(_ context.Context, _ string) ([]byte, error) {
 	return []byte("jpegdata"), nil
 }
@@ -130,7 +142,8 @@ func newService(t *testing.T) (*store.Store, *fakeTelegram, *botpkg.Service) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, st.Close()) })
 	fake := &fakeTelegram{
-		admins: map[int64][]int64{-100: {100}, -200: {100}},
+		admins:  map[int64][]int64{-100: {100}, -200: {100}},
+		members: map[int64]map[int64]telegram.MemberState{},
 	}
 	service := botpkg.New(st, texts.New(st), fake, -100, -200)
 	return st, fake, service
