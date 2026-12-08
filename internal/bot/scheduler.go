@@ -21,6 +21,7 @@ const (
 // RunScheduler запускает фоновую обработку отложенных действий и переживает
 // перезапуск: прерванные отправки не повторяются автоматически.
 func (s *Service) RunScheduler(ctx context.Context) {
+	s.recoverStoppedRoundClosures(ctx)
 	s.reconcileRSVPRounds(ctx)
 	s.ensureUpcomingRounds(ctx)
 	s.recoverInterruptedActions(ctx)
@@ -37,6 +38,19 @@ func (s *Service) RunScheduler(ctx context.Context) {
 			s.ensureUpcomingRounds(ctx)
 			s.RunDueActions(ctx)
 		}
+	}
+}
+
+// recoverStoppedRoundClosures восстанавливает действия закрытия остановленных
+// раундов, ошибочно оставленные в cancelled до обновления.
+func (s *Service) recoverStoppedRoundClosures(ctx context.Context) {
+	count, err := s.store.RequeueStoppedRoundClosures(ctx, s.now().Unix())
+	if err != nil {
+		logx.Fail(ctx, s.store, "rsvp.recover_stopped_closures_failed", err, "attempts", 0, "recovery_state", "next_tick")
+		return
+	}
+	if count > 0 {
+		logx.From(ctx).Info("rsvp.stopped_closures_requeued", "count", count)
 	}
 }
 
@@ -228,17 +242,18 @@ func (s *Service) runPublishAction(ctx context.Context, action store.ScheduledAc
 			action.Attempts+1, "manual_review", "round_id", round.ID, "action_id", action.ID)
 		return s.store.FinishScheduledAction(ctx, action.ID, "needs_attention", errID, now)
 	}
-	if err := s.store.MarkRoundOpen(ctx, round.ID, sent.PollID, s.clubChatID, sent.ID, now); err != nil {
-		errID := s.notifyFailure(ctx, "rsvp.save_poll_ids", err, action.Attempts+1, "manual_review", "round_id", round.ID, "action_id", action.ID)
-		return s.store.FinishScheduledAction(ctx, action.ID, "needs_attention", errID, now)
-	}
-	if err := s.store.FinishScheduledAction(ctx, action.ID, "done", 0, now); err != nil {
-		return err
-	}
 	audit := s.systemAudit("rsvp.poll_published", round.ID)
 	audit.Details = `{"poll_saved":true}`
-	if auditErr := s.store.RecordAudit(ctx, audit); auditErr != nil {
-		s.notifyFailure(ctx, "rsvp.audit_published", auditErr, action.Attempts+1, "poll_open_audit_error", "round_id", round.ID, "action_id", action.ID)
+	if err := s.store.CompletePollPublication(ctx, round.ID, sent.PollID, s.clubChatID, sent.ID, action.ID, now, audit); err != nil {
+		// Telegram уже опубликовал опрос: повторная отправка запрещена, пока
+		// локальный результат не подтверждён оператором.
+		errID := s.notifyFailure(ctx, "rsvp.save_poll_ids", err, action.Attempts+1, "manual_review", "round_id", round.ID, "action_id", action.ID)
+		if finishErr := s.store.FinishScheduledAction(ctx, action.ID, "needs_attention", errID, now); finishErr != nil {
+			// База недоступна: действие остаётся running и при следующем
+			// запуске будет переведено в needs_attention без повторной отправки.
+			return finishErr
+		}
+		return nil
 	}
 	logx.From(ctx).Info("rsvp.poll_published", "round_id", round.ID, "message_id", sent.ID)
 
@@ -269,14 +284,14 @@ func (s *Service) runCloseAction(ctx context.Context, action store.ScheduledActi
 	}
 	if round.ChatID != 0 && round.MessageID != 0 {
 		if err := s.tg.StopPoll(ctx, round.ChatID, round.MessageID); err != nil && !telegramPollClosed(err) {
-			errID := s.notifyFailure(ctx, "rsvp.close_poll", err, action.Attempts+1, "stop_poll_retry", "round_id", round.ID, "action_id", action.ID)
-			if round.State == "open" {
-				if _, closeErr := s.store.CloseRound(ctx, round.ID, "deadline", now, s.systemAudit("rsvp.round_closed", round.ID)); closeErr != nil {
-					return closeErr
-				}
-			}
-			return s.store.RequeueScheduledAction(ctx, action.ID, now+stopPollRetrySeconds, errID, now)
+			attempts := action.Attempts + 1
+			errID := s.notifyFailure(ctx, "rsvp.close_poll", err, attempts, "stop_poll_retry", "round_id", round.ID, "action_id", action.ID)
+			// Раунд не переводится в closed: успех не подтверждён. Для
+			// переноса/отмены он уже stopped, для дедлайна остаётся open,
+			// но поздние голоса отсекает проверка deadline_at.
+			return s.store.RequeueScheduledAction(ctx, action.ID, now+stopPollRetryDelay(attempts), errID, now)
 		}
+		logx.From(ctx).Info("rsvp.poll_stopped", "round_id", round.ID)
 	}
 	if round.State == "open" {
 		if _, err := s.store.CloseRound(ctx, round.ID, "deadline", now, s.systemAudit("rsvp.round_closed", round.ID)); err != nil {
@@ -287,7 +302,25 @@ func (s *Service) runCloseAction(ctx context.Context, action store.ScheduledActi
 		return err
 	}
 	logx.From(ctx).Info("rsvp.round_closed", "round_id", round.ID)
+	if round.State == "stopped" {
+		// После подтверждённой остановки старого опроса перечитываем встречу и
+		// строим расписание от её актуального состояния.
+		meeting, err := s.store.Meeting(ctx, round.MeetingID)
+		if err != nil {
+			if store.ErrNoRows(err) {
+				return nil
+			}
+			return err
+		}
+		if _, _, err := s.scheduleRSVPForMeeting(ctx, meeting, actor{Name: "system"}); err != nil {
+			s.notifyFailure(ctx, "rsvp.reschedule_round", err, attemptsOf(action), "round_not_rescheduled", "meeting_id", meeting.ID)
+		}
+	}
 	return nil
+}
+
+func attemptsOf(action store.ScheduledAction) int64 {
+	return action.Attempts + 1
 }
 
 func (s *Service) systemAudit(action string, entityID int64) store.AuditEntry {

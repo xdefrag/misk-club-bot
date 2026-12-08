@@ -436,31 +436,6 @@ func (s *Store) RequeueScheduledAction(ctx context.Context, id int64, runAt, err
 	})
 }
 
-// RequeueRoundAction возвращает в очередь действие раунда заданного типа.
-func (s *Store) RequeueRoundAction(ctx context.Context, roundID int64, kind string, runAt, errorID, now int64) (bool, error) {
-	query, args, err := squirrel.Update("scheduled_action").
-		Set("state", "scheduled").
-		Set("run_at", runAt).
-		Set("error_id", nullInt(errorID)).
-		Set("updated_at", now).
-		Where(squirrel.Eq{"round_id": roundID, "kind": kind}).
-		PlaceholderFormat(squirrel.Question).
-		ToSql()
-	if err != nil {
-		return false, err
-	}
-	//nolint:forbidigo // The requeue targets a non-id key and needs squirrel assignments.
-	res, err := s.db.ExecContext(ctx, query, args...)
-	if err != nil {
-		return false, err
-	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	return affected > 0, nil
-}
-
 // InterruptedActions возвращает действия, оставшиеся в running после остановки
 // процесса. Решение о безопасном повторе принимает вызывающий код.
 func (s *Store) InterruptedActions(ctx context.Context) ([]ScheduledAction, error) {
@@ -481,6 +456,43 @@ func (s *Store) MarkRoundOpen(ctx context.Context, roundID int64, pollID string,
 		"message_id": messageID,
 		"updated_at": now,
 	})
+}
+
+// CompletePollPublication фиксирует результат успешной публикации одной
+// транзакцией: идентификаторы Telegram, открытый раунд, завершённое действие и
+// обязательный аудит. Частичное состояние при ошибке не сохраняется.
+func (s *Store) CompletePollPublication(ctx context.Context, roundID int64, pollID string, chatID, messageID, actionID, now int64, audit AuditEntry) error {
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := updateRow(ctx, tx, "rsvp_round", roundID, map[string]any{
+		"state":      "open",
+		"poll_id":    pollID,
+		"chat_id":    chatID,
+		"message_id": messageID,
+		"updated_at": now,
+	}); err != nil {
+		return err
+	}
+	if err := updateRow(ctx, tx, "scheduled_action", actionID, map[string]any{
+		"state":      "done",
+		"error_id":   nil,
+		"updated_at": now,
+	}); err != nil {
+		return err
+	}
+	audit.EntityType = "rsvp_round"
+	audit.EntityID = roundID
+	if audit.Action == "" {
+		audit.Action = "rsvp.poll_published"
+	}
+	if err := addAudit(ctx, tx, audit); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // MarkRoundSkipped помечает раунд пропущенным без публикации.
@@ -548,8 +560,10 @@ func (s *Store) CloseRound(ctx context.Context, roundID int64, reason string, no
 	return true, nil
 }
 
-// StopActiveRounds останавливает запланированный или открытый раунд встречи и
-// отменяет его задачи. Ответы сохраняются, но в статистике не участвуют.
+// StopActiveRounds останавливает запланированный или открытый раунд встречи.
+// Одна транзакция отменяет публикацию и оставляет восстанавливаемое действие
+// закрытия опубликованного Telegram-опроса. Ответы сохраняются, но в статистике
+// не участвуют.
 func (s *Store) StopActiveRounds(ctx context.Context, meetingID int64, reason string, now int64, audit AuditEntry) ([]RSVPRound, error) {
 	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -573,7 +587,7 @@ func (s *Store) StopActiveRounds(ctx context.Context, meetingID int64, reason st
 		}); err != nil {
 			return nil, err
 		}
-		query, args, err := squirrel.Update("scheduled_action").
+		cancelQuery, cancelArgs, err := squirrel.Update("scheduled_action").
 			Set("state", "cancelled").
 			Set("updated_at", now).
 			Where(squirrel.Eq{"round_id": round.ID, "state": []string{"scheduled", "running"}}).
@@ -583,8 +597,26 @@ func (s *Store) StopActiveRounds(ctx context.Context, meetingID int64, reason st
 			return nil, err
 		}
 		//nolint:forbidigo // The cancellation updates all non-terminal actions of one round.
-		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		if _, err := tx.ExecContext(ctx, cancelQuery, cancelArgs...); err != nil {
 			return nil, err
+		}
+		if round.ChatID != 0 && round.MessageID != 0 {
+			// Опрос уже опубликован: остановка Telegram-опроса становится
+			// восстанавливаемым действием и не теряется при сбое.
+			query, args, err := squirrel.Update("scheduled_action").
+				Set("state", "scheduled").
+				Set("run_at", now).
+				Set("updated_at", now).
+				Where(squirrel.Eq{"round_id": round.ID, "kind": "rsvp_close"}).
+				PlaceholderFormat(squirrel.Question).
+				ToSql()
+			if err != nil {
+				return nil, err
+			}
+			//nolint:forbidigo // The requeue targets the round/kind pair of one action.
+			if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+				return nil, err
+			}
 		}
 		roundAudit := audit
 		roundAudit.EntityType = "rsvp_round"
@@ -600,6 +632,42 @@ func (s *Store) StopActiveRounds(ctx context.Context, meetingID int64, reason st
 		return nil, err
 	}
 	return rounds, nil
+}
+
+// PendingRoundClosure сообщает, ждёт ли встреча подтверждённой остановки
+// Telegram-опроса ранее остановленного раунда.
+func (s *Store) PendingRoundClosure(ctx context.Context, meetingID int64) (bool, error) {
+	var count int64
+	err := getSelect(ctx, s.db, &count, squirrel.Select("COUNT(*)").
+		From("scheduled_action a").
+		Join("rsvp_round r ON r.id = a.round_id").
+		Where(squirrel.Eq{"a.meeting_id": meetingID, "a.kind": "rsvp_close"}).
+		Where(squirrel.Eq{"a.state": []string{"scheduled", "running"}}).
+		Where(squirrel.Eq{"r.state": "stopped"}))
+	return count > 0, err
+}
+
+// RequeueStoppedRoundClosures восстанавливает действия закрытия остановленных
+// раундов, ошибочно оставленные в cancelled до обновления. Возвращает число
+// восстановленных действий.
+func (s *Store) RequeueStoppedRoundClosures(ctx context.Context, now int64) (int64, error) {
+	query, args, err := squirrel.Update("scheduled_action").
+		Set("state", "scheduled").
+		Set("run_at", now).
+		Set("updated_at", now).
+		Where(squirrel.Eq{"kind": "rsvp_close", "state": "cancelled"}).
+		Where("round_id IN (SELECT id FROM rsvp_round WHERE state = ? AND chat_id <> 0 AND message_id <> 0)", "stopped").
+		PlaceholderFormat(squirrel.Question).
+		ToSql()
+	if err != nil {
+		return 0, err
+	}
+	//nolint:forbidigo // The recovery updates all matching stopped rounds at once.
+	res, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // ActiveRSVPRounds возвращает все запланированные и открытые раунды.

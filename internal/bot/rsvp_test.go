@@ -234,7 +234,7 @@ func errorOperations(entries []store.ErrorEntry) map[string]bool {
 	return operations
 }
 
-func TestClosePollErrorStillClosesRoundAndNotifies(t *testing.T) {
+func TestClosePollErrorKeepsRoundOpenAndRetries(t *testing.T) {
 	st, fake, service := newService(t)
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
 	setClock(service, &now)
@@ -250,9 +250,11 @@ func TestClosePollErrorStillClosesRoundAndNotifies(t *testing.T) {
 	now = time.Unix(round.DeadlineAt, 0)
 	service.RunDueActions(context.Background())
 
+	// Неуспешный stopPoll не считается закрытием: раунд остаётся open до
+	// подтверждения, действие возвращается в очередь с backoff.
 	stored, err := st.RSVPRound(context.Background(), round.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "closed", stored.State)
+	assert.Equal(t, "open", stored.State)
 	errorsList, err := st.ErrorEntries(context.Background(), 10)
 	require.NoError(t, err)
 	assert.Contains(t, errorOperations(errorsList), "rsvp.close_poll")
@@ -266,15 +268,23 @@ func TestClosePollErrorStillClosesRoundAndNotifies(t *testing.T) {
 		assert.Equal(t, "stop_poll_retry", details["recovery_state"])
 	}
 
-	// Неуспешная остановка возвращается в очередь и повторяется безопасно.
-	now = time.Unix(now.Unix()+61, 0)
-	due, err := st.DueScheduledActions(context.Background(), now.Unix(), 10)
+	due, err := st.DueScheduledActions(context.Background(), now.Unix()+29, 10)
+	require.NoError(t, err)
+	assert.Empty(t, due, "первый повтор ожидает экспоненциальную паузу")
+
+	due, err = st.DueScheduledActions(context.Background(), now.Unix()+30, 10)
 	require.NoError(t, err)
 	require.Len(t, due, 1)
 	assert.Equal(t, "rsvp_close", due[0].Kind)
+	assert.Equal(t, int64(1), due[0].Attempts)
 
 	fake.stopErr = nil
+	now = time.Unix(now.Unix()+30, 0)
 	service.RunDueActions(context.Background())
+
+	stored, err = st.RSVPRound(context.Background(), round.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "closed", stored.State)
 	due, err = st.DueScheduledActions(context.Background(), now.Unix()+61, 10)
 	require.NoError(t, err)
 	assert.Empty(t, due)
@@ -756,6 +766,135 @@ func TestCancelledMeetingRetriesPollStop(t *testing.T) {
 	due, err := st.DueScheduledActions(ctx, now.Unix()+61, 10)
 	require.NoError(t, err)
 	assert.Empty(t, due)
+}
+
+func TestSchedulerWaitsForOldPollCloseBeforeRescheduling(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(40*time.Hour))
+	now = now.Add(5 * time.Hour)
+	service.RunDueActions(ctx)
+	oldRound, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+	require.Equal(t, "open", oldRound.State)
+
+	fake.stopErr = errors.New("stop failed")
+	newStart := now.Add(48 * time.Hour)
+	require.NoError(t, st.UpdateMeeting(ctx, meeting.ID, map[string]any{
+		"starts_at":  newStart.Unix(),
+		"local_date": newStart.Format("2006-01-02"),
+		"local_time": newStart.Format("15:04"),
+	}, store.AuditEntry{Action: "meeting.datetime_changed"}))
+
+	runSchedulerUntil(t, service, func() bool {
+		stored, err := st.RSVPRound(ctx, oldRound.ID)
+		return err == nil && stored.State == "stopped"
+	})
+
+	// Голос в старом опросе после остановки раунда не меняет отметку.
+	service.HandleUpdate(ctx, pollAnswerUpdate(fake, 42, oldRound.PollID, []int{0}))
+	_, err = st.RSVPMark(ctx, oldRound.ID, 42)
+	assert.True(t, store.ErrNoRows(err))
+	history, err := st.AttendanceHistoryList(ctx, oldRound.ID)
+	require.NoError(t, err)
+	assert.Empty(t, history)
+
+	// Пока старый Telegram-опрос не закрыт, новый раунд не создаётся.
+	latest, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+	assert.Equal(t, oldRound.ID, latest.ID)
+	assert.Equal(t, "stopped", latest.State)
+
+	due, err := st.DueScheduledActions(ctx, now.Unix()+30, 10)
+	require.NoError(t, err)
+	require.Len(t, due, 1)
+	assert.Equal(t, "rsvp_close", due[0].Kind)
+	assert.Equal(t, oldRound.ID, due[0].RoundID.Int64)
+
+	// После подтверждённого закрытия создаётся ровно один раунд новой даты.
+	fake.stopErr = nil
+	now = now.Add(31 * time.Second)
+	service.RunDueActions(ctx)
+
+	active, err := st.ActiveRSVPRounds(ctx)
+	require.NoError(t, err)
+	require.Len(t, active, 1)
+	assert.NotEqual(t, oldRound.ID, active[0].ID)
+	assert.Equal(t, "scheduled", active[0].State)
+	assert.Equal(t, newStart.Unix(), active[0].StartsAt)
+	require.Len(t, fake.stopped, 1)
+
+	// Повторный запуск не создаёт дубликат.
+	service.RunDueActions(ctx)
+	active, err = st.ActiveRSVPRounds(ctx)
+	require.NoError(t, err)
+	assert.Len(t, active, 1)
+}
+
+func TestClosePollAlreadyClosedIsIdempotentSuccess(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(36*time.Hour))
+	service.RunDueActions(ctx)
+	round, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+	require.Equal(t, "open", round.State)
+
+	fake.stopErr = errors.New("Bad Request: poll has already been closed")
+	now = time.Unix(round.DeadlineAt, 0)
+	service.RunDueActions(ctx)
+
+	stored, err := st.RSVPRound(ctx, round.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "closed", stored.State)
+
+	due, err := st.DueScheduledActions(ctx, now.Unix()+24*60*60, 10)
+	require.NoError(t, err)
+	assert.Empty(t, due)
+
+	errorsList, err := st.ErrorEntries(ctx, 10)
+	require.NoError(t, err)
+	assert.NotContains(t, errorOperations(errorsList), "rsvp.close_poll")
+}
+
+func TestPublicationTransactionFailureDoesNotRepublish(t *testing.T) {
+	st, fake, service, path := newServiceWithPath(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	raw, err := sql.Open("sqlite", "file:"+path+"?_busy_timeout=5000&_foreign_keys=1")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	//nolint:forbidigo // Test creates a temporary trigger to force an audit failure.
+	_, err = raw.ExecContext(ctx, `CREATE TRIGGER fail_publication_audit BEFORE INSERT ON audit_entry
+		WHEN NEW.action = 'rsvp.poll_published'
+		BEGIN SELECT RAISE(ABORT, 'audit failure'); END;`)
+	require.NoError(t, err)
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(40*time.Hour))
+	now = now.Add(5 * time.Hour)
+	service.RunDueActions(ctx)
+
+	assert.Equal(t, 1, fake.pollCalls, "Telegram опубликовал опрос один раз")
+	round, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "scheduled", round.State)
+	assert.Empty(t, round.PollID)
+
+	errorsList, err := st.ErrorEntries(ctx, 10)
+	require.NoError(t, err)
+	assert.Contains(t, errorOperations(errorsList), "rsvp.save_poll_ids")
+
+	// Неопределённая локальная фиксация не приводит к повторной публикации.
+	service.RunDueActions(ctx)
+	assert.Equal(t, 1, fake.pollCalls)
 }
 
 func TestRecalcStopsOldRoundAndCreatesNew(t *testing.T) {

@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"testing"
 	"time"
@@ -196,9 +197,16 @@ func TestStopActiveRoundsCancelsActionsAndKeepsHistory(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "stopped", stored.State)
 
-	due, err := st.DueScheduledActions(ctx, now+7200, 10)
+	// Опубликованный опрос остаётся восстанавливаемой задачей закрытия,
+	// публикация отменяется, завершённые действия не переписываются.
+	due, err := st.DueScheduledActions(ctx, now+2, 10)
 	require.NoError(t, err)
-	assert.Empty(t, due)
+	require.Len(t, due, 1)
+	assert.Equal(t, "rsvp_close", due[0].Kind)
+	assert.Equal(t, round.ID, due[0].RoundID.Int64)
+
+	assert.Equal(t, "scheduled", due[0].State)
+	assert.Equal(t, now+2, due[0].RunAt)
 
 	_, err = st.LatestValidRSVPRound(ctx, m.ID)
 	assert.True(t, store.ErrNoRows(err))
@@ -219,4 +227,112 @@ func TestStopActiveRoundsCancelsActionsAndKeepsHistory(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, history, 1)
 	assert.Equal(t, "yes", history[0].NewState)
+}
+
+func TestCompletePollPublicationIsAtomic(t *testing.T) {
+	st, path := openStore(t)
+	ctx := context.Background()
+	now := time.Now().Unix()
+	m := newTestMeeting(t, st, time.Now().Add(40*time.Hour))
+	round := newTestRound(t, st, m.ID, now-10, now+3600)
+	due, err := st.DueScheduledActions(ctx, now, 10)
+	require.NoError(t, err)
+	require.Len(t, due, 1)
+	action := due[0]
+
+	// Сбой обязательного аудита откатывает всю локальную фиксацию.
+	raw, err := sql.Open("sqlite", "file:"+path+"?_busy_timeout=5000&_foreign_keys=1")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	//nolint:forbidigo // Test creates a temporary trigger to force an audit failure.
+	_, err = raw.ExecContext(ctx, `CREATE TRIGGER fail_publication_audit BEFORE INSERT ON audit_entry
+		WHEN NEW.action = 'rsvp.poll_published'
+		BEGIN SELECT RAISE(ABORT, 'audit failure'); END;`)
+	require.NoError(t, err)
+
+	err = st.CompletePollPublication(ctx, round.ID, "poll-atomic", -100, 77, action.ID, now, store.AuditEntry{Action: "rsvp.poll_published"})
+	require.Error(t, err)
+
+	stored, err := st.RSVPRound(ctx, round.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "scheduled", stored.State)
+	assert.Empty(t, stored.PollID)
+	assert.Zero(t, stored.MessageID)
+
+	due, err = st.DueScheduledActions(ctx, now, 10)
+	require.NoError(t, err)
+	require.Len(t, due, 1)
+	assert.Equal(t, action.ID, due[0].ID)
+	assert.Equal(t, "scheduled", due[0].State)
+
+	//nolint:forbidigo // Test removes the temporary trigger created above.
+	_, err = raw.ExecContext(ctx, `DROP TRIGGER fail_publication_audit`)
+	require.NoError(t, err)
+
+	require.NoError(t, st.CompletePollPublication(ctx, round.ID, "poll-atomic", -100, 77, action.ID, now, store.AuditEntry{Action: "rsvp.poll_published"}))
+	stored, err = st.RSVPRound(ctx, round.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "open", stored.State)
+	assert.Equal(t, "poll-atomic", stored.PollID)
+	assert.Equal(t, int64(77), stored.MessageID)
+
+	due, err = st.DueScheduledActions(ctx, now, 10)
+	require.NoError(t, err)
+	assert.Empty(t, due)
+
+	audits, err := st.AuditEntries(ctx, 20)
+	require.NoError(t, err)
+	published := 0
+	for _, entry := range audits {
+		if entry.Action == "rsvp.poll_published" {
+			published++
+		}
+	}
+	assert.Equal(t, 1, published)
+}
+
+func TestRequeueStoppedRoundClosuresRecoversCancelledActions(t *testing.T) {
+	st, path := openStore(t)
+	ctx := context.Background()
+	now := time.Now().Unix()
+	m := newTestMeeting(t, st, time.Now().Add(40*time.Hour))
+	round := newTestRound(t, st, m.ID, now-10, now+3600)
+	require.NoError(t, st.MarkRoundOpen(ctx, round.ID, "poll-recover", -100, 9, now))
+	_, err := st.StopActiveRounds(ctx, m.ID, "rescheduled", now+1, store.AuditEntry{Action: "rsvp.round_stopped"})
+	require.NoError(t, err)
+
+	pending, err := st.PendingRoundClosure(ctx, m.ID)
+	require.NoError(t, err)
+	assert.True(t, pending)
+
+	// Имитируем состояние до обновления: действие закрытия ошибочно cancelled.
+	raw, err := sql.Open("sqlite", "file:"+path+"?_busy_timeout=5000&_foreign_keys=1")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	//nolint:forbidigo // Test simulates the legacy cancelled state directly.
+	_, err = raw.ExecContext(ctx, `UPDATE scheduled_action SET state = 'cancelled' WHERE round_id = ? AND kind = 'rsvp_close'`, round.ID)
+	require.NoError(t, err)
+
+	count, err := st.RequeueStoppedRoundClosures(ctx, now+5)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), count)
+
+	due, err := st.DueScheduledActions(ctx, now+5, 10)
+	require.NoError(t, err)
+	require.Len(t, due, 1)
+	assert.Equal(t, "rsvp_close", due[0].Kind)
+
+	// Повторный запуск не создаёт второй задачи и не трогает completed.
+	count, err = st.RequeueStoppedRoundClosures(ctx, now+6)
+	require.NoError(t, err)
+	assert.Zero(t, count)
+
+	require.NoError(t, st.FinishScheduledAction(ctx, due[0].ID, "done", 0, now+7))
+	count, err = st.RequeueStoppedRoundClosures(ctx, now+8)
+	require.NoError(t, err)
+	assert.Zero(t, count)
+
+	pending, err = st.PendingRoundClosure(ctx, m.ID)
+	require.NoError(t, err)
+	assert.False(t, pending)
 }

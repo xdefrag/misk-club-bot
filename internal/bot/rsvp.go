@@ -24,9 +24,27 @@ const (
 	// rsvpPollYes и rsvpPollNo — фиксированные индексы вариантов Telegram.
 	rsvpPollYes = 0
 	rsvpPollNo  = 1
-	// stopPollRetrySeconds — пауза перед безопасным повтором остановки опроса.
-	stopPollRetrySeconds = int64(60)
+	// stopPollRetryBaseSeconds — начальная пауза перед повтором остановки опроса.
+	stopPollRetryBaseSeconds = int64(30)
+	// stopPollRetryMaxSeconds — максимальная пауза между повторами.
+	stopPollRetryMaxSeconds = int64(60 * 60)
 )
+
+// stopPollRetryDelay возвращает экспоненциальную задержку повтора остановки
+// опроса: min(30 секунд × 2^(attempts−1), 1 час).
+func stopPollRetryDelay(attempts int64) int64 {
+	if attempts < 1 {
+		attempts = 1
+	}
+	delay := stopPollRetryBaseSeconds
+	for i := int64(1); i < attempts && delay < stopPollRetryMaxSeconds; i++ {
+		delay *= 2
+	}
+	if delay > stopPollRetryMaxSeconds {
+		delay = stopPollRetryMaxSeconds
+	}
+	return delay
+}
 
 // handlePoll фиксирует обновление опроса в журнале; состояние раунда меняет
 // планировщик, а не клиентское обновление.
@@ -125,6 +143,16 @@ func (s *Service) scheduleRSVPForMeeting(ctx context.Context, m store.Meeting, w
 		logx.From(ctx).Debug("rsvp.round_not_needed", "meeting_id", m.ID, "starts_at", m.StartsAt)
 		return store.RSVPRound{}, false, nil
 	}
+	// Не создавать новое расписание, пока не подтверждена остановка Telegram-
+	// опроса ранее остановленного раунда: иначе два опроса будут активны.
+	pendingClose, err := s.store.PendingRoundClosure(ctx, m.ID)
+	if err != nil {
+		return store.RSVPRound{}, false, err
+	}
+	if pendingClose {
+		logx.From(ctx).Debug("rsvp.round_waiting_for_close", "meeting_id", m.ID)
+		return store.RSVPRound{}, false, nil
+	}
 	if latest, err := s.store.LatestRSVPRound(ctx, m.ID); err == nil {
 		if latest.State == "scheduled" || latest.State == "open" {
 			if latest.StartsAt == m.StartsAt {
@@ -134,6 +162,15 @@ func (s *Service) scheduleRSVPForMeeting(ctx context.Context, m store.Meeting, w
 			// раунд должен быть остановлен, а не продолжать действовать.
 			if err := s.stopRSVPForMeeting(ctx, m.ID, "rescheduled", who); err != nil {
 				return store.RSVPRound{}, false, err
+			}
+			// Для опубликованного опроса новый раунд появится только после
+			// подтверждённой остановки старого.
+			pendingClose, err := s.store.PendingRoundClosure(ctx, m.ID)
+			if err != nil {
+				return store.RSVPRound{}, false, err
+			}
+			if pendingClose {
+				return store.RSVPRound{}, false, nil
 			}
 		}
 	} else if !store.ErrNoRows(err) {
@@ -172,7 +209,8 @@ func (s *Service) scheduleRSVPForMeeting(ctx context.Context, m store.Meeting, w
 	return created, true, nil
 }
 
-// stopRSVPForMeeting останавливает активный раунд и закрывает его опрос в Telegram.
+// stopRSVPForMeeting останавливает активный раунд и оставляет остановку его
+// Telegram-опроса восстанавливаемым действием rsvp_close.
 func (s *Service) stopRSVPForMeeting(ctx context.Context, meetingID int64, reason string, who actor) error {
 	stopped, err := s.store.StopActiveRounds(ctx, meetingID, reason, s.now().Unix(), auditEntry(who, "rsvp.round_stopped", "rsvp_round", 0, map[string]any{
 		"meeting_id": meetingID,
@@ -182,7 +220,7 @@ func (s *Service) stopRSVPForMeeting(ctx context.Context, meetingID int64, reaso
 		return err
 	}
 	for _, round := range stopped {
-		s.stopTelegramPoll(ctx, round, reason)
+		logx.From(ctx).Info("rsvp.round_stopped", "round_id", round.ID, "meeting_id", meetingID, "reason", reason)
 	}
 	return nil
 }
@@ -194,26 +232,6 @@ func (s *Service) recalcRSVPForMeeting(ctx context.Context, m store.Meeting, who
 	}
 	_, _, err := s.scheduleRSVPForMeeting(ctx, m, who)
 	return err
-}
-
-// stopTelegramPoll закрывает опрос прежнего раунда; сбой не отменяет остановку
-// раунда и не восстанавливает голоса.
-func (s *Service) stopTelegramPoll(ctx context.Context, round store.RSVPRound, reason string) {
-	if round.State != "open" || round.ChatID == 0 || round.MessageID == 0 {
-		return
-	}
-	err := s.tg.StopPoll(ctx, round.ChatID, round.MessageID)
-	if err != nil {
-		errID := s.notifyFailure(ctx, "rsvp.stop_poll", err, 1, "stop_poll_retry", "round_id", round.ID, "reason", reason)
-		now := s.now().Unix()
-		requeued, requeueErr := s.store.RequeueRoundAction(ctx, round.ID, "rsvp_close", now+stopPollRetrySeconds, errID, now)
-		if requeueErr != nil || !requeued {
-			logx.Fail(ctx, s.store, "rsvp.requeue_stop_poll_failed", fmt.Errorf("requeue stop poll: %w", requeueErr),
-				"round_id", round.ID, "attempts", 1, "recovery_state", "manual_review")
-		}
-		return
-	}
-	logx.From(ctx).Info("rsvp.poll_stopped", "round_id", round.ID, "reason", reason)
 }
 
 func (s *Service) secondsSetting(ctx context.Context, key string, fallback int64) (int64, error) {
