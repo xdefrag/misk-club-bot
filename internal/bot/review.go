@@ -48,7 +48,6 @@ func (s *Service) applicationsMenu(ctx context.Context, chatID int64) bool {
 // applicationList показывает страницу активных заявок или истории.
 func (s *Service) applicationList(ctx context.Context, chatID int64, kind string, offset int) bool {
 	statuses := activeApplicationStatuses
-	total, err := s.store.CountApplications(ctx, statuses)
 	headingKey := "bot.app.queue.active"
 	emptyKey := "bot.app.empty_active"
 	if kind == "history" {
@@ -56,6 +55,7 @@ func (s *Service) applicationList(ctx context.Context, chatID int64, kind string
 		headingKey = "bot.app.queue.history"
 		emptyKey = "bot.app.empty_history"
 	}
+	total, err := s.store.CountApplications(ctx, statuses)
 	if err != nil {
 		s.failDB(ctx, "count_applications", err)
 		s.sendCommonError(ctx, chatID)
@@ -185,7 +185,7 @@ func (s *Service) openApplication(ctx context.Context, chatID, id int64) bool {
 	if !ok {
 		return false
 	}
-	if _, err := s.tg.SendMessage(ctx, chatID, card.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
+	if err := s.sendMessageChunks(ctx, chatID, card.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
 		s.failTelegram(ctx, "send_application_card", err)
 		return false
 	}

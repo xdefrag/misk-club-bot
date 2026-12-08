@@ -181,8 +181,14 @@ func (s *Service) submitApplication(ctx context.Context, user models.User, text 
 // membershipConfirmed проверяет членство в чате и канале. Ошибка проверки не
 // считается подтверждённым членством, но и не подменяет неизвестный статус.
 func (s *Service) membershipConfirmed(ctx context.Context, userID int64) bool {
+	resources := s.membershipResources()
+	if len(resources) == 0 {
+		logx.Fail(ctx, s.store, "membership.not_configured",
+			errors.New("CLUB_CHAT_ID and CLUB_CHANNEL_ID are empty"), "user_id", userID)
+		return false
+	}
 	confirmed := false
-	for _, resource := range s.membershipResources() {
+	for _, resource := range resources {
 		state, err := s.tg.GetChatMember(ctx, resource, userID)
 		if err != nil {
 			logx.Fail(ctx, s.store, "membership.lookup_failed", err,

@@ -123,7 +123,13 @@ func insertRow(ctx context.Context, db execer, table string, row map[string]any)
 
 // updateRow изменяет строку с заданным идентификатором.
 func updateRow(ctx context.Context, db execer, table string, id int64, changes map[string]any) error {
-	query, args, err := squirrel.Update(table).SetMap(changes).Where(squirrel.Eq{"id": id}).PlaceholderFormat(squirrel.Question).ToSql()
+	return updateRowBy(ctx, db, table, "id", id, changes)
+}
+
+// updateRowBy изменяет строку по значению указанного ключевого столбца.
+// Запрос строится через Squirrel, как и остальные операции хранилища.
+func updateRowBy(ctx context.Context, db execer, table, keyColumn string, key any, changes map[string]any) error {
+	query, args, err := squirrel.Update(table).SetMap(changes).Where(squirrel.Eq{keyColumn: key}).PlaceholderFormat(squirrel.Question).ToSql()
 	if err != nil {
 		return err
 	}

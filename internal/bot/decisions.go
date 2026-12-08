@@ -49,7 +49,7 @@ func (s *Service) approveApplication(ctx context.Context, user models.User, id i
 
 	approved, ok := s.render(ctx, "bot.app.approved_user", nil)
 	if ok {
-		if _, err := s.tg.SendMessage(ctx, updated.UserTGID, approved.Text, telegram.Markup{}); err != nil {
+		if err := s.sendMessageChunks(ctx, updated.UserTGID, approved.Text, telegram.Markup{}); err != nil {
 			logx.Fail(ctx, s.store, "application.applicant_notify_failed", err, "application_id", updated.ID)
 		}
 	}
@@ -145,7 +145,7 @@ func (s *Service) submitRejection(ctx context.Context, user models.User, applica
 		"Date":   applicationDate(updated.RepeatAfter.Int64),
 	})
 	if ok {
-		if _, err := s.tg.SendMessage(ctx, updated.UserTGID, rejected.Text, telegram.Markup{}); err != nil {
+		if err := s.sendMessageChunks(ctx, updated.UserTGID, rejected.Text, telegram.Markup{}); err != nil {
 			logx.Fail(ctx, s.store, "application.applicant_notify_failed", err, "application_id", updated.ID)
 		}
 	}

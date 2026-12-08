@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	tgbot "github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -144,6 +145,20 @@ func (f *fakeTelegram) DownloadFile(_ context.Context, _ string) ([]byte, error)
 func newService(t *testing.T) (*store.Store, *fakeTelegram, *botpkg.Service) {
 	t.Helper()
 	st, fake, service, _ := newServiceWithPath(t)
+	return st, fake, service
+}
+
+func newServiceWithClubs(t *testing.T, chatID, channelID int64) (*store.Store, *fakeTelegram, *botpkg.Service) {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.Open(ctx, t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	fake := &fakeTelegram{
+		admins:  map[int64][]int64{},
+		members: map[int64]map[int64]telegram.MemberState{},
+	}
+	service := botpkg.New(st, texts.New(st), fake, chatID, channelID)
 	return st, fake, service
 }
 
@@ -764,6 +779,55 @@ func TestVisitorSubmitsApplication(t *testing.T) {
 	assert.True(t, noRecipients)
 }
 
+func TestVisitorCancelTextDoesNotSubmitApplication(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+
+	fake.send(service, 999, "/start")
+	fake.send(service, 999, "Подать заявку")
+	fake.send(service, 999, "Отмена")
+
+	state, err := st.Dialog(ctx, 999)
+	require.NoError(t, err)
+	assert.Empty(t, state.Flow)
+	_, err = st.LatestApplication(ctx, 999)
+	assert.True(t, store.ErrNoRows(err))
+
+	audit, err := st.AuditEntries(ctx, 10)
+	require.NoError(t, err)
+	assert.Empty(t, audit)
+	for _, message := range fake.texts {
+		assert.NotContains(t, message.text, "Заявка принята")
+	}
+}
+
+func TestMissingClubIDsAreReportedAndApplicationIsAccepted(t *testing.T) {
+	st, fake, service := newServiceWithClubs(t, 0, 0)
+	ctx := context.Background()
+
+	fake.send(service, 999, "/start")
+	fake.send(service, 999, "Подать заявку")
+	fake.send(service, 999, "Заявка без настроенных клубных ID")
+
+	app, err := st.LatestApplication(ctx, 999)
+	require.NoError(t, err)
+	assert.Equal(t, "pending", app.Status)
+
+	entries, err := st.ErrorEntries(ctx, 10)
+	require.NoError(t, err)
+	found := false
+	for _, entry := range entries {
+		if entry.Operation == "membership.not_configured" {
+			found = true
+		}
+	}
+	assert.True(t, found)
+
+	observations, err := st.MembershipObservations(ctx, 10)
+	require.NoError(t, err)
+	assert.Empty(t, observations)
+}
+
 func TestChannelMembershipBlocksApplication(t *testing.T) {
 	st, fake, service := newService(t)
 	ctx := context.Background()
@@ -941,7 +1005,7 @@ func TestApplicationQueueShowsActiveAndHistory(t *testing.T) {
 
 	fake.callback(service, 100, "app:list:active:0")
 	activeText := fake.lastText()
-	assert.Contains(t, activeText.text, "Активные заявки")
+	assert.Contains(t, activeText.text, "Активные заявки (2)")
 	require.NotNil(t, activeText.markup.Inline)
 	activeOpened := map[int64]bool{}
 	for _, row := range activeText.markup.Inline.Rows {
@@ -957,7 +1021,7 @@ func TestApplicationQueueShowsActiveAndHistory(t *testing.T) {
 
 	fake.callback(service, 100, "app:list:history:0")
 	historyText := fake.lastText()
-	assert.Contains(t, historyText.text, "История заявок")
+	assert.Contains(t, historyText.text, "История заявок (1)")
 	historyOpened := map[int64]bool{}
 	for _, row := range historyText.markup.Inline.Rows {
 		for _, button := range row {
@@ -1062,6 +1126,63 @@ func TestNonAdminCannotOpenApplicationCard(t *testing.T) {
 
 	fake.callback(service, 999, fmt.Sprintf("app:open:%d", app.ID))
 	assert.Equal(t, "Этот бот предназначен для администраторов клуба.", fake.lastText().text)
+}
+
+func messageUnits(text string) int {
+	return len(utf16.Encode([]rune(text)))
+}
+
+func chatMessages(fake *fakeTelegram, chatID int64) []string {
+	var messages []string
+	for _, message := range fake.texts {
+		if message.chatID == chatID {
+			messages = append(messages, message.text)
+		}
+	}
+	return messages
+}
+
+func TestLongApplicationCardIsDeliveredInParts(t *testing.T) {
+	st, fake, service := newService(t)
+	text := strings.Repeat("Длинная заявка с подробностями. ", 500)
+	app := seedApplication(t, st, 960, text, time.Now().Unix())
+
+	fake.callback(service, 100, fmt.Sprintf("app:open:%d", app.ID))
+
+	messages := chatMessages(fake, 100)
+	require.Greater(t, len(messages), 1)
+	var joined strings.Builder
+	for _, message := range messages {
+		assert.LessOrEqual(t, messageUnits(message), 4096)
+		joined.WriteString(message)
+	}
+	assert.Contains(t, joined.String(), text)
+	assert.Contains(t, messages[0], fmt.Sprintf("Заявка #%d", app.ID))
+	require.NotNil(t, fake.texts[0].markup.Inline)
+}
+
+func TestLongRejectionReasonIsDeliveredInParts(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	app := seedApplication(t, st, 961, "Заявка", time.Now().Unix())
+	reason := strings.Repeat("Причина отказа с объяснением. ", 400)
+
+	fake.callback(service, 100, fmt.Sprintf("app:reject:%d", app.ID))
+	fake.send(service, 100, reason)
+
+	rejected, err := st.Application(ctx, app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "rejected", rejected.Status)
+
+	messages := chatMessages(fake, 961)
+	require.Greater(t, len(messages), 1)
+	var joined strings.Builder
+	for _, message := range messages {
+		assert.LessOrEqual(t, messageUnits(message), 4096)
+		joined.WriteString(message)
+	}
+	assert.Contains(t, joined.String(), strings.TrimSpace(reason))
+	assert.Contains(t, joined.String(), "Повторная заявка доступна")
 }
 
 func applicantMessages(fake *fakeTelegram, userID int64) []string {

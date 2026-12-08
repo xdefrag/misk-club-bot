@@ -15,7 +15,12 @@ import (
 	"misk-club-bot/internal/texts"
 )
 
-const maxCaption = 1024
+const (
+	maxCaption = 1024
+	// maxMessage — ограничение Bot API sendMessage: 1–4096 символов
+	// после разбора entities. Мы отправляем обычный текст без parse_mode.
+	maxMessage = 4096
+)
 
 func (s *Service) render(ctx context.Context, key string, vars map[string]any) (texts.Rendered, bool) {
 	out, err := s.texts.Render(ctx, key, vars)
@@ -32,6 +37,64 @@ func (s *Service) button(ctx context.Context, key string) (string, bool) {
 		return "", false
 	}
 	return out.Text, true
+}
+
+// sendMessageChunks отправляет длинный текст несколькими сообщениями.
+// Разметка ставится только на первое сообщение, чтобы кнопки оставались
+// доступны рядом с началом карточки. Длинные тела не обрезаются.
+func (s *Service) sendMessageChunks(ctx context.Context, chatID int64, text string, markup telegram.Markup) error {
+	for i, chunk := range splitMessage(text, maxMessage) {
+		chunkMarkup := telegram.Markup{}
+		if i == 0 {
+			chunkMarkup = markup
+		}
+		if _, err := s.tg.SendMessage(ctx, chatID, chunk, chunkMarkup); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// splitMessage делит текст на части не длиннее limit единиц UTF-16,
+// предпочитая перенос строки. Возвращает текст без потерь.
+func splitMessage(text string, limit int) []string {
+	if limit <= 0 || text == "" {
+		return []string{text}
+	}
+	runes := []rune(text)
+	var chunks []string
+	for start := 0; start < len(runes); {
+		units := 0
+		end := start
+		lastNewline := -1
+		for end < len(runes) {
+			size := 1
+			if runes[end] > 0xFFFF {
+				size = 2
+			}
+			if units+size > limit {
+				break
+			}
+			units += size
+			end++
+			if runes[end-1] == '\n' {
+				lastNewline = end
+			}
+		}
+		if end >= len(runes) {
+			chunks = append(chunks, string(runes[start:]))
+			break
+		}
+		if end == start {
+			// Лимит меньше одной суррогатной пары: не зацикливаемся.
+			end = start + 1
+		} else if lastNewline > start && (lastNewline-start)*2 >= end-start {
+			end = lastNewline
+		}
+		chunks = append(chunks, string(runes[start:end]))
+		start = end
+	}
+	return chunks
 }
 
 func (s *Service) sendKey(ctx context.Context, chatID int64, key string, vars map[string]any, markup telegram.Markup) bool {

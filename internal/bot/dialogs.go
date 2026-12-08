@@ -114,6 +114,15 @@ func (s *Service) handleVisitorMessage(ctx context.Context, user models.User, te
 		s.failDB(ctx, "dialog", err)
 		return err
 	}
+	cancelText, _ := s.button(ctx, "bot.btn.cancel")
+	if text != "" && text == cancelText && state.Flow != "" {
+		if err := s.resetDialog(ctx, user.ID); err != nil {
+			return err
+		}
+		s.sendKey(ctx, user.ID, "bot.common.cancelled", nil, telegram.Markup{})
+		s.visitorMenu(ctx, user.ID, actorFromUser(user))
+		return nil
+	}
 	if state.Flow == "application" {
 		if text == "" {
 			s.sendInputKey(ctx, user.ID, "bot.app.text_required", nil)
