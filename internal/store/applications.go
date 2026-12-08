@@ -107,6 +107,16 @@ func (s *Store) Application(ctx context.Context, id int64) (Application, error) 
 	return app, err
 }
 
+// ApplicationDecision возвращает решение по заявке.
+func (s *Store) ApplicationDecision(ctx context.Context, applicationID int64) (ApplicationDecision, error) {
+	var decision ApplicationDecision
+	err := getSelect(ctx, s.db, &decision,
+		squirrel.Select("id", "application_id", "decision", "admin_tg_id", "admin_name", "decided_at", "reason").
+			From("application_decision").
+			Where(squirrel.Eq{"application_id": applicationID}))
+	return decision, err
+}
+
 // LatestApplication возвращает последнюю заявку пользователя.
 func (s *Store) LatestApplication(ctx context.Context, userID int64) (Application, error) {
 	var app Application

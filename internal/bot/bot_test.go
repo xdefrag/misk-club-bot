@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -137,8 +138,15 @@ func (f *fakeTelegram) DownloadFile(_ context.Context, _ string) ([]byte, error)
 
 func newService(t *testing.T) (*store.Store, *fakeTelegram, *botpkg.Service) {
 	t.Helper()
+	st, fake, service, _ := newServiceWithPath(t)
+	return st, fake, service
+}
+
+func newServiceWithPath(t *testing.T) (*store.Store, *fakeTelegram, *botpkg.Service, string) {
+	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
+	dir := t.TempDir()
+	st, err := store.Open(ctx, dir)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, st.Close()) })
 	fake := &fakeTelegram{
@@ -146,16 +154,20 @@ func newService(t *testing.T) (*store.Store, *fakeTelegram, *botpkg.Service) {
 		members: map[int64]map[int64]telegram.MemberState{},
 	}
 	service := botpkg.New(st, texts.New(st), fake, -100, -200)
-	return st, fake, service
+	return st, fake, service, filepath.Join(dir, "misk.db")
 }
 
 func (f *fakeTelegram) messageUpdate(userID int64, text string) *models.Update {
 	f.nextUpdate++
+	name := "Посетитель"
+	if userID == 100 {
+		name = "Админ"
+	}
 	return &models.Update{
 		ID: f.nextUpdate,
 		Message: &models.Message{
 			ID:   int(f.nextUpdate),
-			From: &models.User{ID: userID, FirstName: "Админ"},
+			From: &models.User{ID: userID, FirstName: name},
 			Chat: models.Chat{ID: userID, Type: models.ChatTypePrivate},
 			Text: text,
 		},
@@ -220,13 +232,17 @@ func TestAdminRights(t *testing.T) {
 	_, fake, service := newService(t)
 
 	fake.send(service, 999, "/start")
-	assert.Equal(t, "Этот бот предназначен для администраторов клуба.", fake.lastText().text)
+	last := fake.lastText()
+	assert.Contains(t, last.text, "Здравствуйте")
+	require.NotNil(t, last.markup.Reply)
+	require.Len(t, last.markup.Reply.Rows, 1)
+	assert.Contains(t, last.markup.Reply.Rows[0], "Подать заявку")
 
 	fake.send(service, 999, "Отмена")
-	assert.Equal(t, "Этот бот предназначен для администраторов клуба.", fake.lastText().text)
+	assert.Contains(t, fake.lastText().text, "Здравствуйте")
 
 	fake.send(service, 100, "/start")
-	last := fake.lastText()
+	last = fake.lastText()
 	assert.Contains(t, last.text, "Здравствуйте")
 	require.NotNil(t, last.markup.Reply)
 	require.Len(t, last.markup.Reply.Rows, 1)
@@ -656,6 +672,154 @@ func TestEditTitleAndDescription(t *testing.T) {
 	assert.Equal(t, "Описание встречи", updated.Description)
 	assert.Contains(t, fake.captions[len(fake.captions)-1].caption, "Описание встречи")
 	assert.Contains(t, fake.lastText().text, "Описание встречи")
+}
+
+func TestVisitorSubmitsApplication(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+
+	fake.send(service, 999, "/start")
+	fake.send(service, 999, "Подать заявку")
+	state, err := st.Dialog(ctx, 999)
+	require.NoError(t, err)
+	assert.Equal(t, "application", state.Flow)
+	assert.Equal(t, "message", state.Step)
+	assert.Contains(t, fake.lastText().text, "Отправьте текст заявки")
+
+	fake.send(service, 999, "   ")
+	assert.Contains(t, fake.lastText().text, "не может быть пустой")
+	state, err = st.Dialog(ctx, 999)
+	require.NoError(t, err)
+	assert.Equal(t, "application", state.Flow)
+
+	text := "Хочу вступить в клуб, читаю мистику и хожу на встречи."
+	fake.send(service, 999, text)
+	assert.Contains(t, fake.lastText().text, "Заявка принята")
+
+	app, err := st.LatestApplication(ctx, 999)
+	require.NoError(t, err)
+	assert.Equal(t, text, app.Message)
+	assert.Equal(t, "pending", app.Status)
+	assert.Equal(t, "Посетитель", app.ApplicantName)
+
+	state, err = st.Dialog(ctx, 999)
+	require.NoError(t, err)
+	assert.Empty(t, state.Flow)
+
+	audit, err := st.AuditEntries(ctx, 10)
+	require.NoError(t, err)
+	require.NotEmpty(t, audit)
+	assert.Equal(t, "application.submitted", audit[0].Action)
+	assert.Equal(t, "applicant", audit[0].ActorType)
+
+	fake.send(service, 999, "Подать заявку")
+	assert.Contains(t, fake.lastText().text, "На рассмотрении")
+
+	_, err = st.SubmitApplication(ctx, store.Application{UserTGID: 999, Message: "Ещё"}, time.Now().Unix(), store.AuditEntry{})
+	assert.ErrorIs(t, err, store.ErrActiveApplication)
+}
+
+func TestVisitorAlreadyMemberIsRejected(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	fake.members[-100] = map[int64]telegram.MemberState{999: telegram.MemberStateMember}
+
+	fake.send(service, 999, "/start")
+	fake.send(service, 999, "Подать заявку")
+	fake.send(service, 999, "Пусть примут")
+
+	assert.Contains(t, fake.lastText().text, "уже состоите в клубе")
+	_, err := st.LatestApplication(ctx, 999)
+	assert.True(t, store.ErrNoRows(err))
+
+	observations, err := st.MembershipObservations(ctx, 10)
+	require.NoError(t, err)
+	require.NotEmpty(t, observations)
+	foundMember := false
+	for _, observation := range observations {
+		assert.Equal(t, "lookup", observation.Source)
+		if observation.Resource == "chat" && observation.State == "member" {
+			foundMember = true
+		}
+	}
+	assert.True(t, foundMember)
+}
+
+func TestMembershipLookupErrorAcceptsApplication(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	fake.memberErr = errors.New("telegram is unavailable")
+
+	fake.send(service, 999, "/start")
+	fake.send(service, 999, "Подать заявку")
+	fake.send(service, 999, "Заявка при недоступной проверке")
+
+	app, err := st.LatestApplication(ctx, 999)
+	require.NoError(t, err)
+	assert.Equal(t, "pending", app.Status)
+
+	errorsLogged, err := st.ErrorEntries(ctx, 10)
+	require.NoError(t, err)
+	found := false
+	for _, entry := range errorsLogged {
+		if entry.Operation == "membership.lookup_failed" {
+			found = true
+		}
+	}
+	assert.True(t, found)
+}
+
+func TestRepeatSubmissionWaitsForDelay(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+
+	fake.send(service, 999, "/start")
+	fake.send(service, 999, "Подать заявку")
+	fake.send(service, 999, "Первая заявка")
+	app, err := st.LatestApplication(ctx, 999)
+	require.NoError(t, err)
+	_, err = st.DecideApplication(ctx, app.ID, "rejected", "Пока рано", time.Now().Add(72*time.Hour).Unix(), time.Now().Unix(), store.AuditEntry{
+		Action: "application.rejected", ActorTGID: 100, ActorName: "Админ",
+	})
+	require.NoError(t, err)
+
+	fake.send(service, 999, "Подать заявку")
+	assert.Contains(t, fake.lastText().text, "Повторная заявка будет доступна")
+
+	latest, err := st.LatestApplication(ctx, 999)
+	require.NoError(t, err)
+	assert.Equal(t, app.ID, latest.ID)
+	assert.Equal(t, "rejected", latest.Status)
+}
+
+func TestApplicationNotificationUsesPreview(t *testing.T) {
+	st, fake, service, path := newServiceWithPath(t)
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", "file:"+path+"?_foreign_keys=1")
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	_, err = db.Exec("UPDATE setting SET value = '[300]' WHERE key = 'application.notification_recipients'")
+	require.NoError(t, err)
+
+	fake.send(service, 999, "/start")
+	fake.send(service, 999, "Подать заявку")
+	long := strings.Repeat("очень длинный текст заявки ", 40)
+	fake.send(service, 999, long)
+
+	notification := ""
+	for _, message := range fake.texts {
+		if message.chatID == 300 {
+			notification = message.text
+		}
+	}
+	require.NotEmpty(t, notification)
+	assert.Contains(t, notification, "#")
+	assert.Contains(t, notification, "Посетитель")
+	assert.NotContains(t, notification, long)
+
+	app, err := st.LatestApplication(ctx, 999)
+	require.NoError(t, err)
+	assert.Equal(t, strings.TrimSpace(long), app.Message)
 }
 
 func TestSkipDescriptionKeepsExistingValue(t *testing.T) {

@@ -38,9 +38,7 @@ func (s *Service) handleMessage(ctx context.Context, msg *models.Message) error 
 		return nil
 	}
 	if !admin {
-		_ = s.resetDialog(ctx, user.ID)
-		s.sendKey(ctx, user.ID, "bot.start.not_admin", nil, telegram.Markup{})
-		return nil
+		return s.handleVisitorMessage(ctx, user, text)
 	}
 
 	cancelText, _ := s.button(ctx, "bot.btn.cancel")
@@ -95,10 +93,37 @@ func (s *Service) handleStart(ctx context.Context, user models.User) error {
 		return nil
 	}
 	if !admin {
-		s.sendKey(ctx, user.ID, "bot.start.not_admin", nil, telegram.Markup{})
+		s.visitorMenu(ctx, user.ID, actorFromUser(user))
 		return nil
 	}
 	s.mainMenu(ctx, user.ID, actorFromUser(user))
+	return nil
+}
+
+// handleVisitorMessage обслуживает не-администратора: подачу заявки и её статус.
+func (s *Service) handleVisitorMessage(ctx context.Context, user models.User, text string) error {
+	state, err := s.store.Dialog(ctx, user.ID)
+	if err != nil {
+		s.failDB(ctx, "dialog", err)
+		return err
+	}
+	if state.Flow == "application" {
+		if text == "" {
+			s.sendInputKey(ctx, user.ID, "bot.app.text_required", nil)
+			return nil
+		}
+		return s.submitApplication(ctx, user, text)
+	}
+
+	applyText, _ := s.button(ctx, "bot.menu.apply")
+	if text != "" && text == applyText {
+		return s.startApplication(ctx, user)
+	}
+
+	if err := s.resetDialog(ctx, user.ID); err != nil {
+		return err
+	}
+	s.visitorMenu(ctx, user.ID, actorFromUser(user))
 	return nil
 }
 
@@ -153,6 +178,14 @@ func (s *Service) handleCallback(ctx context.Context, cq *models.CallbackQuery) 
 		return nil
 	}
 	if !admin {
+		if cq.Data == "mtg:cancelinput" {
+			if err := s.resetDialog(ctx, user.ID); err != nil {
+				return err
+			}
+			s.sendKey(ctx, user.ID, "bot.common.cancelled", nil, telegram.Markup{})
+			s.visitorMenu(ctx, user.ID, actorFromUser(user))
+			return nil
+		}
 		s.sendKey(ctx, user.ID, "bot.start.not_admin", nil, telegram.Markup{})
 		return nil
 	}
