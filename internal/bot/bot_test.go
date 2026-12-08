@@ -752,6 +752,59 @@ func TestVisitorSubmitsApplication(t *testing.T) {
 
 	_, err = st.SubmitApplication(ctx, store.Application{UserTGID: 999, Message: "Ещё"}, time.Now().Unix(), store.AuditEntry{})
 	assert.ErrorIs(t, err, store.ErrActiveApplication)
+
+	entries, err := st.ErrorEntries(ctx, 10)
+	require.NoError(t, err)
+	noRecipients := false
+	for _, entry := range entries {
+		if entry.Operation == "application.no_recipients" {
+			noRecipients = true
+		}
+	}
+	assert.True(t, noRecipients)
+}
+
+func TestChannelMembershipBlocksApplication(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	fake.members[-200] = map[int64]telegram.MemberState{998: telegram.MemberStateMember}
+
+	fake.send(service, 998, "/start")
+	fake.send(service, 998, "Подать заявку")
+	fake.send(service, 998, "Заявка")
+
+	assert.Contains(t, fake.lastText().text, "уже состоите в клубе")
+	_, err := st.LatestApplication(ctx, 998)
+	assert.True(t, store.ErrNoRows(err))
+}
+
+func TestNotificationDeliveryFailureKeepsApplication(t *testing.T) {
+	st, fake, service, path := newServiceWithPath(t)
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", "file:"+path+"?_foreign_keys=1")
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	_, err = db.Exec("UPDATE setting SET value = '[300]' WHERE key = 'application.notification_recipients'")
+	require.NoError(t, err)
+	fake.sendErr = map[int64]error{300: errors.New("recipient is unavailable")}
+
+	fake.send(service, 999, "/start")
+	fake.send(service, 999, "Подать заявку")
+	fake.send(service, 999, "Заявка при сбое уведомления")
+
+	app, err := st.LatestApplication(ctx, 999)
+	require.NoError(t, err)
+	assert.Equal(t, "pending", app.Status)
+
+	entries, err := st.ErrorEntries(ctx, 10)
+	require.NoError(t, err)
+	found := false
+	for _, entry := range entries {
+		if entry.Operation == "application.notify_failed" {
+			found = true
+		}
+	}
+	assert.True(t, found)
 }
 
 func TestVisitorAlreadyMemberIsRejected(t *testing.T) {
