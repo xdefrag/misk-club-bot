@@ -157,7 +157,8 @@ func TestAdminRemovalIsTerminal(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "yes", mark.State)
 
-	correctionAt := m.StartsAt + 60
+	// Ровно в starts_at коррекция уже разрешена; до него — запрещена.
+	correctionAt := m.StartsAt
 	changed, err := st.AdminRemoveMark(ctx, round.ID, 42, correctionAt, store.AuditEntry{
 		ActorType: "admin", ActorTGID: 100, ActorName: "Админ",
 	})

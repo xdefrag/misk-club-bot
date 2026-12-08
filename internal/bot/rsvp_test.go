@@ -891,10 +891,134 @@ func TestPublicationTransactionFailureDoesNotRepublish(t *testing.T) {
 	errorsList, err := st.ErrorEntries(ctx, 10)
 	require.NoError(t, err)
 	assert.Contains(t, errorOperations(errorsList), "rsvp.save_poll_ids")
+	for _, entry := range errorsList {
+		if entry.Operation != "rsvp.save_poll_ids" {
+			continue
+		}
+		var details map[string]any
+		require.NoError(t, json.Unmarshal([]byte(entry.Context), &details))
+		assert.Equal(t, float64(-100), details["chat_id"])
+		assert.NotEmpty(t, details["poll_id"])
+		assert.NotZero(t, details["message_id"])
+	}
 
 	// Неопределённая локальная фиксация не приводит к повторной публикации.
 	service.RunDueActions(ctx)
 	assert.Equal(t, 1, fake.pollCalls)
+}
+
+func TestCloseRoundLocalFailureRequeuesCloseAction(t *testing.T) {
+	st, fake, service, path := newServiceWithPath(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(36*time.Hour))
+	service.RunDueActions(ctx)
+	round, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+	require.Equal(t, "open", round.State)
+
+	raw, err := sql.Open("sqlite", "file:"+path+"?_busy_timeout=5000&_foreign_keys=1")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	//nolint:forbidigo // Test forces a local CloseRound failure after StopPoll succeeds.
+	_, err = raw.ExecContext(ctx, `CREATE TRIGGER fail_close_round BEFORE UPDATE ON rsvp_round
+		WHEN NEW.state = 'closed'
+		BEGIN SELECT RAISE(ABORT, 'close failure'); END;`)
+	require.NoError(t, err)
+
+	now = time.Unix(round.DeadlineAt, 0)
+	service.RunDueActions(ctx)
+
+	stored, err := st.RSVPRound(ctx, round.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "open", stored.State, "локальный сбой не маскирует незавершённое закрытие")
+	assert.NotEmpty(t, fake.stopped)
+
+	due, err := st.DueScheduledActions(ctx, now.Unix()+29, 10)
+	require.NoError(t, err)
+	assert.Empty(t, due)
+	due, err = st.DueScheduledActions(ctx, now.Unix()+30, 10)
+	require.NoError(t, err)
+	require.Len(t, due, 1)
+	assert.Equal(t, "rsvp_close", due[0].Kind)
+
+	errorsList, err := st.ErrorEntries(ctx, 10)
+	require.NoError(t, err)
+	assert.Contains(t, errorOperations(errorsList), "rsvp.close_round")
+
+	//nolint:forbidigo // Test removes the temporary trigger created above.
+	_, err = raw.ExecContext(ctx, `DROP TRIGGER fail_close_round`)
+	require.NoError(t, err)
+
+	now = now.Add(31 * time.Second)
+	service.RunDueActions(ctx)
+	stored, err = st.RSVPRound(ctx, round.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "closed", stored.State)
+	due, err = st.DueScheduledActions(ctx, now.Unix()+24*60*60, 10)
+	require.NoError(t, err)
+	assert.Empty(t, due)
+}
+
+func TestCloseCompletionFailureKeepsNewRoundBlockedUntilRetry(t *testing.T) {
+	st, fake, service, path := newServiceWithPath(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(40*time.Hour))
+	now = now.Add(5 * time.Hour)
+	service.RunDueActions(ctx)
+	oldRound, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+	require.Equal(t, "open", oldRound.State)
+
+	raw, err := sql.Open("sqlite", "file:"+path+"?_busy_timeout=5000&_foreign_keys=1")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	//nolint:forbidigo // Test forces a local action completion failure after StopPoll succeeds.
+	_, err = raw.ExecContext(ctx, `CREATE TRIGGER fail_close_completion BEFORE UPDATE ON scheduled_action
+		WHEN NEW.state = 'done'
+		BEGIN SELECT RAISE(ABORT, 'finish failure'); END;`)
+	require.NoError(t, err)
+
+	newStart := now.Add(48 * time.Hour)
+	require.NoError(t, st.UpdateMeeting(ctx, meeting.ID, map[string]any{
+		"starts_at":  newStart.Unix(),
+		"local_date": newStart.Format("2006-01-02"),
+		"local_time": newStart.Format("15:04"),
+	}, store.AuditEntry{Action: "meeting.datetime_changed"}))
+
+	runSchedulerUntil(t, service, func() bool {
+		stored, err := st.RSVPRound(ctx, oldRound.ID)
+		return err == nil && stored.State == "stopped"
+	})
+
+	// StopPoll прошёл, но завершение действия не сохранилось: новый раунд
+	// остаётся заблокированным до успешного повтора, а действие — в очереди.
+	latest, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+	assert.Equal(t, oldRound.ID, latest.ID)
+
+	errorsList, err := st.ErrorEntries(ctx, 10)
+	require.NoError(t, err)
+	assert.Contains(t, errorOperations(errorsList), "rsvp.finish_close_action")
+
+	//nolint:forbidigo // Test removes the temporary trigger created above.
+	_, err = raw.ExecContext(ctx, `DROP TRIGGER fail_close_completion`)
+	require.NoError(t, err)
+
+	now = now.Add(31 * time.Second)
+	service.RunDueActions(ctx)
+
+	active, err := st.ActiveRSVPRounds(ctx)
+	require.NoError(t, err)
+	require.Len(t, active, 1)
+	assert.NotEqual(t, oldRound.ID, active[0].ID)
+	assert.Equal(t, "scheduled", active[0].State)
+	assert.Equal(t, newStart.Unix(), active[0].StartsAt)
 }
 
 func TestRecalcStopsOldRoundAndCreatesNew(t *testing.T) {

@@ -247,7 +247,9 @@ func (s *Service) runPublishAction(ctx context.Context, action store.ScheduledAc
 	if err := s.store.CompletePollPublication(ctx, round.ID, sent.PollID, s.clubChatID, sent.ID, action.ID, now, audit); err != nil {
 		// Telegram уже опубликовал опрос: повторная отправка запрещена, пока
 		// локальный результат не подтверждён оператором.
-		errID := s.notifyFailure(ctx, "rsvp.save_poll_ids", err, action.Attempts+1, "manual_review", "round_id", round.ID, "action_id", action.ID)
+		errID := s.notifyFailure(ctx, "rsvp.save_poll_ids", err, action.Attempts+1, "manual_review",
+			"round_id", round.ID, "action_id", action.ID,
+			"chat_id", s.clubChatID, "poll_id", sent.PollID, "message_id", sent.ID)
 		if finishErr := s.store.FinishScheduledAction(ctx, action.ID, "needs_attention", errID, now); finishErr != nil {
 			// База недоступна: действие остаётся running и при следующем
 			// запуске будет переведено в needs_attention без повторной отправки.
@@ -295,11 +297,14 @@ func (s *Service) runCloseAction(ctx context.Context, action store.ScheduledActi
 	}
 	if round.State == "open" {
 		if _, err := s.store.CloseRound(ctx, round.ID, "deadline", now, s.systemAudit("rsvp.round_closed", round.ID)); err != nil {
-			return err
+			// Telegram уже закрыт: локальный сбой не должен оставлять действие
+			// в running до перезапуска процесса. Повтор безопасен, потому что
+			// уже закрытый опрос распознаётся как успех.
+			return s.requeueCloseAfterLocalError(ctx, action, "rsvp.close_round", err, now)
 		}
 	}
 	if err := s.store.FinishScheduledAction(ctx, action.ID, "done", 0, now); err != nil {
-		return err
+		return s.requeueCloseAfterLocalError(ctx, action, "rsvp.finish_close_action", err, now)
 	}
 	logx.From(ctx).Info("rsvp.round_closed", "round_id", round.ID)
 	if round.State == "stopped" {
@@ -317,6 +322,20 @@ func (s *Service) runCloseAction(ctx context.Context, action store.ScheduledActi
 		}
 	}
 	return nil
+}
+
+// requeueCloseAfterLocalError возвращает действие закрытия в очередь, если
+// внешний StopPoll уже успел выполниться, а локальная фиксация — нет.
+func (s *Service) requeueCloseAfterLocalError(ctx context.Context, action store.ScheduledAction, operation string, cause error, now int64) error {
+	attempts := action.Attempts + 1
+	errID := s.notifyFailure(ctx, operation, cause, attempts, "close_local_persist_retry",
+		"round_id", action.RoundID.Int64, "action_id", action.ID)
+	if requeueErr := s.store.RequeueScheduledAction(ctx, action.ID, now+stopPollRetryDelay(attempts), errID, now); requeueErr != nil {
+		// База недоступна и для постановки в очередь: действие остаётся
+		// running и будет восстановлено при следующем запуске.
+		return errors.Join(cause, requeueErr)
+	}
+	return cause
 }
 
 func attemptsOf(action store.ScheduledAction) int64 {
