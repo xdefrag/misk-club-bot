@@ -460,6 +460,37 @@ func TestLaunchSurveySendsDirectLinkAndViewsResponses(t *testing.T) {
 	assert.Contains(t, combined.String(), "длинный комментарий")
 }
 
+func TestLaunchSurveyLinkFailureClosesSurveyAndAudits(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+	service.SetBotUsername("misk_bot")
+	fake.urlErr = errors.New("chat unavailable")
+	past := seedPastMeeting(t, st, now.Add(-24*time.Hour), []string{"Тема"})
+
+	fake.callback(service, 100, fmt.Sprintf("srv:launch:%d", past.ID))
+	assert.Empty(t, fake.urlTexts)
+	assert.Contains(t, fake.lastText().text, "Не удалось отправить")
+
+	_, err := st.OpenSurvey(ctx)
+	assert.True(t, store.ErrNoRows(err))
+
+	audits, err := st.AuditEntries(ctx, 10)
+	require.NoError(t, err)
+	var closed, failed bool
+	for _, entry := range audits {
+		switch entry.Action {
+		case "survey.closed":
+			closed = true
+		case "survey.link_failed":
+			failed = true
+		}
+	}
+	assert.True(t, closed)
+	assert.True(t, failed)
+}
+
 func TestLaunchSurveyRequiresTopicsAndAdmin(t *testing.T) {
 	st, fake, service := newService(t)
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())

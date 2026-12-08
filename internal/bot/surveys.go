@@ -206,7 +206,14 @@ func (s *Service) launchSurvey(ctx context.Context, user models.User, meetingID 
 	link := fmt.Sprintf("https://t.me/%s?startapp=survey_%d", s.botUsername, survey.ID)
 	sent, err := s.tg.SendGroupURLMessage(ctx, s.clubChatID, message.Text, button, link)
 	if err != nil {
-		s.notifyFailure(ctx, "survey.send_link", err, "survey_id", survey.ID, "meeting_id", meetingID)
+		errID := s.notifyFailure(ctx, "survey.send_link", err, "survey_id", survey.ID, "meeting_id", meetingID)
+		linkAudit := auditEntry(who, "survey.link_failed", "feedback_survey", survey.ID, map[string]any{
+			"meeting_id": meetingID,
+			"error_id":   errID,
+		})
+		if auditErr := s.store.RecordAudit(ctx, linkAudit); auditErr != nil {
+			logx.Fail(ctx, s.store, "survey.audit_link_failed", auditErr, "survey_id", survey.ID)
+		}
 		_ = s.closeSurveyAfterFailure(ctx, survey.ID)
 		s.sendKey(ctx, user.ID, "bot.survey.launch_failed", nil, telegram.Markup{})
 		return nil
