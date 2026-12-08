@@ -197,22 +197,78 @@ func (s *Service) handleChatMember(ctx context.Context, update *models.ChatMembe
 		logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "save_user")
 		return err
 	}
-	state := "member"
-	switch update.NewChatMember.Type {
-	case models.ChatMemberTypeLeft, models.ChatMemberTypeBanned:
-		state = "left"
-	}
-	if err := s.store.SaveMembershipObservation(ctx, store.MembershipObservation{
-		UserID:   member.ID,
-		Resource: resource,
-		State:    state,
-		Source:   "event",
-	}); err != nil {
-		logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "save_membership")
-		return err
+	state := membershipState(update.NewChatMember)
+	oldState := membershipState(update.OldChatMember)
+	who := actorFromUser(*member)
+	now := s.now().Unix()
+
+	if state == "member" {
+		obs := store.MembershipObservation{
+			UserID:   member.ID,
+			Resource: resource,
+			State:    state,
+			Source:   "event",
+		}
+		audit := auditEntry(who, "application.closed_membership", "application", 0, map[string]any{"resource": resource})
+		audit.ActorType = "system"
+		closed, err := s.store.CloseActiveApplicationMembership(ctx, member.ID, obs, now, audit)
+		if err != nil {
+			logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "close_application_membership")
+			return err
+		}
+		if closed {
+			logx.From(ctx).Info("application.closed_membership", "user_id", member.ID, "resource", resource)
+		}
+		if resource == "chat" && oldState != "member" {
+			s.welcomeMember(ctx, *member, who)
+		}
+	} else {
+		if err := s.store.SaveMembershipObservation(ctx, store.MembershipObservation{
+			UserID:   member.ID,
+			Resource: resource,
+			State:    state,
+			Source:   "event",
+		}); err != nil {
+			logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "save_membership")
+			return err
+		}
 	}
 	logx.From(ctx).Debug("membership.observed", "user_id", member.ID, "resource", resource, "state", state)
 	return nil
+}
+
+// membershipState применяет правило проекта: всё кроме left/banned — членство.
+func membershipState(member models.ChatMember) string {
+	switch member.Type {
+	case models.ChatMemberTypeLeft, models.ChatMemberTypeBanned:
+		return "left"
+	case models.ChatMemberTypeOwner, models.ChatMemberTypeAdministrator,
+		models.ChatMemberTypeMember, models.ChatMemberTypeRestricted:
+		return "member"
+	default:
+		return "unknown"
+	}
+}
+
+// welcomeMember фиксирует шаблон и отправляет приветствие в клубный чат.
+// Ошибка отправки не отменяет членство и закрытие заявки.
+func (s *Service) welcomeMember(ctx context.Context, member models.User, who actor) {
+	welcome, ok := s.render(ctx, "welcome", map[string]any{"Name": who.Name})
+	if !ok {
+		return
+	}
+	audit := auditEntry(who, "application.welcome_rendered", "user", member.ID,
+		mergeTemplate(map[string]any{"resource": "chat"}, welcome))
+	audit.ActorType = "system"
+	if err := s.store.RecordAudit(ctx, audit); err != nil {
+		logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "record_welcome")
+		return
+	}
+	if _, err := s.tg.SendMessage(ctx, s.clubChatID, welcome.Text, telegram.Markup{}); err != nil {
+		logx.Fail(ctx, s.store, "application.welcome_failed", err, "user_id", member.ID)
+		return
+	}
+	logx.From(ctx).Info("application.welcome_sent", "user_id", member.ID)
 }
 
 func (s *Service) handleMyChatMember(ctx context.Context, update *models.ChatMemberUpdated) error {

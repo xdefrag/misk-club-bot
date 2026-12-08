@@ -587,6 +587,31 @@ func TestPollAndMyChatMemberAreStored(t *testing.T) {
 	assert.Equal(t, "done", record.Status)
 }
 
+func chatMemberUpdateWithState(updateID, chatID, userID int64, oldType, newType models.ChatMemberType) *models.Update {
+	return &models.Update{
+		ID: updateID,
+		ChatMember: &models.ChatMemberUpdated{
+			Chat:          models.Chat{ID: chatID, Type: models.ChatTypeSupergroup},
+			OldChatMember: chatMemberOf(userID, oldType),
+			NewChatMember: chatMemberOf(userID, newType),
+		},
+	}
+}
+
+func chatMemberOf(userID int64, typ models.ChatMemberType) models.ChatMember {
+	user := &models.User{ID: userID, FirstName: "Участник"}
+	switch typ {
+	case models.ChatMemberTypeMember:
+		return models.ChatMember{Type: typ, Member: &models.ChatMemberMember{User: user}}
+	case models.ChatMemberTypeLeft:
+		return models.ChatMember{Type: typ, Left: &models.ChatMemberLeft{User: user}}
+	case models.ChatMemberTypeBanned:
+		return models.ChatMember{Type: typ, Banned: &models.ChatMemberBanned{User: user}}
+	default:
+		return models.ChatMember{Type: typ}
+	}
+}
+
 func chatMemberUpdate(updateID, chatID, userID int64) *models.Update {
 	return &models.Update{
 		ID: updateID,
@@ -1105,6 +1130,136 @@ func TestApplicantDeliveryFailureDoesNotRollbackDecision(t *testing.T) {
 		if entry.Operation == "application.applicant_notify_failed" {
 			found = true
 			assert.NotContains(t, entry.Context, "Заявка")
+		}
+	}
+	assert.True(t, found)
+}
+
+func welcomeMessages(fake *fakeTelegram) []string {
+	var messages []string
+	for _, message := range fake.texts {
+		if message.chatID == -100 && strings.Contains(message.text, "Добро пожаловать") {
+			messages = append(messages, message.text)
+		}
+	}
+	return messages
+}
+
+func TestChannelMembershipClosesApplicationWithoutWelcome(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	app := seedApplication(t, st, 950, "Заявка", time.Now().Unix())
+
+	service.HandleUpdate(ctx, chatMemberUpdateWithState(7001, -200, 950, models.ChatMemberTypeLeft, models.ChatMemberTypeMember))
+
+	closed, err := st.Application(ctx, app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "closed", closed.Status)
+	assert.Empty(t, welcomeMessages(fake))
+
+	audit, err := st.AuditEntries(ctx, 10)
+	require.NoError(t, err)
+	actions := make([]string, 0, len(audit))
+	for _, entry := range audit {
+		actions = append(actions, entry.Action)
+	}
+	assert.Contains(t, actions, "application.closed_membership")
+}
+
+func TestChatMembershipClosesApplicationAndWelcomes(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	app := seedApplication(t, st, 951, "Заявка", time.Now().Unix())
+
+	service.HandleUpdate(ctx, chatMemberUpdateWithState(7002, -100, 951, models.ChatMemberTypeLeft, models.ChatMemberTypeMember))
+
+	closed, err := st.Application(ctx, app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "closed", closed.Status)
+
+	welcome := welcomeMessages(fake)
+	require.Len(t, welcome, 1)
+	assert.Contains(t, welcome[0], "Участник")
+
+	audit, err := st.AuditEntries(ctx, 10)
+	require.NoError(t, err)
+	welcomeAudit := false
+	for _, entry := range audit {
+		if entry.Action == "application.welcome_rendered" {
+			welcomeAudit = true
+			assert.Contains(t, entry.Details, `"template_key":"welcome"`)
+			assert.Contains(t, entry.Details, `"text":"Добро пожаловать в клуб, Участник!"`)
+			assert.Equal(t, "system", entry.ActorType)
+		}
+	}
+	assert.True(t, welcomeAudit)
+}
+
+func TestLeaveDoesNotCloseApplicationOrWelcome(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	app := seedApplication(t, st, 952, "Заявка", time.Now().Unix())
+
+	service.HandleUpdate(ctx, chatMemberUpdateWithState(7003, -100, 952, models.ChatMemberTypeMember, models.ChatMemberTypeLeft))
+
+	pending, err := st.Application(ctx, app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "pending", pending.Status)
+	assert.Empty(t, welcomeMessages(fake))
+
+	observations, err := st.MembershipObservations(ctx, 10)
+	require.NoError(t, err)
+	require.NotEmpty(t, observations)
+	assert.Equal(t, "left", observations[0].State)
+}
+
+func TestDuplicateMembershipUpdateDoesNotRepeatWelcome(t *testing.T) {
+	_, fake, service := newService(t)
+	ctx := context.Background()
+	update := chatMemberUpdateWithState(7004, -100, 953, models.ChatMemberTypeLeft, models.ChatMemberTypeMember)
+
+	service.HandleUpdate(ctx, update)
+	service.HandleUpdate(ctx, update)
+
+	assert.Len(t, welcomeMessages(fake), 1)
+}
+
+func TestChatMemberWithoutApplicationWelcomes(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+
+	service.HandleUpdate(ctx, chatMemberUpdateWithState(7005, -100, 954, models.ChatMemberTypeLeft, models.ChatMemberTypeMember))
+
+	assert.Len(t, welcomeMessages(fake), 1)
+	observations, err := st.MembershipObservations(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, observations, 1)
+	assert.Equal(t, int64(954), observations[0].UserID)
+	assert.Equal(t, "member", observations[0].State)
+}
+
+func TestWelcomeDeliveryFailureKeepsMembership(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	app := seedApplication(t, st, 955, "Заявка", time.Now().Unix())
+	fake.sendErr = map[int64]error{-100: errors.New("chat not found")}
+
+	service.HandleUpdate(ctx, chatMemberUpdateWithState(7006, -100, 955, models.ChatMemberTypeLeft, models.ChatMemberTypeMember))
+
+	closed, err := st.Application(ctx, app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "closed", closed.Status)
+	observations, err := st.MembershipObservations(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, observations, 1)
+
+	entries, err := st.ErrorEntries(ctx, 10)
+	require.NoError(t, err)
+	found := false
+	for _, entry := range entries {
+		if entry.Operation == "application.welcome_failed" {
+			found = true
+			assert.NotContains(t, entry.Context, "Участник")
 		}
 	}
 	assert.True(t, found)
