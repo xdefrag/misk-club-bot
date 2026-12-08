@@ -48,7 +48,9 @@ func (s *Service) ensureUpcomingRounds(ctx context.Context) {
 	for _, meeting := range meetings {
 		round, created, err := s.scheduleRSVPForMeeting(ctx, meeting, actor{Name: "system"})
 		if err != nil {
+			s.telegramGate.Lock()
 			s.notifyFailure(ctx, "rsvp.schedule_round", err, "meeting_id", meeting.ID)
+			s.telegramGate.Unlock()
 			continue
 		}
 		if created {
