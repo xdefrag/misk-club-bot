@@ -122,13 +122,15 @@ type appTexts struct {
 
 type appPage struct {
 	appTexts
-	Title    string
-	Active   string
-	AppCSS   template.CSS
-	ApplyURL string
-	Next     *meetingView
-	Meetings []meetingView
-	Meeting  *meetingView
+	Title        string
+	Active       string
+	AppCSS       template.CSS
+	ApplyURL     string
+	PosterAlt    string
+	FallbackName string
+	Next         *meetingView
+	Meetings     []meetingView
+	Meeting      *meetingView
 }
 
 // appTextFields связывает ключи шаблонов Mini App с полями представления.
@@ -186,6 +188,18 @@ func (s *Server) appPageBase(ctx context.Context, active string) (appPage, error
 		AppCSS:   s.appStyles,
 		ApplyURL: s.applyURL(),
 	}, nil
+}
+
+func (s *Server) appMeetingLabels(ctx context.Context, date string) (string, string, error) {
+	posterAlt, err := s.text(ctx, "site.miniapp.poster_alt", map[string]any{"Date": date})
+	if err != nil {
+		return "", "", err
+	}
+	fallbackName, err := s.text(ctx, "site.miniapp.meeting_title", map[string]any{"Date": date})
+	if err != nil {
+		return "", "", err
+	}
+	return posterAlt, fallbackName, nil
 }
 
 // applyURL ведёт в личный чат бота и запускает существующий сценарий заявки.

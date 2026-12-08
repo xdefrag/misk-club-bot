@@ -35,9 +35,9 @@
 {{define "app_home"}}{{template "app_head" .}}
 {{if .Next}}
 <article class="app-meeting">
-<div class="app-meeting__poster">{{if .Next.HasPoster}}<img src="/media/posters/{{.Next.PosterID}}" alt="Афиша встречи {{.Next.Date}}" width="1080" height="1080">{{else}}<div class="app-meeting__poster-empty" role="img" aria-label="Афиша встречи {{.Next.Date}}"></div>{{end}}</div>
+<div class="app-meeting__poster">{{if .Next.HasPoster}}<img src="/media/posters/{{.Next.PosterID}}" alt="{{.PosterAlt}}" width="1080" height="1080">{{else}}<div class="app-meeting__poster-empty" role="img" aria-label="{{.PosterAlt}}"></div>{{end}}</div>
 <div class="app-meeting__body">
-{{if .Next.Title}}<h1 class="app-meeting__title">{{.Next.Title}}</h1>{{else}}<h1 class="visually-hidden">Встреча {{.Next.Date}}</h1>{{end}}
+{{if .Next.Title}}<h1 class="app-meeting__title">{{.Next.Title}}</h1>{{else}}<h1 class="visually-hidden">{{.FallbackName}}</h1>{{end}}
 <p class="app-meeting__date">{{.Next.Weekday}}, {{.Next.Date}}</p>
 <p class="app-meeting__meta"><span>{{.TimeHeading}}: {{.Next.Time}}</span>{{if .Next.Place}}<span>{{.PlaceHeading}}: {{.Next.Place}}</span>{{end}}</p>
 {{if .Next.DescriptionHTML}}<p class="app-meeting__text">{{.Next.DescriptionHTML}}</p>{{end}}
@@ -77,9 +77,9 @@
 
 {{define "app_meeting"}}{{template "app_head" .}}
 <article class="app-meeting">
-<div class="app-meeting__poster">{{if .Meeting.HasPoster}}<img src="/media/posters/{{.Meeting.PosterID}}" alt="Афиша встречи {{.Meeting.Date}}" width="1080" height="1080">{{else}}<div class="app-meeting__poster-empty" role="img" aria-label="Афиша встречи {{.Meeting.Date}}"></div>{{end}}</div>
+<div class="app-meeting__poster">{{if .Meeting.HasPoster}}<img src="/media/posters/{{.Meeting.PosterID}}" alt="{{.PosterAlt}}" width="1080" height="1080">{{else}}<div class="app-meeting__poster-empty" role="img" aria-label="{{.PosterAlt}}"></div>{{end}}</div>
 <div class="app-meeting__body">
-{{if .Meeting.Title}}<h1 class="app-meeting__title">{{.Meeting.Title}}</h1>{{else}}<h1 class="visually-hidden">Встреча {{.Meeting.Date}}</h1>{{end}}
+{{if .Meeting.Title}}<h1 class="app-meeting__title">{{.Meeting.Title}}</h1>{{else}}<h1 class="visually-hidden">{{.FallbackName}}</h1>{{end}}
 <p class="app-meeting__date">{{.Meeting.Weekday}}, {{.Meeting.Date}}</p>
 <p class="app-meeting__meta"><span>{{.TimeHeading}}: {{.Meeting.Time}}</span>{{if .Meeting.Place}}<span>{{.PlaceHeading}}: {{.Meeting.Place}}</span>{{end}}</p>
 {{if .Meeting.DescriptionHTML}}<p class="app-meeting__text">{{.Meeting.DescriptionHTML}}</p>{{end}}

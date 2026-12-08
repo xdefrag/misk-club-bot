@@ -308,6 +308,11 @@ func (s *Server) appHome(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, "site.app_next_meeting_view", err)
 			return
 		}
+		page.PosterAlt, page.FallbackName, err = s.appMeetingLabels(r.Context(), view.Date)
+		if err != nil {
+			s.fail(w, r, "site.app_meeting_labels", err)
+			return
+		}
 		page.Next = &view
 	}
 	s.render(r.Context(), w, "app_home", page)
@@ -374,6 +379,11 @@ func (s *Server) appMeeting(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		s.fail(w, r, "site.meta_meeting_title", err)
+		return
+	}
+	page.PosterAlt, page.FallbackName, err = s.appMeetingLabels(r.Context(), view.Date)
+	if err != nil {
+		s.fail(w, r, "site.app_meeting_labels", err)
 		return
 	}
 	page.Meeting = &view
