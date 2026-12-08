@@ -460,6 +460,7 @@ func TestMiniAppEmptyStatesAndGuestSection(t *testing.T) {
 	assert.Contains(t, meBody, "https://t.me/misk_bot?start=apply")
 	assert.Contains(t, meBody, `data-state="guest"`)
 	assert.Contains(t, meBody, `data-state="telegram-required"`)
+	assert.Equal(t, 3, strings.Count(meBody, `href="https://t.me/misk_bot?start=apply"`))
 	assert.Contains(t, meBody, "Данные появятся после запуска опросов.")
 	assert.NotContains(t, meBody, `rel="canonical"`)
 }

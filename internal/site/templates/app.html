@@ -104,6 +104,7 @@
 </section>
 <section class="app-card" data-state="telegram-required" hidden>
 <p>{{.TelegramText}}</p>
+{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
 </section>
 <section class="app-card" data-state="expired" hidden>
 <p>{{.ExpiredText}}</p>
