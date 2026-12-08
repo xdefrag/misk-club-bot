@@ -1,13 +1,21 @@
-{{define "meeting"}}{{template "head" .}}
+{{define "meeting"}}{{template "head" .}}{{template "header" .}}
 <article class="meeting">
-<h1>{{if .Meeting.Title}}{{.Meeting.Title}}{{else}}{{.Meeting.Weekday}}, {{.Meeting.Date}}{{end}}</h1>
+{{if .Meeting.HasPoster}}<div class="meeting__poster"><img src="/media/posters/{{.Meeting.PosterID}}" alt="Афиша встречи {{.Meeting.Date}}" width="1080" height="1080"></div>{{else}}<div class="meeting__poster meeting__poster--empty" role="img" aria-label="Афиша встречи {{.Meeting.Date}}"></div>{{end}}
+<div class="meeting__desc">
+{{if .Meeting.Topics}}<section class="topics" aria-labelledby="topics-heading">
+<h2 class="bar" id="topics-heading">{{.TopicsHeading}}</h2>
+<ul class="topics__list">{{range .Meeting.Topics}}<li>{{.}}</li>{{end}}</ul>
+</section>{{end}}
+<section class="meeting__info">
+{{if .Meeting.Title}}<h1 class="meeting__title">{{.Meeting.Title}}</h1>{{else}}<h1 class="visually-hidden">Встреча {{.Meeting.Date}}</h1>{{end}}
+<p class="meeting__date">{{.Meeting.Weekday}}, {{.Meeting.Date}}</p>
+<p class="meeting__meta"><span>{{.TimeHeading}}: {{.Meeting.Time}}</span>{{if .Meeting.Place}}<span>{{.PlaceHeading}}: {{.Meeting.Place}}</span>{{end}}</p>
 {{if .Meeting.Status}}<p class="status">{{.Meeting.Status}}</p>{{end}}
-{{if .Meeting.DescriptionHTML}}<p class="description">{{.Meeting.DescriptionHTML}}</p>{{end}}
-{{if .Meeting.HasPoster}}<a class="poster" href="/media/posters/{{.Meeting.PosterID}}"><img src="/media/posters/{{.Meeting.PosterID}}" alt="Афиша встречи {{.Meeting.Date}}"></a>{{end}}
-<p><span class="label">{{.TimeHeading}}:</span> <time datetime="{{.Meeting.TimeISO}}">{{.Meeting.Weekday}}, {{.Meeting.Date}}, {{.Meeting.Time}}</time></p>
-{{if .Meeting.Place}}<p><span class="label">{{.PlaceHeading}}:</span> {{.Meeting.Place}}</p>{{end}}
-{{if .Meeting.Topics}}<div><span class="label">{{.TopicsHeading}}:</span>
-<ul class="topics">{{range .Meeting.Topics}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+{{if .Meeting.DescriptionHTML}}<p class="meeting__text">{{.Meeting.DescriptionHTML}}</p>{{end}}
+</section>
+<div class="meeting__spacer"></div>
+<a class="bar bar--link" href="/archive">{{.BackText}}</a>
+</div>
 </article>
-<p class="back"><a href="/">← {{.BackText}}</a></p>
-{{template "foot" .}}{{end}}
+<div class="site-spacer"></div>
+{{template "footer" .}}{{template "foot" .}}{{end}}

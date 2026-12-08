@@ -19,6 +19,11 @@ import (
 
 func newSite(t *testing.T, env string) (*store.Store, *texts.Texts, http.Handler) {
 	t.Helper()
+	return newSiteWithBot(t, env, "misk_bot")
+}
+
+func newSiteWithBot(t *testing.T, env, botUsername string) (*store.Store, *texts.Texts, http.Handler) {
+	t.Helper()
 	st, err := store.Open(context.Background(), t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, st.Close()) })
@@ -26,7 +31,7 @@ func newSite(t *testing.T, env string) (*store.Store, *texts.Texts, http.Handler
 	server, err := site.New(st, tx, site.Options{
 		Env:         env,
 		PublicURL:   "https://misk.club",
-		BotUsername: "misk_bot",
+		BotUsername: botUsername,
 	})
 	require.NoError(t, err)
 	return st, tx, server.Handler()
@@ -93,7 +98,7 @@ func request(t *testing.T, handler http.Handler, method, path string) *httptest.
 	return rec
 }
 
-func TestHomePageShowsNextMeetingAndArchive(t *testing.T) {
+func TestHomePageShowsNextMeeting(t *testing.T) {
 	st, tx, handler := newSite(t, "test")
 	loc := texts.Location()
 	next := time.Now().In(loc).AddDate(0, 0, 2).Truncate(time.Minute)
@@ -107,12 +112,17 @@ func TestHomePageShowsNextMeetingAndArchive(t *testing.T) {
 	body := rec.Body.String()
 	assert.Contains(t, body, "Первая тема")
 	assert.Contains(t, body, texts.Date(next))
+	assert.Contains(t, body, texts.Clock(next))
 	assert.Contains(t, body, "https://misk.club/")
 	assert.Contains(t, body, "https://t.me/misk_bot")
+	assert.Contains(t, body, "Участвовать →")
+	assert.Contains(t, body, `href="/archive"`)
+	assert.Contains(t, body, "Архив встреч →")
 	assert.Contains(t, body, `application/ld+json`)
-	assert.Contains(t, body, "/meetings/"+m.Slug)
-	assert.Contains(t, body, "Архивная тема")
-	assert.Contains(t, body, "/meetings/"+past.Slug)
+	assert.Contains(t, body, `https://misk.club/archive/`+m.Slug)
+	// Главная самодостаточна: прошлых встреч и ссылок на страницы встреч в ней нет.
+	assert.NotContains(t, body, "Архивная тема")
+	assert.NotContains(t, body, past.Slug)
 
 	asset, err := st.CurrentPoster(context.Background(), m.ID)
 	require.NoError(t, err)
@@ -122,21 +132,76 @@ func TestHomePageShowsNextMeetingAndArchive(t *testing.T) {
 	assert.Equal(t, "public, max-age=31536000, immutable", posterRec.Header().Get("Cache-Control"))
 }
 
+func TestEmptyHomeShowsWaitingAndArchiveLinks(t *testing.T) {
+	_, _, handler := newSite(t, "test")
+
+	rec := request(t, handler, http.MethodGet, "/")
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+	assert.Contains(t, body, "В ожидании встречи...")
+	assert.Contains(t, body, "https://t.me/misk_bot")
+	assert.Contains(t, body, `href="/archive"`)
+	assert.NotContains(t, body, "Участвовать →")
+	assert.NotContains(t, body, "application/ld+json")
+}
+
+func TestMissingBotUsernameHidesJoinLink(t *testing.T) {
+	st, tx, handler := newSiteWithBot(t, "test", "")
+	loc := texts.Location()
+	start := time.Now().In(loc).AddDate(0, 0, 2).Truncate(time.Minute)
+	seedMeeting(t, st, tx, "2026-12-12", start, "created", true, []string{"Тема"})
+
+	rec := request(t, handler, http.MethodGet, "/")
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+	assert.NotContains(t, body, "Участвовать →")
+	assert.NotContains(t, body, "https://t.me/")
+	assert.Contains(t, body, "Тема")
+}
+
+func TestArchivePageShowsPastMeetings(t *testing.T) {
+	st, tx, handler := newSite(t, "test")
+	loc := texts.Location()
+	next := time.Now().In(loc).AddDate(0, 0, 2).Truncate(time.Minute)
+	nextMeeting := seedMeeting(t, st, tx, "2026-12-12", next, "created", true, []string{"Будущая тема"})
+	pastStart := time.Now().In(loc).AddDate(0, -1, 0).Truncate(time.Minute)
+	past := seedMeeting(t, st, tx, "2024-01-20", pastStart, "manual", false, []string{"Архивная тема"})
+	noTopics := seedMeeting(t, st, tx, "2024-02-20", pastStart.AddDate(0, 1, 0), "manual", false, nil)
+
+	rec := request(t, handler, http.MethodGet, "/archive")
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+	assert.Contains(t, body, "Архив встреч")
+	assert.Contains(t, body, "Архивная тема")
+	assert.Contains(t, body, past.Slug)
+	assert.Contains(t, body, noTopics.Slug)
+	assert.Contains(t, body, "Темы не указаны")
+	assert.Contains(t, body, pastStart.Format("02.01.2006"))
+	assert.NotContains(t, body, "Будущая тема")
+	assert.NotContains(t, body, nextMeeting.Slug)
+	assert.Contains(t, body, "https://misk.club/archive")
+}
+
 func TestMeetingPageAndNotFound(t *testing.T) {
 	st, tx, handler := newSite(t, "test")
 	loc := texts.Location()
 	start := time.Now().In(loc).AddDate(0, 0, 3).Truncate(time.Minute)
 	m := seedMeeting(t, st, tx, "2026-12-15", start, "created", true, []string{"Тема встречи"})
 
-	rec := request(t, handler, http.MethodGet, "/meetings/"+m.Slug)
+	rec := request(t, handler, http.MethodGet, "/archive/"+m.Slug)
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), "Тема встречи")
 	assert.Contains(t, rec.Body.String(), "Встреча "+texts.Date(start))
+	assert.Contains(t, rec.Body.String(), "← Архив встреч")
 	asset, err := st.CurrentPoster(context.Background(), m.ID)
 	require.NoError(t, err)
 	assert.Contains(t, rec.Body.String(), fmt.Sprintf("/media/posters/%d", asset.ID))
 
-	missing := request(t, handler, http.MethodGet, "/meetings/unknown")
+	legacy := request(t, handler, http.MethodGet, "/meetings/"+m.Slug)
+	assert.Equal(t, http.StatusMovedPermanently, legacy.Code)
+	assert.Equal(t, "/archive/"+m.Slug, legacy.Header().Get("Location"))
+
+	missing := request(t, handler, http.MethodGet, "/archive/unknown")
 	assert.Equal(t, http.StatusNotFound, missing.Code)
 	assert.Contains(t, missing.Body.String(), "Страница не найдена")
 
@@ -154,7 +219,10 @@ func TestHiddenMeetingIsNotShown(t *testing.T) {
 	assert.NotContains(t, home.Body.String(), hidden.Slug)
 	assert.NotContains(t, home.Body.String(), "Скрытая тема")
 
-	page := request(t, handler, http.MethodGet, "/meetings/"+hidden.Slug)
+	archive := request(t, handler, http.MethodGet, "/archive")
+	assert.NotContains(t, archive.Body.String(), "Скрытая тема")
+
+	page := request(t, handler, http.MethodGet, "/archive/"+hidden.Slug)
 	assert.Equal(t, http.StatusNotFound, page.Code)
 
 	asset, err := st.CurrentPoster(context.Background(), hidden.ID)
@@ -175,12 +243,44 @@ func TestSitemapAndRobots(t *testing.T) {
 
 	sitemap := request(t, handler, http.MethodGet, "/sitemap.xml")
 	require.Equal(t, http.StatusOK, sitemap.Code)
-	assert.Contains(t, sitemap.Body.String(), "https://misk.club/meetings/"+visible.Slug)
-	assert.Contains(t, sitemap.Body.String(), "https://misk.club/meetings/"+manual.Slug)
+	assert.Contains(t, sitemap.Body.String(), "https://misk.club/archive/"+visible.Slug)
+	assert.Contains(t, sitemap.Body.String(), "https://misk.club/archive/"+manual.Slug)
+	assert.Contains(t, sitemap.Body.String(), "https://misk.club/archive</loc>")
+	assert.NotContains(t, sitemap.Body.String(), "/meetings/")
 
 	robots := request(t, handler, http.MethodGet, "/robots.txt")
 	require.Equal(t, http.StatusOK, robots.Code)
 	assert.Contains(t, robots.Body.String(), "Disallow: /")
+}
+
+func TestStaticAssetsAreServed(t *testing.T) {
+	_, _, handler := newSite(t, "test")
+	for _, path := range []string{"/static/logo.png", "/static/favicon-64.png", "/static/apple-touch-icon.png", "/static/ibm-plex-mono-cyrillic.woff2"} {
+		rec := request(t, handler, http.MethodGet, path)
+		require.Equal(t, http.StatusOK, rec.Code, path)
+		assert.Equal(t, "public, max-age=86400", rec.Header().Get("Cache-Control"), path)
+		assert.NotEmpty(t, rec.Body.Bytes(), path)
+	}
+}
+
+func TestEmptyArchive(t *testing.T) {
+	_, _, handler := newSite(t, "test")
+	rec := request(t, handler, http.MethodGet, "/archive")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "В архиве пока нет встреч.")
+}
+
+func TestMeetingWithoutTopicsHidesTopicsBar(t *testing.T) {
+	st, tx, handler := newSite(t, "test")
+	start := time.Now().In(texts.Location()).AddDate(0, 0, 2).Truncate(time.Minute)
+	m := seedMeeting(t, st, tx, "2026-12-21", start, "created", true, nil)
+
+	home := request(t, handler, http.MethodGet, "/")
+	assert.NotContains(t, home.Body.String(), `id="topics-heading"`)
+
+	page := request(t, handler, http.MethodGet, "/archive/"+m.Slug)
+	require.Equal(t, http.StatusOK, page.Code)
+	assert.NotContains(t, page.Body.String(), `id="topics-heading"`)
 }
 
 func TestProductionAllowsIndexing(t *testing.T) {
@@ -206,7 +306,7 @@ func TestPastMeetingHasNoStatus(t *testing.T) {
 	loc := texts.Location()
 	past := seedMeeting(t, st, tx, "2024-01-21", time.Now().In(loc).AddDate(0, -1, 0), "manual", false, []string{"Архивная тема"})
 
-	page := request(t, handler, http.MethodGet, "/meetings/"+past.Slug)
+	page := request(t, handler, http.MethodGet, "/archive/"+past.Slug)
 	require.Equal(t, http.StatusOK, page.Code)
 	assert.NotContains(t, page.Body.String(), "Встреча прошла")
 
@@ -223,7 +323,7 @@ func TestCancelledMeetingShowsStatus(t *testing.T) {
 		"status": "cancelled",
 	}, store.AuditEntry{Action: "meeting.cancelled"}))
 
-	page := request(t, handler, http.MethodGet, "/meetings/"+m.Slug)
+	page := request(t, handler, http.MethodGet, "/archive/"+m.Slug)
 	require.Equal(t, http.StatusOK, page.Code)
 	assert.Contains(t, page.Body.String(), "Встреча отменена")
 }
@@ -237,7 +337,7 @@ func TestMeetingPageShowsTitleAndDescription(t *testing.T) {
 		"description": "Описание встречи",
 	}, store.AuditEntry{Action: "meeting.title_changed"}))
 
-	rec := request(t, handler, http.MethodGet, "/meetings/"+m.Slug)
+	rec := request(t, handler, http.MethodGet, "/archive/"+m.Slug)
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), "Название встречи")
 	assert.Contains(t, rec.Body.String(), "Описание встречи")

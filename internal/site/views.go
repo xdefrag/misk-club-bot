@@ -16,6 +16,7 @@ type meetingView struct {
 	Description     string
 	DescriptionHTML template.HTML
 	Date            string
+	DateNumeric     string
 	Weekday         string
 	Time            string
 	TimeISO         string
@@ -31,25 +32,35 @@ type meetingView struct {
 }
 
 type homePage struct {
-	Title          string
-	Description    string
-	Canonical      string
-	CSS            template.CSS
-	Intro          string
-	NextHeading    string
-	ArchiveHeading string
-	TimeHeading    string
-	PlaceHeading   string
-	TopicsHeading  string
-	Next           *meetingView
-	Archive        []meetingView
-	Empty          string
-	BotURL         string
-	ChannelURL     string
-	BotText        string
-	ChannelText    string
-	OGImage        string
-	JSONLD         template.JS
+	Title           string
+	Description     string
+	Canonical       string
+	CSS             template.CSS
+	PageHeading     string
+	FooterText      string
+	TopicsHeading   string
+	JoinText        string
+	JoinURL         string
+	BotURL          string
+	ArchiveLinkText string
+	WaitingText     string
+	Next            *meetingView
+	OGImage         string
+	JSONLD          template.JS
+}
+
+type archivePage struct {
+	Title       string
+	Description string
+	Canonical   string
+	CSS         template.CSS
+	Heading     string
+	Empty       string
+	NoTopics    string
+	FooterText  string
+	Meetings    []meetingView
+	OGImage     string
+	JSONLD      template.JS
 }
 
 type meetingPage struct {
@@ -62,6 +73,7 @@ type meetingPage struct {
 	PlaceHeading  string
 	TopicsHeading string
 	BackText      string
+	FooterText    string
 	OGImage       string
 	JSONLD        template.JS
 }
@@ -71,88 +83,61 @@ type simplePage struct {
 	Description string
 	Canonical   string
 	CSS         template.CSS
+	Heading     string
+	BackText    string
+	FooterText  string
 	OGImage     string
 	JSONLD      template.JS
 }
 
-func (s *Server) homeData(ctx context.Context, now time.Time, next store.Meeting, visible []store.Meeting) (homePage, error) {
-	render := func(key string, vars map[string]any) (string, error) {
-		out, err := s.texts.Render(ctx, key, vars)
-		if err != nil {
-			return "", err
-		}
-		return out.Text, nil
-	}
-
-	title, err := render("site.meta.home.title", nil)
+func (s *Server) homeData(ctx context.Context, now time.Time, next store.Meeting) (homePage, error) {
+	title, err := s.text(ctx, "site.meta.home.title", nil)
 	if err != nil {
 		return homePage{}, err
 	}
-	description, err := render("site.meta.home.description", nil)
+	description, err := s.text(ctx, "site.meta.home.description", nil)
 	if err != nil {
 		return homePage{}, err
 	}
-	intro, err := render("site.home.intro", nil)
+	pageHeading, err := s.text(ctx, "site.home.heading", nil)
 	if err != nil {
 		return homePage{}, err
 	}
-	nextHeading, err := render("site.next_heading", nil)
+	footerText, err := s.text(ctx, "site.footer_text", nil)
 	if err != nil {
 		return homePage{}, err
 	}
-	archiveHeading, err := render("site.archive_heading", nil)
+	topicsHeading, err := s.text(ctx, "site.topics_heading", nil)
 	if err != nil {
 		return homePage{}, err
 	}
-	timeHeading, err := render("site.time_heading", nil)
+	joinText, err := s.text(ctx, "site.join_link_text", nil)
 	if err != nil {
 		return homePage{}, err
 	}
-	placeHeading, err := render("site.place_heading", nil)
+	archiveLinkText, err := s.text(ctx, "site.archive_link_text", nil)
 	if err != nil {
 		return homePage{}, err
 	}
-	topicsHeading, err := render("site.topics_heading", nil)
-	if err != nil {
-		return homePage{}, err
-	}
-	empty, err := render("site.empty", nil)
-	if err != nil {
-		return homePage{}, err
-	}
-	botText, err := render("site.bot_link_text", nil)
-	if err != nil {
-		return homePage{}, err
-	}
-	channelText, err := render("site.channel_link_text", nil)
+	waitingText, err := s.text(ctx, "site.waiting_link_text", nil)
 	if err != nil {
 		return homePage{}, err
 	}
 
 	page := homePage{
-		Title:          title,
-		Description:    description,
-		Canonical:      s.canonical("/"),
-		CSS:            s.styles,
-		Intro:          intro,
-		NextHeading:    nextHeading,
-		ArchiveHeading: archiveHeading,
-		TimeHeading:    timeHeading,
-		PlaceHeading:   placeHeading,
-		TopicsHeading:  topicsHeading,
-		Empty:          empty,
-		BotText:        botText,
-		ChannelText:    channelText,
+		Title:           title,
+		Description:     description,
+		Canonical:       s.canonical("/"),
+		CSS:             s.styles,
+		PageHeading:     pageHeading,
+		FooterText:      footerText,
+		TopicsHeading:   topicsHeading,
+		JoinText:        joinText,
+		JoinURL:         s.botURL(),
+		BotURL:          s.botURL(),
+		ArchiveLinkText: archiveLinkText,
+		WaitingText:     waitingText,
 	}
-	if s.opts.BotUsername != "" {
-		page.BotURL = "https://t.me/" + s.opts.BotUsername
-	}
-	channelURL, err := s.store.SettingOr(ctx, "site.channel_link", "")
-	if err != nil {
-		return homePage{}, err
-	}
-	page.ChannelURL = channelURL
-
 	if next.ID != 0 {
 		view, err := s.meetingView(ctx, next, now)
 		if err != nil {
@@ -164,16 +149,54 @@ func (s *Server) homeData(ctx context.Context, now time.Time, next store.Meeting
 		}
 		page.JSONLD = s.eventJSONLD(view, now)
 	}
+	return page, nil
+}
 
-	for _, m := range visible {
-		if m.ID == next.ID {
+func (s *Server) archiveData(ctx context.Context, now time.Time, meetings []store.Meeting) (archivePage, error) {
+	title, err := s.text(ctx, "site.meta.archive.title", nil)
+	if err != nil {
+		return archivePage{}, err
+	}
+	description, err := s.text(ctx, "site.meta.archive.description", nil)
+	if err != nil {
+		return archivePage{}, err
+	}
+	heading, err := s.text(ctx, "site.archive_heading", nil)
+	if err != nil {
+		return archivePage{}, err
+	}
+	empty, err := s.text(ctx, "site.archive.empty", nil)
+	if err != nil {
+		return archivePage{}, err
+	}
+	noTopics, err := s.text(ctx, "site.archive.no_topics", nil)
+	if err != nil {
+		return archivePage{}, err
+	}
+	footerText, err := s.text(ctx, "site.footer_text", nil)
+	if err != nil {
+		return archivePage{}, err
+	}
+
+	page := archivePage{
+		Title:       title,
+		Description: description,
+		Canonical:   s.canonical("/archive"),
+		CSS:         s.styles,
+		Heading:     heading,
+		Empty:       empty,
+		NoTopics:    noTopics,
+		FooterText:  footerText,
+	}
+	for _, m := range meetings {
+		if m.StartsAt >= now.Unix() {
 			continue
 		}
 		view, err := s.meetingView(ctx, m, now)
 		if err != nil {
-			return homePage{}, err
+			return archivePage{}, err
 		}
-		page.Archive = append(page.Archive, view)
+		page.Meetings = append(page.Meetings, view)
 	}
 	return page, nil
 }
@@ -203,6 +226,7 @@ func (s *Server) meetingView(ctx context.Context, m store.Meeting, now time.Time
 		Description:     m.Description,
 		DescriptionHTML: linkify(m.Description),
 		Date:            texts.Date(start),
+		DateNumeric:     start.Format("02.01.2006"),
 		Weekday:         texts.Weekday(start),
 		Time:            texts.Clock(start),
 		TimeISO:         start.Format(time.RFC3339),
@@ -213,7 +237,7 @@ func (s *Server) meetingView(ctx context.Context, m store.Meeting, now time.Time
 		PosterID:        poster.ID,
 		Cancelled:       m.Status == "cancelled",
 		Past:            !start.After(now),
-		URL:             s.canonical("/meetings/" + m.Slug),
+		URL:             s.canonical("/archive/" + m.Slug),
 	}
 	if view.Cancelled {
 		status, err := s.texts.Render(ctx, "site.status.cancelled", nil)

@@ -1,102 +1,471 @@
-:root {
-    color-scheme: light dark;
+/* Дизайн-система сайта: плакатная сетка, крупная моноширинная типографика. */
+
+@font-face {
+    font-family: "IBM Plex Mono";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("/static/ibm-plex-mono-cyrillic.woff2") format("woff2");
+    unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
 }
-* {
+@font-face {
+    font-family: "IBM Plex Mono";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("/static/ibm-plex-mono-latin.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+        U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
+        U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+    font-family: "IBM Plex Mono";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("/static/ibm-plex-mono-latin.woff2") format("woff2");
+    unicode-range: U+2190-21FF;
+}
+
+:root {
+    /* Палитра: единственные цвета сайта. */
+    --color-bg: #292c80;
+    --color-accent: #ef0a11;
+    --color-ink: #fdf9ec;
+
+    /* Типографика. */
+    --font-site: "IBM Plex Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+    --font-size-display: 2rem;
+    --font-size-body: 1.3125rem;
+    --line-height-display: 1.2;
+    --line-height-body: 1.6;
+    --line-height-topics: 2;
+
+    /* Сетка и ритм. */
+    --container-width: 1223px;
+    --columns: 12;
+    --border-width: 1px;
+    --border: var(--border-width) solid var(--color-accent);
+    --space-1: 7.5px;
+    --space-2: 15px;
+    --space-3: 30px;
+    --space-4: 60px;
+    --space-5: 90px;
+    --header-height: 190px;
+    --logo-width: 110px;
+    --logo-height: 111px;
+    --bar-min-height: 72px;
+    --nav-min-height: 102px;
+    --footer-height: 122px;
+    --empty-min-height: 480px;
+    --spacer-min-height: 79px;
+}
+
+*,
+*::before,
+*::after {
     box-sizing: border-box;
 }
+
+html {
+    min-height: 100%;
+}
+
 body {
     margin: 0;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    line-height: 1.55;
-    color: #1c1c1e;
-    background: #faf9f6;
+    background: var(--color-bg);
+    color: var(--color-ink);
+    font-family: var(--font-site);
+    font-size: var(--font-size-body);
+    line-height: var(--line-height-body);
+    font-weight: 400;
+    -webkit-font-smoothing: antialiased;
 }
-.wrap {
-    max-width: 720px;
-    margin: 0 auto;
-    padding: 24px 20px 64px;
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+figure {
+    margin: 0;
 }
-h1 {
-    font-size: 1.9rem;
-    line-height: 1.2;
-    margin: 0 0 0.4em;
+
+ul,
+ol {
+    padding: 0;
 }
-h2 {
-    font-size: 1.3rem;
-    margin: 2em 0 0.6em;
+
+img {
+    max-width: 100%;
 }
-h3 {
-    font-size: 1.15rem;
-    margin: 0.6em 0 0.3em;
-}
+
 a {
-    color: #7a3b12;
+    color: var(--color-accent);
+    text-decoration: underline;
+    text-decoration-thickness: var(--border-width);
+    text-underline-offset: 0.2em;
 }
-.intro {
-    font-size: 1.1rem;
-    color: #444;
+
+a:hover {
+    color: var(--color-ink);
 }
-.poster img {
+
+a:focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 3px;
+}
+
+::selection {
+    background: var(--color-accent);
+    color: var(--color-ink);
+}
+
+/* Каркас страницы: рамка, футер внизу окна. */
+
+.site {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: var(--container-width);
+    min-height: 100dvh;
+    margin: 0 auto;
+    background: var(--color-bg);
+    border-right: var(--border);
+    border-left: var(--border);
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* Сетка в духе CSS-фреймворков: 12 колонок, без отступов между ними. */
+
+.row {
+    display: grid;
+    grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+}
+
+.col-4 {
+    grid-column: span 4;
+}
+
+.col-6 {
+    grid-column: span 6;
+}
+
+.col-8 {
+    grid-column: span 8;
+}
+
+.col-12 {
+    grid-column: span 12;
+}
+
+/* Шапка. */
+
+.site-header {
+    display: grid;
+    place-items: center;
+    min-height: var(--header-height);
+    border-top: var(--border);
+}
+
+.logo {
+    display: block;
+    width: var(--logo-width);
+    height: var(--logo-height);
+    background: var(--color-accent);
+}
+
+.logo img {
     display: block;
     width: 100%;
-    height: auto;
-    border-radius: 8px;
+    height: 100%;
+    object-fit: cover;
+    mix-blend-mode: lighten;
 }
-.meeting {
-    margin-top: 1em;
-}
-.label {
-    color: #666;
-}
-.status {
-    display: inline-block;
-    padding: 0.1em 0.6em;
-    border-radius: 999px;
-    background: #eee3d6;
-    color: #6b3a12;
-    font-size: 0.9rem;
-}
-.topics {
-    margin: 0.3em 0 0;
-    padding-left: 1.3em;
-}
-.archive-list {
-    padding-left: 1.1em;
-}
-.archive-list li {
-    margin: 0.45em 0;
-}
-.links {
+
+/* Плашки. */
+
+.bar {
     display: flex;
-    gap: 1.2em;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--bar-min-height);
+    padding: var(--space-2) var(--space-3);
+    background: var(--color-accent);
+    color: var(--color-ink);
+    font-size: var(--font-size-display);
+    line-height: var(--line-height-display);
+    text-align: center;
+}
+
+.bar--link {
+    text-decoration: underline;
+    text-decoration-thickness: var(--border-width);
+    text-underline-offset: 0.2em;
+}
+
+.bar--link:hover {
+    background: var(--color-ink);
+    color: var(--color-accent);
+}
+
+.bar--link:focus-visible {
+    outline-color: var(--color-ink);
+}
+
+/* Ссылка-полоса на синем фоне. */
+
+.site-nav {
+    border-top: var(--border);
+}
+
+.nav-link {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--nav-min-height);
+    padding: var(--space-3);
+    color: var(--color-accent);
+    font-size: var(--font-size-display);
+    line-height: var(--line-height-display);
+    text-align: center;
+    text-decoration: underline;
+    text-decoration-thickness: var(--border-width);
+    text-underline-offset: 0.2em;
+}
+
+.nav-link:hover {
+    color: var(--color-ink);
+}
+
+/* Афиша и правая колонка. */
+
+.meeting {
+    display: grid;
+    grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+    border-top: var(--border);
+}
+
+.meeting__poster {
+    grid-column: span 6;
+    align-self: start;
+    aspect-ratio: 1;
+    overflow: hidden;
+}
+
+.meeting__poster img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.meeting__poster--empty {
+    background: var(--color-bg);
+}
+
+.meeting__desc {
+    display: flex;
+    flex-direction: column;
+    grid-column: span 6;
+    min-width: 0;
+    border-left: var(--border);
+}
+
+.meeting__spacer {
+    flex: 1 0 auto;
+}
+
+/* Темы. */
+
+.topics {
+    border-bottom: var(--border);
+}
+
+.topics__list {
+    width: fit-content;
+    max-width: 100%;
+    margin: 0 auto;
+    padding: var(--space-2) var(--space-3) var(--space-2)
+        calc(var(--space-3) + 1.2em);
+    line-height: var(--line-height-topics);
+    overflow-wrap: anywhere;
+}
+
+/* Сведения о встрече. */
+
+.meeting__info {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border-bottom: var(--border);
+}
+
+.meeting__title {
+    font-size: var(--font-size-display);
+    font-weight: 400;
+    line-height: var(--line-height-display);
+    overflow-wrap: anywhere;
+}
+
+.meeting__date {
+    color: var(--color-accent);
+    font-size: var(--font-size-display);
+    line-height: var(--line-height-display);
+}
+
+.meeting__meta {
+    display: flex;
     flex-wrap: wrap;
-    margin-top: 2.5em;
-    padding-top: 1em;
-    border-top: 1px solid #e2ddd3;
+    gap: var(--space-1) var(--space-2);
 }
-.back {
-    margin-top: 2em;
+
+.meeting__text {
+    max-width: 46ch;
+    overflow-wrap: anywhere;
 }
+
+.meeting__text a {
+    color: var(--color-accent);
+}
+
+.status {
+    color: var(--color-ink);
+    text-decoration: underline;
+    text-decoration-thickness: var(--border-width);
+    text-underline-offset: 0.2em;
+}
+
+/* Пустое состояние главной. */
+
 .empty {
-    margin-top: 2em;
-    color: #666;
+    display: grid;
+    place-items: center;
+    min-height: var(--empty-min-height);
+    padding: var(--space-4) var(--space-3);
+    border-top: var(--border);
 }
-@media (prefers-color-scheme: dark) {
-    body {
-        color: #ececec;
-        background: #171717;
+
+.empty__line {
+    font-size: var(--font-size-display);
+    line-height: var(--line-height-display);
+    text-align: center;
+}
+
+/* Архив. */
+
+.archive {
+    border-top: var(--border);
+}
+
+.archive__list {
+    list-style: none;
+}
+
+.archive__item {
+    align-items: baseline;
+    padding: var(--space-3);
+    color: var(--color-ink);
+    text-decoration: none;
+}
+
+.archive__list li + li .archive__item {
+    border-top: var(--border);
+}
+
+.archive__item:hover {
+    background: var(--color-accent);
+    color: var(--color-ink);
+}
+
+.archive__date {
+    color: var(--color-accent);
+    font-size: var(--font-size-display);
+    line-height: var(--line-height-display);
+}
+
+.archive__item:hover .archive__date {
+    color: var(--color-ink);
+}
+
+.archive__topics {
+    overflow-wrap: anywhere;
+}
+
+.archive__empty {
+    padding: var(--space-4) var(--space-3);
+    text-align: center;
+}
+
+/* Распорка и футер. */
+
+.site-spacer {
+    flex: 1 0 auto;
+    min-height: var(--spacer-min-height);
+    border-top: var(--border);
+}
+
+.site-footer {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--footer-height);
+    padding: var(--space-3);
+    background: var(--color-accent);
+    color: var(--color-ink);
+    font-size: var(--font-size-display);
+    line-height: var(--line-height-display);
+    text-align: center;
+}
+
+/* Мобильная версия: одна колонка. */
+
+@media (max-width: 900px) {
+    :root {
+        --font-size-display: 1.5rem;
+        --font-size-body: 1.125rem;
+        --header-height: 120px;
+        --logo-width: 72px;
+        --logo-height: 73px;
+        --bar-min-height: 56px;
+        --nav-min-height: 76px;
+        --footer-height: 96px;
+        --empty-min-height: 320px;
+        --spacer-min-height: 40px;
+        --space-3: 20px;
+        --space-4: 32px;
+        --space-5: 48px;
     }
-    .intro, .label, .empty {
-        color: #b4b4b4;
+
+    .meeting__poster {
+        grid-column: 1 / -1;
     }
-    .status {
-        background: #3a2a1c;
-        color: #f0c9a8;
+
+    .meeting__desc {
+        grid-column: 1 / -1;
+        border-top: var(--border);
+        border-left: 0;
     }
-    .links {
-        border-color: #333;
+
+    .archive__date,
+    .archive__topics {
+        grid-column: 1 / -1;
     }
-    a {
-        color: #e0a878;
+
+    .archive__topics {
+        margin-top: var(--space-1);
     }
 }

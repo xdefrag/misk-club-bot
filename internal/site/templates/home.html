@@ -1,40 +1,23 @@
-{{define "home"}}{{template "head" .}}
-<h1>{{.Title}}</h1>
-<p class="intro">{{.Intro}}</p>
-
+{{define "home"}}{{template "head" .}}{{template "header" .}}
+<h1 class="visually-hidden">{{.PageHeading}}</h1>
 {{if .Next}}
-<section class="next">
-<h2>{{.NextHeading}}</h2>
-<article class="meeting">
-{{if .Next.HasPoster}}<a class="poster" href="{{.Next.URL}}"><img src="/media/posters/{{.Next.PosterID}}" alt="Афиша встречи {{.Next.Date}}"></a>{{end}}
-<h3><a href="{{.Next.URL}}">{{if .Next.Title}}{{.Next.Title}}{{else}}{{.Next.Weekday}}, {{.Next.Date}}{{end}}</a></h3>
-{{if .Next.Status}}<p class="status">{{.Next.Status}}</p>{{end}}
-{{if .Next.DescriptionHTML}}<p class="description">{{.Next.DescriptionHTML}}</p>{{end}}
-<p><span class="label">{{.TimeHeading}}:</span> <time datetime="{{.Next.TimeISO}}">{{.Next.Weekday}}, {{.Next.Date}}, {{.Next.Time}}</time></p>
-{{if .Next.Place}}<p><span class="label">{{.PlaceHeading}}:</span> {{.Next.Place}}</p>{{end}}
-{{if .Next.Topics}}<div><span class="label">{{.TopicsHeading}}:</span>
-<ul class="topics">{{range .Next.Topics}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
-</article>
+<section class="meeting">
+{{if .Next.HasPoster}}<div class="meeting__poster"><img src="/media/posters/{{.Next.PosterID}}" alt="Афиша встречи {{.Next.Date}}" width="1080" height="1080"></div>{{else}}<div class="meeting__poster meeting__poster--empty" role="img" aria-label="Афиша встречи {{.Next.Date}}"></div>{{end}}
+<div class="meeting__desc">
+<p class="visually-hidden">Встреча {{.Next.Weekday}}, {{.Next.Date}}, {{.Next.Time}}{{if .Next.Place}}, {{.Next.Place}}{{end}}</p>
+{{if .Next.Topics}}<section class="topics" aria-labelledby="topics-heading">
+<h2 class="bar" id="topics-heading">{{.TopicsHeading}}</h2>
+<ul class="topics__list">{{range .Next.Topics}}<li>{{.}}</li>{{end}}</ul>
+</section>{{end}}
+<div class="meeting__spacer"></div>
+{{if .JoinURL}}<a class="bar bar--link" href="{{.JoinURL}}" target="_blank" rel="noopener">{{.JoinText}}</a>{{end}}
+</div>
 </section>
 {{else}}
-<p class="empty">{{.Empty}}</p>
-{{end}}
-
-{{if .Archive}}
-<section class="archive">
-<h2>{{.ArchiveHeading}}</h2>
-<ul class="archive-list">
-{{range .Archive}}
-<li><a href="{{.URL}}">{{.Date}}</a>{{if .Status}} <span class="status">{{.Status}}</span>{{end}} — {{.TopicsShort}}</li>
-{{end}}
-</ul>
+<section class="empty">
+<p class="empty__line">{{if .BotURL}}<a href="{{.BotURL}}" target="_blank" rel="noopener">{{.WaitingText}}</a>{{else}}{{.WaitingText}}{{end}}</p>
 </section>
 {{end}}
-
-{{if or .BotURL .ChannelURL}}
-<nav class="links">
-{{if .BotURL}}<a href="{{.BotURL}}">{{.BotText}}</a>{{end}}
-{{if .ChannelURL}}<a href="{{.ChannelURL}}">{{.ChannelText}}</a>{{end}}
-</nav>
-{{end}}
-{{template "foot" .}}{{end}}
+<nav class="site-nav"><a class="nav-link" href="/archive">{{.ArchiveLinkText}}</a></nav>
+<div class="site-spacer"></div>
+{{template "footer" .}}{{template "foot" .}}{{end}}

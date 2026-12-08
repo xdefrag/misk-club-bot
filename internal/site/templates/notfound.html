@@ -1,4 +1,7 @@
-{{define "notfound"}}{{template "head" .}}
-<h1>Страница не найдена</h1>
-<p class="back"><a href="/">← На главную</a></p>
-{{template "foot" .}}{{end}}
+{{define "notfound"}}{{template "head" .}}{{template "header" .}}
+<h1 class="bar">{{.Heading}}</h1>
+<section class="empty">
+<p class="empty__line"><a href="/">{{.BackText}}</a></p>
+</section>
+<div class="site-spacer"></div>
+{{template "footer" .}}{{template "foot" .}}{{end}}

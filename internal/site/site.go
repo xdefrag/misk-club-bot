@@ -8,6 +8,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"html/template"
+	"io/fs"
 	"net/http"
 	"strconv"
 	"strings"
@@ -21,7 +22,7 @@ import (
 	"misk-club-bot/internal/texts"
 )
 
-//go:embed templates/*.html static/*.css
+//go:embed templates/*.html static/*
 var assets embed.FS
 
 // Options — настройки сайта.
@@ -38,6 +39,7 @@ type Server struct {
 	opts   Options
 	tmpl   *template.Template
 	styles template.CSS
+	static http.Handler
 }
 
 // New создаёт сайт.
@@ -50,7 +52,18 @@ func New(st *store.Store, tx *texts.Texts, opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{store: st, texts: tx, opts: opts, tmpl: tmpl, styles: template.CSS(css)}, nil
+	staticFS, err := fs.Sub(assets, "static")
+	if err != nil {
+		return nil, err
+	}
+	return &Server{
+		store:  st,
+		texts:  tx,
+		opts:   opts,
+		tmpl:   tmpl,
+		styles: template.CSS(css),
+		static: http.FileServer(http.FS(staticFS)),
+	}, nil
 }
 
 // Handler возвращает маршрутизатор сайта.
@@ -60,13 +73,23 @@ func (s *Server) Handler() http.Handler {
 	r.Use(s.withLogger)
 	r.Use(s.recoverer)
 	r.Get("/", s.home)
-	r.Get("/meetings/{slug}", s.meeting)
+	r.Get("/archive", s.archive)
+	r.Get("/archive/{slug}", s.meeting)
+	r.Get("/meetings/{slug}", s.legacyMeeting)
 	r.Get("/media/posters/{id}", s.poster)
+	r.Handle("/static/*", s.staticFiles())
 	r.Get("/robots.txt", s.robots)
 	r.Get("/sitemap.xml", s.sitemap)
 	r.Get("/healthz", s.healthz)
 	r.NotFound(s.notFound)
 	return r
+}
+
+func (s *Server) staticFiles() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		http.StripPrefix("/static/", s.static).ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) withLogger(next http.Handler) http.Handler {
@@ -121,18 +144,31 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, "site.next_meeting", err)
 		return
 	}
+
+	data, err := s.homeData(r.Context(), now, next)
+	if err != nil {
+		s.fail(w, r, "site.home_render", err)
+		return
+	}
+	if data.BotURL == "" {
+		logx.Error(r.Context(), "site.bot_link_missing", "reason", "telegram bot username is empty")
+	}
+	s.render(r.Context(), w, "home", data)
+}
+
+func (s *Server) archive(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
 	visible, err := s.store.VisibleMeetings(r.Context())
 	if err != nil {
 		s.fail(w, r, "site.visible_meetings", err)
 		return
 	}
-
-	data, err := s.homeData(r.Context(), now, next, visible)
+	data, err := s.archiveData(r.Context(), now, visible)
 	if err != nil {
-		s.fail(w, r, "site.home_render", err)
+		s.fail(w, r, "site.archive_render", err)
 		return
 	}
-	s.render(r.Context(), w, "home", data)
+	s.render(r.Context(), w, "archive", data)
 }
 
 func (s *Server) meeting(w http.ResponseWriter, r *http.Request) {
@@ -158,41 +194,52 @@ func (s *Server) meeting(w http.ResponseWriter, r *http.Request) {
 		"Time":        view.Time,
 		"TopicsShort": view.TopicsShort,
 	}
-	title, err := s.texts.Render(r.Context(), "site.meta.meeting.title", dateVars)
+	title, err := s.text(r.Context(), "site.meta.meeting.title", dateVars)
 	if err != nil {
 		s.fail(w, r, "site.meta_meeting_title", err)
 		return
 	}
-	description, err := s.texts.Render(r.Context(), "site.meta.meeting.description", dateVars)
+	description, err := s.text(r.Context(), "site.meta.meeting.description", dateVars)
 	if err != nil {
 		s.fail(w, r, "site.meta_meeting_description", err)
 		return
 	}
-	timeHeading, err := s.texts.Render(r.Context(), "site.time_heading", nil)
+	timeHeading, err := s.text(r.Context(), "site.time_heading", nil)
 	if err != nil {
 		s.fail(w, r, "site.time_heading", err)
 		return
 	}
-	placeHeading, err := s.texts.Render(r.Context(), "site.place_heading", nil)
+	placeHeading, err := s.text(r.Context(), "site.place_heading", nil)
 	if err != nil {
 		s.fail(w, r, "site.place_heading", err)
 		return
 	}
-	topicsHeading, err := s.texts.Render(r.Context(), "site.topics_heading", nil)
+	topicsHeading, err := s.text(r.Context(), "site.topics_heading", nil)
 	if err != nil {
 		s.fail(w, r, "site.topics_heading", err)
 		return
 	}
+	backText, err := s.text(r.Context(), "site.back_archive_text", nil)
+	if err != nil {
+		s.fail(w, r, "site.back_archive_text", err)
+		return
+	}
+	footerText, err := s.text(r.Context(), "site.footer_text", nil)
+	if err != nil {
+		s.fail(w, r, "site.footer_text", err)
+		return
+	}
 	page := meetingPage{
-		Title:         title.Text,
-		Description:   description.Text,
-		Canonical:     s.canonical("/meetings/" + m.Slug),
+		Title:         title,
+		Description:   description,
+		Canonical:     s.canonical("/archive/" + m.Slug),
 		Meeting:       view,
 		CSS:           s.styles,
-		TimeHeading:   timeHeading.Text,
-		PlaceHeading:  placeHeading.Text,
-		TopicsHeading: topicsHeading.Text,
-		BackText:      "На главную",
+		TimeHeading:   timeHeading,
+		PlaceHeading:  placeHeading,
+		TopicsHeading: topicsHeading,
+		BackText:      backText,
+		FooterText:    footerText,
 	}
 	if view.HasPoster {
 		page.OGImage = s.canonical(fmt.Sprintf("/media/posters/%d", view.PosterID))
@@ -201,6 +248,20 @@ func (s *Server) meeting(w http.ResponseWriter, r *http.Request) {
 		page.JSONLD = s.eventJSONLD(view, now)
 	}
 	s.render(r.Context(), w, "meeting", page)
+}
+
+// legacyMeeting перенаправляет старые адреса страниц встреч на новый раздел.
+func (s *Server) legacyMeeting(w http.ResponseWriter, r *http.Request) {
+	slug := chi.URLParam(r, "slug")
+	if _, err := s.store.VisibleMeetingBySlug(r.Context(), slug); err != nil {
+		if store.ErrNoRows(err) {
+			s.notFound(w, r)
+			return
+		}
+		s.fail(w, r, "site.legacy_meeting", err)
+		return
+	}
+	http.Redirect(w, r, "/archive/"+slug, http.StatusMovedPermanently)
 }
 
 func (s *Server) poster(w http.ResponseWriter, r *http.Request) {
@@ -243,9 +304,12 @@ func (s *Server) sitemap(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, "site.sitemap", err)
 		return
 	}
-	urls := []sitemapURL{{Loc: s.canonical("/")}}
+	urls := []sitemapURL{
+		{Loc: s.canonical("/")},
+		{Loc: s.canonical("/archive")},
+	}
 	for _, m := range visible {
-		urls = append(urls, sitemapURL{Loc: s.canonical("/meetings/" + m.Slug), LastMod: time.Unix(m.UpdatedAt, 0).UTC().Format("2006-01-02")})
+		urls = append(urls, sitemapURL{Loc: s.canonical("/archive/" + m.Slug), LastMod: time.Unix(m.UpdatedAt, 0).UTC().Format("2006-01-02")})
 	}
 	doc := sitemapDoc{URLs: urls}
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
@@ -254,13 +318,28 @@ func (s *Server) sitemap(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
+	heading, err := s.text(r.Context(), "site.not_found_title", nil)
+	if err != nil {
+		heading = "Страница не найдена"
+	}
+	backText, err := s.text(r.Context(), "site.back_home_text", nil)
+	if err != nil {
+		backText = "← На главную"
+	}
+	footerText, err := s.text(r.Context(), "site.footer_text", nil)
+	if err != nil {
+		footerText = "ИНСТИТУТ МИСКАТОНИК"
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusNotFound)
 	if err := s.tmpl.ExecuteTemplate(w, "notfound", simplePage{
-		Title:       "Страница не найдена — Институт Мискатоник",
-		Description: "Страница не найдена.",
+		Title:       heading + " — Институт Мискатоник",
+		Description: heading + ".",
 		Canonical:   s.canonical(r.URL.Path),
 		CSS:         s.styles,
+		Heading:     heading,
+		BackText:    backText,
+		FooterText:  footerText,
 	}); err != nil {
 		logx.Fail(r.Context(), s.store, "template.render_failed", err, "template_key", "notfound")
 	}
@@ -280,6 +359,21 @@ func (s *Server) render(ctx context.Context, w http.ResponseWriter, name string,
 
 func (s *Server) canonical(path string) string {
 	return s.opts.PublicURL + path
+}
+
+func (s *Server) text(ctx context.Context, key string, vars map[string]any) (string, error) {
+	rendered, err := s.texts.Render(ctx, key, vars)
+	if err != nil {
+		return "", err
+	}
+	return rendered.Text, nil
+}
+
+func (s *Server) botURL() string {
+	if s.opts.BotUsername == "" {
+		return ""
+	}
+	return "https://t.me/" + s.opts.BotUsername
 }
 
 type statusRecorder struct {
@@ -314,7 +408,7 @@ func (s *Server) eventJSONLD(view meetingView, now time.Time) template.JS {
 		"name":        name,
 		"startDate":   view.TimeISO,
 		"eventStatus": "https://schema.org/EventScheduled",
-		"url":         s.canonical("/meetings/" + view.Slug),
+		"url":         s.canonical("/archive/" + view.Slug),
 	}
 	if view.Place != "" {
 		event["location"] = map[string]any{"@type": "Place", "name": view.Place}

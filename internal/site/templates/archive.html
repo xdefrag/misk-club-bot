@@ -1,0 +1,14 @@
+{{define "archive"}}{{template "head" .}}{{template "header" .}}
+<h1 class="bar">{{.Heading}}</h1>
+<section class="archive">
+{{if .Meetings}}<ol class="archive__list">
+{{range .Meetings}}
+<li><a class="archive__item row" href="{{.URL}}">
+<span class="archive__date col-4">{{.DateNumeric}}</span>
+<span class="archive__topics col-8">{{if .Topics}}{{.TopicsShort}}{{else}}{{$.NoTopics}}{{end}}</span>
+</a></li>
+{{end}}
+</ol>{{else}}<p class="archive__empty">{{.Empty}}</p>{{end}}
+</section>
+<div class="site-spacer"></div>
+{{template "footer" .}}{{template "foot" .}}{{end}}

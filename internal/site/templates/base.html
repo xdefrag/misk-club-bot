@@ -12,14 +12,26 @@
 <meta property="og:url" content="{{.Canonical}}">
 {{if .OGImage}}<meta property="og:image" content="{{.OGImage}}">{{end}}
 {{if .JSONLD}}<script type="application/ld+json">{{.JSONLD}}</script>{{end}}
+<link rel="icon" type="image/png" sizes="64x64" href="/static/favicon-64.png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <style>{{.CSS}}</style>
 </head>
 <body>
-<main class="wrap">
+<div class="site">
+{{end}}
+
+{{define "header"}}
+<header class="site-header">
+<a class="logo" href="/"><img src="/static/logo.png" alt="{{.FooterText}}" width="110" height="111"></a>
+</header>
+{{end}}
+
+{{define "footer"}}
+<footer class="site-footer">{{.FooterText}}</footer>
 {{end}}
 
 {{define "foot"}}
-</main>
+</div>
 </body>
 </html>
 {{end}}
