@@ -85,6 +85,7 @@ type fakeTelegram struct {
 	mediaErr   error
 	deleteErr  error
 	polls      []sentPoll
+	pollCalls  int
 	pollErr    error
 	stopped    []deletedMessage
 	stopErr    error
@@ -164,6 +165,7 @@ func (f *fakeTelegram) DownloadFile(_ context.Context, _ string) ([]byte, error)
 }
 
 func (f *fakeTelegram) SendPoll(_ context.Context, chatID int64, question string, options []string) (telegram.SentMessage, error) {
+	f.pollCalls++
 	if f.pollErr != nil {
 		return telegram.SentMessage{}, f.pollErr
 	}

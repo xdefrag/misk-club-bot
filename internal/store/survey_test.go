@@ -3,6 +3,8 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -161,10 +163,24 @@ func TestSurveySummaryThresholdAndAggregates(t *testing.T) {
 		_, err := st.ApplyPollAnswer(ctx, round.ID, id, "yes", "Участник", 4000+id, now+1, store.AuditEntry{})
 		require.NoError(t, err)
 	}
+	// «Не буду», отзыв и снятие администратором не считаются пришедшими.
+	require.NoError(t, st.SaveUser(ctx, store.ClubUser{TGID: 45, FirstName: "Нет"}))
+	_, err := st.ApplyPollAnswer(ctx, round.ID, 45, "no", "Нет", 4050, now+1, store.AuditEntry{})
+	require.NoError(t, err)
+	require.NoError(t, st.SaveUser(ctx, store.ClubUser{TGID: 46, FirstName: "Отозвал"}))
+	_, err = st.ApplyPollAnswer(ctx, round.ID, 46, "yes", "Отозвал", 4051, now+1, store.AuditEntry{})
+	require.NoError(t, err)
+	_, err = st.ApplyPollAnswer(ctx, round.ID, 46, "withdrawn", "Отозвал", 4052, now+1, store.AuditEntry{})
+	require.NoError(t, err)
+	require.NoError(t, st.SaveUser(ctx, store.ClubUser{TGID: 47, FirstName: "Снят"}))
+	_, err = st.ApplyPollAnswer(ctx, round.ID, 47, "yes", "Снят", 4053, now+1, store.AuditEntry{})
+	require.NoError(t, err)
+	_, err = st.AdminRemoveMark(ctx, round.ID, 47, now+1, store.AuditEntry{ActorTGID: 100, ActorName: "Админ"})
+	require.NoError(t, err)
 	survey, options := newTestSurvey(t, st, past.ID, now, []string{"Тема A", "Тема B"})
 
 	// Пришедших трое, порог — двое ответивших.
-	_, err := st.SaveSurveyResponse(ctx, store.SurveyResponse{
+	_, err = st.SaveSurveyResponse(ctx, store.SurveyResponse{
 		SurveyID: survey.ID, UserTGID: 42,
 		Rating: sql.NullInt64{Int64: 8, Valid: true},
 	}, []int64{options[0]}, now+2, store.AuditEntry{})
@@ -183,6 +199,7 @@ func TestSurveySummaryThresholdAndAggregates(t *testing.T) {
 	summary, err = st.SurveySummary(ctx, survey.ID)
 	require.NoError(t, err)
 	assert.True(t, summary.Available)
+	assert.Equal(t, int64(3), summary.Attendees)
 	require.Len(t, summary.Topics, 2)
 	assert.Equal(t, int64(2), summary.Topics[0].Count)
 	assert.Equal(t, int64(1), summary.Topics[1].Count)
@@ -217,4 +234,47 @@ func TestSurveySummaryClosedWithoutAttendees(t *testing.T) {
 	assert.False(t, summary.Available)
 	assert.Equal(t, int64(2), summary.Responses)
 	assert.Zero(t, summary.Attendees)
+}
+
+func TestConcurrentSurveyResponsesCreateOneRow(t *testing.T) {
+	st, _ := openStore(t)
+	ctx := context.Background()
+	now := time.Now().Unix()
+	past := newTestMeeting(t, st, time.Now().Add(-24*time.Hour))
+	survey, options := newTestSurvey(t, st, past.ID, now, []string{"Тема"})
+	require.NoError(t, st.SaveUser(ctx, store.ClubUser{TGID: 42, FirstName: "Анна"}))
+
+	var wg sync.WaitGroup
+	results := make(chan error, 5)
+	for i := 0; i < 5; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := st.SaveSurveyResponse(ctx, store.SurveyResponse{
+				SurveyID: survey.ID, UserTGID: 42,
+				Rating: sql.NullInt64{Int64: 7, Valid: true},
+			}, []int64{options[0]}, now+1, store.AuditEntry{})
+			results <- err
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	success := 0
+	duplicates := 0
+	for err := range results {
+		switch {
+		case err == nil:
+			success++
+		case errors.Is(err, store.ErrSurveyAlreadyAnswered):
+			duplicates++
+		default:
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	assert.Equal(t, 1, success)
+	assert.Equal(t, 4, duplicates)
+	count, err := st.CountSurveyResponses(ctx, survey.ID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), count)
 }

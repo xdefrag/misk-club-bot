@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/go-telegram/bot/models"
 	"github.com/stretchr/testify/assert"
@@ -188,6 +190,64 @@ func stringsContains(value, part string) bool {
 	return false
 }
 
+func TestPollSendErrorNeedsAttentionWithoutRetry(t *testing.T) {
+	st, fake, service := newService(t)
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+	require.NoError(t, st.SetSetting(context.Background(), "errors.notification_recipients", "[100]"))
+	fake.pollErr = errors.New("timeout after request was sent")
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(40*time.Hour))
+	now = now.Add(5 * time.Hour)
+	service.RunDueActions(context.Background())
+	assert.Equal(t, 1, fake.pollCalls)
+
+	service.RunDueActions(context.Background())
+	assert.Equal(t, 1, fake.pollCalls, "неопределённая отправка не повторяется автоматически")
+
+	round, err := st.LatestRSVPRound(context.Background(), meeting.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "scheduled", round.State)
+	assert.Empty(t, round.PollID)
+	assert.Empty(t, fake.polls)
+
+	errorsList, err := st.ErrorEntries(context.Background(), 10)
+	require.NoError(t, err)
+	assert.Contains(t, errorOperations(errorsList), "rsvp.publish_poll")
+}
+
+func errorOperations(entries []store.ErrorEntry) map[string]bool {
+	operations := map[string]bool{}
+	for _, entry := range entries {
+		operations[entry.Operation] = true
+	}
+	return operations
+}
+
+func TestClosePollErrorStillClosesRoundAndNotifies(t *testing.T) {
+	st, fake, service := newService(t)
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+	require.NoError(t, st.SetSetting(context.Background(), "errors.notification_recipients", "[100]"))
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(36*time.Hour))
+	service.RunDueActions(context.Background())
+	round, err := st.LatestRSVPRound(context.Background(), meeting.ID)
+	require.NoError(t, err)
+	require.Equal(t, "open", round.State)
+
+	fake.stopErr = errors.New("stop failed")
+	now = time.Unix(round.DeadlineAt, 0)
+	service.RunDueActions(context.Background())
+
+	stored, err := st.RSVPRound(context.Background(), round.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "closed", stored.State)
+	errorsList, err := st.ErrorEntries(context.Background(), 10)
+	require.NoError(t, err)
+	assert.Contains(t, errorOperations(errorsList), "rsvp.close_poll")
+}
+
 func TestPollAnswersPersistChangeWithdrawAndIgnoreInvalid(t *testing.T) {
 	st, fake, service := newService(t)
 	ctx := context.Background()
@@ -280,8 +340,13 @@ func TestAdminCanRemoveOnlyYesAndLateUpdateDoesNotRestore(t *testing.T) {
 	fake.callback(service, 100, fmt.Sprintf("rsvp:list:%d", meeting.ID))
 	require.Contains(t, fake.lastText().text, "Отметки «Буду»")
 
-	fake.callback(service, 100, fmt.Sprintf("rsvp:rmyes:%d:42", round.ID))
+	fake.callback(service, 999, fmt.Sprintf("rsvp:rmyes:%d:42", round.ID))
 	mark, err := st.RSVPMark(ctx, round.ID, 42)
+	require.NoError(t, err)
+	assert.Equal(t, "yes", mark.State)
+
+	fake.callback(service, 100, fmt.Sprintf("rsvp:rmyes:%d:42", round.ID))
+	mark, err = st.RSVPMark(ctx, round.ID, 42)
 	require.NoError(t, err)
 	assert.Equal(t, "removed_by_admin", mark.State)
 
@@ -375,6 +440,24 @@ func TestLaunchSurveySendsDirectLinkAndViewsResponses(t *testing.T) {
 	fake.callback(service, 100, fmt.Sprintf("srv:ans:%d", response.ID))
 	assert.Contains(t, fake.lastText().text, "Очень понравилось")
 	assert.Contains(t, fake.lastText().text, "8")
+
+	// Длинный комментарий делится на сообщения в пределах лимита Bot API.
+	require.NoError(t, st.SaveUser(ctx, store.ClubUser{TGID: 44, FirstName: "Длинный"}))
+	longResponse, err := st.SaveSurveyResponse(ctx, store.SurveyResponse{
+		SurveyID: open.ID, UserTGID: 44,
+		Rating: sql.NullInt64{Int64: 9, Valid: true}, Comment: strings.Repeat("длинный комментарий ", 300),
+	}, []int64{options[0].ID}, now.Unix(), store.AuditEntry{})
+	require.NoError(t, err)
+	before := len(fake.texts)
+	fake.callback(service, 100, fmt.Sprintf("srv:ans:%d", longResponse.ID))
+	chunks := fake.texts[before:]
+	require.Greater(t, len(chunks), 1)
+	var combined strings.Builder
+	for _, chunk := range chunks {
+		assert.LessOrEqual(t, len(utf16.Encode([]rune(chunk.text))), 4096)
+		combined.WriteString(chunk.text)
+	}
+	assert.Contains(t, combined.String(), "длинный комментарий")
 }
 
 func TestLaunchSurveyRequiresTopicsAndAdmin(t *testing.T) {
