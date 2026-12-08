@@ -118,6 +118,37 @@ type appTexts struct {
 	RsvpEmpty      string
 	ResultsTitle   string
 	ResultsEmpty   string
+
+	RsvpStateYes       string
+	RsvpStateNo        string
+	RsvpStateNone      string
+	RsvpStateWithdrawn string
+	RsvpStateRemoved   string
+	SurveyOpen         string
+	SurveyLink         string
+	SummaryAvailable   string
+	SummaryLocked      string
+
+	SurveyTitle            string
+	SurveyHeading          string
+	SurveyChecking         string
+	SurveyTelegram         string
+	SurveyExpired          string
+	SurveyError            string
+	SurveyClosed           string
+	SurveyAccepted         string
+	SurveyMemberRequired   string
+	SurveyTopicsLabel      string
+	SurveyRatingLabel      string
+	SurveyCommentLabel     string
+	SurveySubmit           string
+	SurveySending          string
+	SurveyValidationTopics string
+	SurveyValidationRating string
+	SurveySummaryTitle     string
+	SurveySummaryTopics    string
+	SurveySummaryRating    string
+	SurveySummaryLocked    string
 }
 
 type appPage struct {
@@ -131,6 +162,7 @@ type appPage struct {
 	Next         *meetingView
 	Meetings     []meetingView
 	Meeting      *meetingView
+	SurveyID     int64
 }
 
 // appTextFields связывает ключи шаблонов Mini App с полями представления.
@@ -166,6 +198,34 @@ func (s *Server) loadAppTexts(ctx context.Context) (appTexts, error) {
 		{"site.miniapp.me.rsvp_empty", &texts.RsvpEmpty},
 		{"site.miniapp.me.results_title", &texts.ResultsTitle},
 		{"site.miniapp.me.results_empty", &texts.ResultsEmpty},
+		{"site.miniapp.me.rsvp_state_yes", &texts.RsvpStateYes},
+		{"site.miniapp.me.rsvp_state_no", &texts.RsvpStateNo},
+		{"site.miniapp.me.rsvp_state_none", &texts.RsvpStateNone},
+		{"site.miniapp.me.rsvp_state_withdrawn", &texts.RsvpStateWithdrawn},
+		{"site.miniapp.me.rsvp_state_removed", &texts.RsvpStateRemoved},
+		{"site.miniapp.me.survey_open", &texts.SurveyOpen},
+		{"site.miniapp.me.survey_link", &texts.SurveyLink},
+		{"site.miniapp.me.summary_available", &texts.SummaryAvailable},
+		{"site.miniapp.me.summary_locked", &texts.SummaryLocked},
+		{"site.miniapp.survey.title", &texts.SurveyTitle},
+		{"site.miniapp.survey.heading", &texts.SurveyHeading},
+		{"site.miniapp.survey.checking", &texts.SurveyChecking},
+		{"site.miniapp.survey.telegram_required", &texts.SurveyTelegram},
+		{"site.miniapp.survey.expired", &texts.SurveyExpired},
+		{"site.miniapp.survey.error", &texts.SurveyError},
+		{"site.miniapp.survey.closed", &texts.SurveyClosed},
+		{"site.miniapp.survey.accepted", &texts.SurveyAccepted},
+		{"site.miniapp.survey.member_required", &texts.SurveyMemberRequired},
+		{"site.miniapp.survey.topics_label", &texts.SurveyTopicsLabel},
+		{"site.miniapp.survey.rating_label", &texts.SurveyRatingLabel},
+		{"site.miniapp.survey.comment_label", &texts.SurveyCommentLabel},
+		{"site.miniapp.survey.submit", &texts.SurveySubmit},
+		{"site.miniapp.survey.sending", &texts.SurveySending},
+		{"site.miniapp.survey.validation_topics", &texts.SurveyValidationTopics},
+		{"site.miniapp.survey.validation_rating", &texts.SurveyValidationRating},
+		{"site.miniapp.survey.summary_title", &texts.SurveySummaryTitle},
+		{"site.miniapp.survey.summary_topics", &texts.SurveySummaryTopics},
+		{"site.miniapp.survey.summary_locked", &texts.SurveySummaryLocked},
 	}
 	for _, field := range fields {
 		value, err := s.text(ctx, field.key, nil)

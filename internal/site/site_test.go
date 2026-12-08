@@ -554,7 +554,7 @@ func TestMiniAppMeRequiresValidInitData(t *testing.T) {
 	assert.NotContains(t, expired.Body.String(), "Тест")
 }
 
-func TestMiniAppMeReturnsMemberStateWithoutPersonalData(t *testing.T) {
+func TestMiniAppMeReturnsMemberStateWithEmptyPersonalBlocks(t *testing.T) {
 	ctx := context.Background()
 	checker := &fakeMembership{states: map[int64]map[int64]telegram.MemberState{
 		-100: {42: telegram.MemberStateMember},
@@ -572,7 +572,8 @@ func TestMiniAppMeReturnsMemberStateWithoutPersonalData(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
 	assert.Equal(t, "member", payload.Status)
-	assert.False(t, payload.PersonalDataAvailable)
+	// С этапа 8 подтверждённый участник получает личные блоки; без данных они пусты.
+	assert.True(t, payload.PersonalDataAvailable)
 	assert.NotContains(t, rec.Body.String(), "42")
 	assert.NotContains(t, rec.Body.String(), "tester")
 	assert.NotContains(t, rec.Body.String(), "auth_date")

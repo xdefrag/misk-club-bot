@@ -95,9 +95,12 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/app/archive", s.appArchive)
 		r.Get("/app/meetings/{slug}", s.appMeeting)
 		r.Get("/app/me", s.appMe)
+		r.Get("/app/survey/{id}", s.appSurvey)
 		r.Group(func(r chi.Router) {
 			r.Use(noStore)
 			r.Get("/api/miniapp/me", s.miniAppMe)
+			r.Get("/api/miniapp/survey/{id}", s.miniAppSurvey)
+			r.Post("/api/miniapp/survey/{id}", s.miniAppSurveySubmit)
 		})
 	})
 	r.NotFound(s.notFound)

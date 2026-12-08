@@ -40,18 +40,16 @@ const (
 type miniAppMeResponse struct {
 	Status                miniAppMemberStatus `json:"status"`
 	PersonalDataAvailable bool                `json:"personal_data_available"`
+	RSVP                  *miniAppRSVPState   `json:"rsvp,omitempty"`
+	Survey                *miniAppSurveyState `json:"survey,omitempty"`
 }
 
-// miniAppMe отдаёт только состояние текущего пользователя после проверки
-// подписи initData и актуального членства в чате или канале.
-func (s *Server) miniAppMe(w http.ResponseWriter, r *http.Request) {
+// verifiedMiniAppUser проверяет подпись initData и сохраняет профиль.
+func (s *Server) verifiedMiniAppUser(r *http.Request) (VerifiedTelegramUser, error) {
 	user, err := s.miniapp.Verifier.Verify(r.Header.Get("X-Telegram-Init-Data"))
 	if err != nil {
-		logx.Error(r.Context(), "mini_app.auth_failed", "reason", err.Error())
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
-		return
+		return VerifiedTelegramUser{}, err
 	}
-
 	if err := s.store.SaveUser(r.Context(), store.ClubUser{
 		TGID:      user.ID,
 		Username:  user.Username,
@@ -59,8 +57,18 @@ func (s *Server) miniAppMe(w http.ResponseWriter, r *http.Request) {
 		LastName:  user.LastName,
 		SeenAt:    time.Now().Unix(),
 	}); err != nil {
-		logx.Fail(r.Context(), s.store, "database.request_failed", err, "operation", "save_user")
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		return VerifiedTelegramUser{}, err
+	}
+	return user, nil
+}
+
+// miniAppMe отдаёт только состояние текущего пользователя после проверки
+// подписи initData и актуального членства в чате или канале.
+func (s *Server) miniAppMe(w http.ResponseWriter, r *http.Request) {
+	user, err := s.verifiedMiniAppUser(r)
+	if err != nil {
+		logx.Error(r.Context(), "mini_app.auth_failed", "reason", err.Error())
+		s.writeMiniAppAuthError(w, r, err)
 		return
 	}
 
@@ -69,10 +77,24 @@ func (s *Server) miniAppMe(w http.ResponseWriter, r *http.Request) {
 	if status == miniAppUnavailable {
 		code = http.StatusServiceUnavailable
 	}
-	writeJSON(w, code, miniAppMeResponse{
+	response := miniAppMeResponse{
 		Status:                status,
-		PersonalDataAvailable: false,
-	})
+		PersonalDataAvailable: status == miniAppMember,
+	}
+	if status == miniAppMember {
+		response.RSVP, response.Survey = s.memberPersonalData(r.Context(), user.ID)
+	}
+	writeJSON(w, code, response)
+}
+
+// writeMiniAppAuthError различает ошибку подписи/профиля и сбой базы.
+func (s *Server) writeMiniAppAuthError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, ErrInitDataMissing) || errors.Is(err, ErrInitDataInvalid) || errors.Is(err, ErrInitDataExpired) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	logx.Fail(r.Context(), s.store, "database.request_failed", err, "operation", "save_user")
+	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 }
 
 // miniAppMember проверяет членство в каждом настроенном ресурсе. Ошибка одного

@@ -122,12 +122,76 @@
 <p class="app-member__status">{{.MemberText}}</p>
 <section class="app-card">
 <h2 class="app-card__heading">{{.RsvpTitle}}</h2>
-<p class="app-muted">{{.RsvpEmpty}}</p>
+<p class="app-muted" data-rsvp-empty>{{.RsvpEmpty}}</p>
+<div data-rsvp hidden>
+<p class="app-muted" data-rsvp-meeting></p>
+<p data-rsvp-state></p>
+<div hidden>
+<span data-rsvp-state-label="yes">{{.RsvpStateYes}}</span>
+<span data-rsvp-state-label="no">{{.RsvpStateNo}}</span>
+<span data-rsvp-state-label="none">{{.RsvpStateNone}}</span>
+<span data-rsvp-state-label="withdrawn">{{.RsvpStateWithdrawn}}</span>
+<span data-rsvp-state-label="removed_by_admin">{{.RsvpStateRemoved}}</span>
+</div>
+</div>
 </section>
 <section class="app-card">
 <h2 class="app-card__heading">{{.ResultsTitle}}</h2>
-<p class="app-muted">{{.ResultsEmpty}}</p>
+<p class="app-muted" data-survey-empty>{{.ResultsEmpty}}</p>
+<div data-survey hidden>
+<p class="app-muted" data-survey-open hidden>{{.SurveyOpen}}</p>
+<p><a class="app-link" data-survey-link href="#" hidden>{{.SurveyLink}}</a></p>
+<p class="app-muted" data-summary-available hidden>{{.SummaryAvailable}}</p>
+<p class="app-muted" data-summary-locked hidden>{{.SummaryLocked}}</p>
+<div data-summary-block hidden>
+<h3 class="app-card__subheading">{{.SurveySummaryTopics}}</h3>
+<ul class="app-topics" data-summary-topics></ul>
+<p data-summary-rating></p>
+</div>
+</div>
 </section>
 </section>
+</div>
+{{template "app_nav" .}}{{end}}
+
+{{define "app_survey"}}{{template "app_head" .}}
+<div class="app-survey" data-miniapp-survey data-survey-id="{{.SurveyID}}">
+<h1 class="app-heading">{{.SurveyHeading}}</h1>
+<p class="app-muted" data-survey-status="checking">{{.SurveyChecking}}</p>
+<section class="app-card" data-survey-status="telegram" hidden>
+<p>{{.SurveyTelegram}}</p>
+{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
+</section>
+<section class="app-card" data-survey-status="expired" hidden><p>{{.SurveyExpired}}</p></section>
+<section class="app-card" data-survey-status="member-required" hidden><p>{{.SurveyMemberRequired}}</p></section>
+<section class="app-card" data-survey-status="closed" hidden><p>{{.SurveyClosed}}</p></section>
+<section class="app-card" data-survey-status="accepted" hidden><p>{{.SurveyAccepted}}</p></section>
+<section class="app-card" data-survey-status="error" hidden><p>{{.SurveyError}}</p></section>
+<form class="app-survey__form" data-survey-form hidden>
+<fieldset class="app-survey__fieldset">
+<legend class="app-card__heading">{{.SurveyTopicsLabel}}</legend>
+<div data-survey-topics></div>
+</fieldset>
+<label class="app-survey__label" for="survey-rating">{{.SurveyRatingLabel}}</label>
+<select class="app-survey__select" id="survey-rating" data-survey-rating>
+<option value="">—</option>
+<option value="1">1</option><option value="2">2</option><option value="3">3</option>
+<option value="4">4</option><option value="5">5</option><option value="6">6</option>
+<option value="7">7</option><option value="8">8</option><option value="9">9</option>
+<option value="10">10</option>
+</select>
+<label class="app-survey__label" for="survey-comment">{{.SurveyCommentLabel}}</label>
+<textarea class="app-survey__textarea" id="survey-comment" data-survey-comment rows="5"></textarea>
+<p class="app-survey__validation" data-survey-validation="topics" hidden>{{.SurveyValidationTopics}}</p>
+<p class="app-survey__validation" data-survey-validation="rating" hidden>{{.SurveyValidationRating}}</p>
+<button class="app-button" type="submit" data-survey-submit data-sending-text="{{.SurveySending}}">{{.SurveySubmit}}</button>
+</form>
+<section class="app-card" data-survey-summary hidden>
+<h2 class="app-card__heading">{{.SurveySummaryTitle}}</h2>
+<h3 class="app-card__subheading">{{.SurveySummaryTopics}}</h3>
+<ul class="app-topics" data-survey-summary-topics></ul>
+<p data-survey-summary-rating></p>
+</section>
+<p class="app-muted" data-survey-summary-locked hidden>{{.SurveySummaryLocked}}</p>
 </div>
 {{template "app_nav" .}}{{end}}
