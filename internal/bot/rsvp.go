@@ -24,6 +24,8 @@ const (
 	// rsvpPollYes и rsvpPollNo — фиксированные индексы вариантов Telegram.
 	rsvpPollYes = 0
 	rsvpPollNo  = 1
+	// stopPollRetrySeconds — пауза перед безопасным повтором остановки опроса.
+	stopPollRetrySeconds = int64(60)
 )
 
 // handlePoll фиксирует обновление опроса в журнале; состояние раунда меняет
@@ -125,7 +127,14 @@ func (s *Service) scheduleRSVPForMeeting(ctx context.Context, m store.Meeting, w
 	}
 	if latest, err := s.store.LatestRSVPRound(ctx, m.ID); err == nil {
 		if latest.State == "scheduled" || latest.State == "open" {
-			return latest, false, nil
+			if latest.StartsAt == m.StartsAt {
+				return latest, false, nil
+			}
+			// Окно сбоя между изменением встречи и пересчётом: старый
+			// раунд должен быть остановлен, а не продолжать действовать.
+			if err := s.stopRSVPForMeeting(ctx, m.ID, "rescheduled", who); err != nil {
+				return store.RSVPRound{}, false, err
+			}
 		}
 	} else if !store.ErrNoRows(err) {
 		return store.RSVPRound{}, false, err
@@ -195,7 +204,13 @@ func (s *Service) stopTelegramPoll(ctx context.Context, round store.RSVPRound, r
 	}
 	err := s.tg.StopPoll(ctx, round.ChatID, round.MessageID)
 	if err != nil {
-		s.notifyFailure(ctx, "rsvp.stop_poll", err, 1, "round_stopped_poll_error", "round_id", round.ID, "reason", reason)
+		errID := s.notifyFailure(ctx, "rsvp.stop_poll", err, 1, "stop_poll_retry", "round_id", round.ID, "reason", reason)
+		now := s.now().Unix()
+		requeued, requeueErr := s.store.RequeueRoundAction(ctx, round.ID, "rsvp_close", now+stopPollRetrySeconds, errID, now)
+		if requeueErr != nil || !requeued {
+			logx.Fail(ctx, s.store, "rsvp.requeue_stop_poll_failed", fmt.Errorf("requeue stop poll: %w", requeueErr),
+				"round_id", round.ID, "attempts", 1, "recovery_state", "manual_review")
+		}
 		return
 	}
 	logx.From(ctx).Info("rsvp.poll_stopped", "round_id", round.ID, "reason", reason)
@@ -256,6 +271,25 @@ func formatAttrs(attrs []any) string {
 	return strings.Join(parts, ", ")
 }
 
+// rsvpCorrectionStarted не разрешает административную коррекцию до начала встречи.
+func (s *Service) rsvpCorrectionStarted(ctx context.Context, chatID, meetingID int64) bool {
+	meeting, err := s.store.Meeting(ctx, meetingID)
+	if err != nil {
+		if store.ErrNoRows(err) {
+			s.sendKey(ctx, chatID, "bot.rsvp.not_found", nil, telegram.Markup{})
+			return false
+		}
+		s.failDB(ctx, "meeting", err)
+		s.sendCommonError(ctx, chatID)
+		return false
+	}
+	if s.now().Unix() < meeting.StartsAt {
+		s.sendKey(ctx, chatID, "bot.rsvp.too_early", nil, telegram.Markup{})
+		return false
+	}
+	return true
+}
+
 // sendRSVPList показывает актуальные отметки «Буду» встречи.
 func (s *Service) sendRSVPList(ctx context.Context, chatID, meetingID int64) error {
 	round, err := s.store.LatestRSVPRound(ctx, meetingID)
@@ -269,6 +303,9 @@ func (s *Service) sendRSVPList(ctx context.Context, chatID, meetingID int64) err
 	}
 	if round.State != "open" && round.State != "closed" {
 		s.sendKey(ctx, chatID, "bot.rsvp.not_found", nil, telegram.Markup{})
+		return nil
+	}
+	if !s.rsvpCorrectionStarted(ctx, chatID, meetingID) {
 		return nil
 	}
 	marks, err := s.store.AttendanceMarkList(ctx, round.ID, "yes")
@@ -320,6 +357,18 @@ func (s *Service) sendRSVPList(ctx context.Context, chatID, meetingID int64) err
 
 // confirmRemoveRSVPMark показывает подтверждение снятия отметки.
 func (s *Service) confirmRemoveRSVPMark(ctx context.Context, chatID, roundID, userID int64) error {
+	round, err := s.store.RSVPRound(ctx, roundID)
+	if err != nil {
+		if store.ErrNoRows(err) {
+			s.sendKey(ctx, chatID, "bot.rsvp.not_found", nil, telegram.Markup{})
+			return nil
+		}
+		s.failDB(ctx, "rsvp_round", err)
+		return err
+	}
+	if !s.rsvpCorrectionStarted(ctx, chatID, round.MeetingID) {
+		return nil
+	}
 	marks, err := s.store.AttendanceMarkList(ctx, roundID, "yes")
 	if err != nil {
 		s.failDB(ctx, "attendance_marks", err)
@@ -339,11 +388,6 @@ func (s *Service) confirmRemoveRSVPMark(ctx context.Context, chatID, roundID, us
 	heading, ok := s.render(ctx, "bot.rsvp.confirm", map[string]any{"Name": name})
 	if !ok {
 		return nil
-	}
-	round, err := s.store.RSVPRound(ctx, roundID)
-	if err != nil {
-		s.failDB(ctx, "rsvp_round", err)
-		return err
 	}
 	yes, ok := s.button(ctx, "bot.btn.yes")
 	if !ok {
@@ -377,6 +421,9 @@ func (s *Service) removeRSVPMark(ctx context.Context, user models.User, roundID,
 			return nil
 		case errors.Is(err, store.ErrRSVPRoundClosed):
 			s.sendKey(ctx, user.ID, "bot.rsvp.remove_denied", nil, telegram.Markup{})
+			return nil
+		case errors.Is(err, store.ErrRSVPTooEarly):
+			s.sendKey(ctx, user.ID, "bot.rsvp.too_early", nil, telegram.Markup{})
 			return nil
 		default:
 			s.failDB(ctx, "admin_remove_mark", err)

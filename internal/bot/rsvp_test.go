@@ -256,6 +256,29 @@ func TestClosePollErrorStillClosesRoundAndNotifies(t *testing.T) {
 	errorsList, err := st.ErrorEntries(context.Background(), 10)
 	require.NoError(t, err)
 	assert.Contains(t, errorOperations(errorsList), "rsvp.close_poll")
+	for _, entry := range errorsList {
+		if entry.Operation != "rsvp.close_poll" {
+			continue
+		}
+		var details map[string]any
+		require.NoError(t, json.Unmarshal([]byte(entry.Context), &details))
+		assert.Equal(t, float64(1), details["attempts"])
+		assert.Equal(t, "stop_poll_retry", details["recovery_state"])
+	}
+
+	// Неуспешная остановка возвращается в очередь и повторяется безопасно.
+	now = time.Unix(now.Unix()+61, 0)
+	due, err := st.DueScheduledActions(context.Background(), now.Unix(), 10)
+	require.NoError(t, err)
+	require.Len(t, due, 1)
+	assert.Equal(t, "rsvp_close", due[0].Kind)
+
+	fake.stopErr = nil
+	service.RunDueActions(context.Background())
+	due, err = st.DueScheduledActions(context.Background(), now.Unix()+61, 10)
+	require.NoError(t, err)
+	assert.Empty(t, due)
+	require.NotEmpty(t, fake.stopped)
 }
 
 func TestPollAnswersPersistChangeWithdrawAndIgnoreInvalid(t *testing.T) {
@@ -333,7 +356,28 @@ func TestPollAnswersPersistChangeWithdrawAndIgnoreInvalid(t *testing.T) {
 	assert.Equal(t, "withdrawn", mark.State)
 }
 
-func TestAdminCanRemoveOnlyYesAndLateUpdateDoesNotRestore(t *testing.T) {
+func TestAdminCannotRemoveBeforeMeeting(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(40*time.Hour))
+	now = now.Add(5 * time.Hour)
+	service.RunDueActions(ctx)
+	round, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+	vote := pollAnswerUpdate(fake, 42, round.PollID, []int{0})
+	service.HandleUpdate(ctx, vote)
+
+	fake.callback(service, 100, fmt.Sprintf("rsvp:rmyes:%d:42", round.ID))
+	assert.Contains(t, fake.lastText().text, "только после начала встречи")
+	mark, err := st.RSVPMark(ctx, round.ID, 42)
+	require.NoError(t, err)
+	assert.Equal(t, "yes", mark.State)
+}
+
+func TestAdminCanRemoveOnlyYesAfterMeetingAndLateUpdateDoesNotRestore(t *testing.T) {
 	st, fake, service := newService(t)
 	ctx := context.Background()
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
@@ -347,6 +391,17 @@ func TestAdminCanRemoveOnlyYesAndLateUpdateDoesNotRestore(t *testing.T) {
 
 	yes := pollAnswerUpdate(fake, 42, round.PollID, []int{0})
 	service.HandleUpdate(ctx, yes)
+	no := pollAnswerUpdate(fake, 43, round.PollID, []int{1})
+	service.HandleUpdate(ctx, no)
+
+	// Коррекция доступна только после начала встречи.
+	now = time.Unix(round.DeadlineAt, 0)
+	service.RunDueActions(ctx)
+	stored, err := st.RSVPRound(ctx, round.ID)
+	require.NoError(t, err)
+	require.Equal(t, "closed", stored.State)
+	now = time.Unix(meeting.StartsAt+3600, 0)
+
 	fake.callback(service, 100, fmt.Sprintf("rsvp:list:%d", meeting.ID))
 	require.Contains(t, fake.lastText().text, "Отметки «Буду»")
 
@@ -367,9 +422,8 @@ func TestAdminCanRemoveOnlyYesAndLateUpdateDoesNotRestore(t *testing.T) {
 	assert.Equal(t, "removed_by_admin", mark.State)
 
 	// Нельзя снять отметку «Не буду».
-	no := pollAnswerUpdate(fake, 43, round.PollID, []int{1})
-	service.HandleUpdate(ctx, no)
 	fake.callback(service, 100, fmt.Sprintf("rsvp:rmyes:%d:43", round.ID))
+	assert.Contains(t, fake.lastText().text, "только актуальную отметку")
 	mark, err = st.RSVPMark(ctx, round.ID, 43)
 	require.NoError(t, err)
 	assert.Equal(t, "no", mark.State)
@@ -559,6 +613,19 @@ func TestLaunchSurveyRequiresTopicsAndAdmin(t *testing.T) {
 	assert.Empty(t, fake.urlTexts)
 }
 
+func runSchedulerUntil(t *testing.T, service *botpkg.Service, check func() bool) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		service.RunScheduler(ctx)
+	}()
+	require.Eventually(t, check, 2*time.Second, 10*time.Millisecond)
+	cancel()
+	<-done
+}
+
 func TestSchedulerBackfillsRoundForExistingMeetingOnce(t *testing.T) {
 	st, _, service := newService(t)
 	ctx := context.Background()
@@ -590,6 +657,105 @@ func TestSchedulerBackfillsRoundForExistingMeetingOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, rounds, 1)
 	assert.Equal(t, "rsvp_publish", rounds[0].Kind)
+}
+
+func TestSchedulerReconcilesRescheduledRoundAfterFailure(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(40*time.Hour))
+	oldRound, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+	require.Equal(t, "scheduled", oldRound.State)
+
+	// Имитируем сбой между UpdateMeeting и пересчётом RSVP.
+	newStart := now.Add(48 * time.Hour)
+	require.NoError(t, st.UpdateMeeting(ctx, meeting.ID, map[string]any{
+		"starts_at":  newStart.Unix(),
+		"local_date": newStart.Format("2006-01-02"),
+		"local_time": newStart.Format("15:04"),
+	}, store.AuditEntry{Action: "meeting.datetime_changed"}))
+
+	runSchedulerUntil(t, service, func() bool {
+		latest, err := st.LatestRSVPRound(ctx, meeting.ID)
+		return err == nil && latest.ID != oldRound.ID && latest.StartsAt == newStart.Unix()
+	})
+
+	stopped, err := st.RSVPRound(ctx, oldRound.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "stopped", stopped.State)
+	assert.Equal(t, "rescheduled", stopped.EndReason)
+
+	latest, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+	assert.NotEqual(t, oldRound.ID, latest.ID)
+	assert.Equal(t, "scheduled", latest.State)
+	assert.Equal(t, newStart.Unix(), latest.StartsAt)
+
+	due, err := st.DueScheduledActions(ctx, now.Unix()+int64((36*time.Hour).Seconds()), 10)
+	require.NoError(t, err)
+	for _, action := range due {
+		assert.NotEqual(t, oldRound.ID, action.RoundID.Int64)
+	}
+}
+
+func TestSchedulerReconcilesCancelledMeetingAfterFailure(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(40*time.Hour))
+	round, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+
+	// Имитируем сбой между сменой статуса встречи и остановкой раунда.
+	require.NoError(t, st.UpdateMeeting(ctx, meeting.ID, map[string]any{"status": "cancelled"}, store.AuditEntry{Action: "meeting.cancelled"}))
+
+	runSchedulerUntil(t, service, func() bool {
+		stored, err := st.RSVPRound(ctx, round.ID)
+		return err == nil && stored.State == "stopped"
+	})
+
+	stored, err := st.RSVPRound(ctx, round.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "cancelled", stored.EndReason)
+
+	due, err := st.DueScheduledActions(ctx, now.Unix()+24*60*60, 10)
+	require.NoError(t, err)
+	assert.Empty(t, due)
+}
+
+func TestCancelledMeetingRetriesPollStop(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(40*time.Hour))
+	now = now.Add(5 * time.Hour)
+	service.RunDueActions(ctx)
+	round, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+	require.Equal(t, "open", round.State)
+
+	fake.stopErr = errors.New("stop failed")
+	require.NoError(t, st.UpdateMeeting(ctx, meeting.ID, map[string]any{"status": "cancelled"}, store.AuditEntry{Action: "meeting.cancelled"}))
+	runSchedulerUntil(t, service, func() bool {
+		stored, err := st.RSVPRound(ctx, round.ID)
+		return err == nil && stored.State == "stopped"
+	})
+
+	fake.stopErr = nil
+	now = now.Add(61 * time.Second)
+	service.RunDueActions(ctx)
+	assert.NotEmpty(t, fake.stopped)
+
+	due, err := st.DueScheduledActions(ctx, now.Unix()+61, 10)
+	require.NoError(t, err)
+	assert.Empty(t, due)
 }
 
 func TestRecalcStopsOldRoundAndCreatesNew(t *testing.T) {

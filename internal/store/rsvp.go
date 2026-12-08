@@ -13,6 +13,8 @@ var (
 	ErrRSVPRoundClosed = errors.New("store: rsvp round is closed")
 	// ErrRSVPNotYes — снять можно только актуальную отметку «Буду».
 	ErrRSVPNotYes = errors.New("store: attendance mark is not yes")
+	// ErrRSVPTooEarly — снимать отметку можно только после начала встречи.
+	ErrRSVPTooEarly = errors.New("store: attendance correction is allowed only after the meeting starts")
 )
 
 // CreateRSVPRound сохраняет раунд и два отложенных действия одной транзакцией.
@@ -277,6 +279,15 @@ func (s *Store) AdminRemoveMark(ctx context.Context, roundID, userID int64, now 
 	if round.State != "open" && round.State != "closed" {
 		return false, ErrRSVPRoundClosed
 	}
+	var meeting Meeting
+	if err := getSelect(ctx, tx, &meeting, squirrel.Select(meetingColumns...).
+		From("meeting").
+		Where(squirrel.Eq{"id": round.MeetingID})); err != nil {
+		return false, err
+	}
+	if now < meeting.StartsAt {
+		return false, ErrRSVPTooEarly
+	}
 
 	var mark AttendanceMark
 	if err := getSelect(ctx, tx, &mark, squirrel.Select(attendanceMarkColumns...).
@@ -412,6 +423,42 @@ func (s *Store) FinishScheduledAction(ctx context.Context, id int64, state strin
 		"error_id":   nullInt(errorID),
 		"updated_at": now,
 	})
+}
+
+// RequeueScheduledAction возвращает действие в очередь с новым временем запуска.
+// Используется для безопасного повтора идемпотентной остановки опроса.
+func (s *Store) RequeueScheduledAction(ctx context.Context, id int64, runAt, errorID, now int64) error {
+	return updateRow(ctx, s.db, "scheduled_action", id, map[string]any{
+		"state":      "scheduled",
+		"run_at":     runAt,
+		"error_id":   nullInt(errorID),
+		"updated_at": now,
+	})
+}
+
+// RequeueRoundAction возвращает в очередь действие раунда заданного типа.
+func (s *Store) RequeueRoundAction(ctx context.Context, roundID int64, kind string, runAt, errorID, now int64) (bool, error) {
+	query, args, err := squirrel.Update("scheduled_action").
+		Set("state", "scheduled").
+		Set("run_at", runAt).
+		Set("error_id", nullInt(errorID)).
+		Set("updated_at", now).
+		Where(squirrel.Eq{"round_id": roundID, "kind": kind}).
+		PlaceholderFormat(squirrel.Question).
+		ToSql()
+	if err != nil {
+		return false, err
+	}
+	//nolint:forbidigo // The requeue targets a non-id key and needs squirrel assignments.
+	res, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return false, err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return affected > 0, nil
 }
 
 // InterruptedActions возвращает действия, оставшиеся в running после остановки
@@ -553,6 +600,16 @@ func (s *Store) StopActiveRounds(ctx context.Context, meetingID int64, reason st
 		return nil, err
 	}
 	return rounds, nil
+}
+
+// ActiveRSVPRounds возвращает все запланированные и открытые раунды.
+func (s *Store) ActiveRSVPRounds(ctx context.Context) ([]RSVPRound, error) {
+	var list []RSVPRound
+	err := selectSelect(ctx, s.db, &list, squirrel.Select(rsvpRoundColumns...).
+		From("rsvp_round").
+		Where(squirrel.Eq{"state": []string{"scheduled", "open"}}).
+		OrderBy("id"))
+	return list, err
 }
 
 // LatestValidRSVPRound возвращает последний незавершённый административно

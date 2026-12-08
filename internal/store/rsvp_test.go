@@ -148,23 +148,31 @@ func TestAdminRemovalIsTerminal(t *testing.T) {
 	_, err := st.ApplyPollAnswer(ctx, round.ID, 42, "yes", "Анна", 2001, now+1, store.AuditEntry{})
 	require.NoError(t, err)
 
-	changed, err := st.AdminRemoveMark(ctx, round.ID, 42, now+2, store.AuditEntry{
+	_, err = st.AdminRemoveMark(ctx, round.ID, 42, now+2, store.AuditEntry{
+		ActorType: "admin", ActorTGID: 100, ActorName: "Админ",
+	})
+	assert.ErrorIs(t, err, store.ErrRSVPTooEarly)
+	mark, err := st.RSVPMark(ctx, round.ID, 42)
+	require.NoError(t, err)
+	assert.Equal(t, "yes", mark.State)
+
+	correctionAt := m.StartsAt + 60
+	changed, err := st.AdminRemoveMark(ctx, round.ID, 42, correctionAt, store.AuditEntry{
 		ActorType: "admin", ActorTGID: 100, ActorName: "Админ",
 	})
 	require.NoError(t, err)
 	assert.True(t, changed)
-	mark, err := st.RSVPMark(ctx, round.ID, 42)
-	require.NoError(t, err)
-	assert.Equal(t, "removed_by_admin", mark.State)
-
-	changed, err = st.ApplyPollAnswer(ctx, round.ID, 42, "yes", "Анна", 2002, now+3, store.AuditEntry{})
-	require.NoError(t, err)
-	assert.False(t, changed)
 	mark, err = st.RSVPMark(ctx, round.ID, 42)
 	require.NoError(t, err)
 	assert.Equal(t, "removed_by_admin", mark.State)
 
-	_, err = st.AdminRemoveMark(ctx, round.ID, 99, now+4, store.AuditEntry{ActorTGID: 100})
+	_, err = st.ApplyPollAnswer(ctx, round.ID, 42, "yes", "Анна", 2002, correctionAt+1, store.AuditEntry{})
+	assert.ErrorIs(t, err, store.ErrRSVPRoundClosed)
+	mark, err = st.RSVPMark(ctx, round.ID, 42)
+	require.NoError(t, err)
+	assert.Equal(t, "removed_by_admin", mark.State)
+
+	_, err = st.AdminRemoveMark(ctx, round.ID, 99, correctionAt+2, store.AuditEntry{ActorTGID: 100})
 	assert.ErrorIs(t, err, store.ErrRSVPNotYes)
 }
 

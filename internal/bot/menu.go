@@ -92,7 +92,7 @@ func (s *Service) meetingMenu(ctx context.Context, chatID, meetingID int64) bool
 
 	hasRSVP := false
 	if round, err := s.store.LatestRSVPRound(ctx, meetingID); err == nil {
-		hasRSVP = round.State == "open" || round.State == "closed"
+		hasRSVP = (round.State == "open" || round.State == "closed") && s.now().Unix() >= m.StartsAt
 	} else if !store.ErrNoRows(err) {
 		s.failDB(ctx, "latest_rsvp_round", err)
 	}

@@ -21,6 +21,7 @@ const (
 // RunScheduler запускает фоновую обработку отложенных действий и переживает
 // перезапуск: прерванные отправки не повторяются автоматически.
 func (s *Service) RunScheduler(ctx context.Context) {
+	s.reconcileRSVPRounds(ctx)
 	s.ensureUpcomingRounds(ctx)
 	s.recoverInterruptedActions(ctx)
 	s.RunDueActions(ctx)
@@ -32,8 +33,47 @@ func (s *Service) RunScheduler(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			s.reconcileRSVPRounds(ctx)
+			s.ensureUpcomingRounds(ctx)
 			s.RunDueActions(ctx)
 		}
+	}
+}
+
+// reconcileRSVPRounds останавливает раунды отменённых встреч и раунды,
+// расписание которых разошлось с встречей после сбоя между операциями.
+func (s *Service) reconcileRSVPRounds(ctx context.Context) {
+	rounds, err := s.store.ActiveRSVPRounds(ctx)
+	if err != nil {
+		logx.Fail(ctx, s.store, "rsvp.reconcile_rounds_failed", err, "attempts", 0, "recovery_state", "next_tick")
+		return
+	}
+	for _, round := range rounds {
+		meeting, err := s.store.Meeting(ctx, round.MeetingID)
+		if err != nil {
+			logx.Fail(ctx, s.store, "rsvp.reconcile_meeting_failed", err, "round_id", round.ID, "attempts", 0, "recovery_state", "next_tick")
+			continue
+		}
+		reason := ""
+		switch {
+		case meeting.Status == "cancelled":
+			reason = "cancelled"
+		case meeting.StartsAt != round.StartsAt:
+			reason = "rescheduled"
+		}
+		if reason == "" {
+			continue
+		}
+		s.telegramGate.Lock()
+		stopErr := s.stopRSVPForMeeting(ctx, meeting.ID, reason, actor{Name: "system"})
+		s.telegramGate.Unlock()
+		if stopErr != nil {
+			s.telegramGate.Lock()
+			s.notifyFailure(ctx, "rsvp.reconcile_stop_round", stopErr, 0, "scheduler_error", "meeting_id", meeting.ID, "round_id", round.ID)
+			s.telegramGate.Unlock()
+			continue
+		}
+		logx.From(ctx).Info("rsvp.round_reconciled", "meeting_id", meeting.ID, "round_id", round.ID, "reason", reason)
 	}
 }
 
@@ -46,7 +86,9 @@ func (s *Service) ensureUpcomingRounds(ctx context.Context) {
 		return
 	}
 	for _, meeting := range meetings {
+		s.telegramGate.Lock()
 		round, created, err := s.scheduleRSVPForMeeting(ctx, meeting, actor{Name: "system"})
+		s.telegramGate.Unlock()
 		if err != nil {
 			s.telegramGate.Lock()
 			s.notifyFailure(ctx, "rsvp.schedule_round", err, 0, "scheduler_error", "meeting_id", meeting.ID)
@@ -195,7 +237,9 @@ func (s *Service) runPublishAction(ctx context.Context, action store.ScheduledAc
 	}
 	audit := s.systemAudit("rsvp.poll_published", round.ID)
 	audit.Details = `{"poll_saved":true}`
-	_ = s.store.RecordAudit(ctx, audit)
+	if auditErr := s.store.RecordAudit(ctx, audit); auditErr != nil {
+		s.notifyFailure(ctx, "rsvp.audit_published", auditErr, action.Attempts+1, "poll_open_audit_error", "round_id", round.ID, "action_id", action.ID)
+	}
 	logx.From(ctx).Info("rsvp.poll_published", "round_id", round.ID, "message_id", sent.ID)
 
 	if err := s.tg.PinChatMessage(ctx, s.clubChatID, sent.ID); err != nil {
@@ -218,19 +262,26 @@ func (s *Service) runCloseAction(ctx context.Context, action store.ScheduledActi
 		return err
 	}
 	switch round.State {
-	case "closed":
-		return s.store.FinishScheduledAction(ctx, action.ID, "done", 0, now)
+	case "closed", "stopped":
 	case "open":
 	default:
 		return s.store.FinishScheduledAction(ctx, action.ID, "cancelled", 0, now)
 	}
 	if round.ChatID != 0 && round.MessageID != 0 {
 		if err := s.tg.StopPoll(ctx, round.ChatID, round.MessageID); err != nil && !telegramPollClosed(err) {
-			s.notifyFailure(ctx, "rsvp.close_poll", err, action.Attempts+1, "round_closed_poll_error", "round_id", round.ID, "action_id", action.ID)
+			errID := s.notifyFailure(ctx, "rsvp.close_poll", err, action.Attempts+1, "stop_poll_retry", "round_id", round.ID, "action_id", action.ID)
+			if round.State == "open" {
+				if _, closeErr := s.store.CloseRound(ctx, round.ID, "deadline", now, s.systemAudit("rsvp.round_closed", round.ID)); closeErr != nil {
+					return closeErr
+				}
+			}
+			return s.store.RequeueScheduledAction(ctx, action.ID, now+stopPollRetrySeconds, errID, now)
 		}
 	}
-	if _, err := s.store.CloseRound(ctx, round.ID, "deadline", now, s.systemAudit("rsvp.round_closed", round.ID)); err != nil {
-		return err
+	if round.State == "open" {
+		if _, err := s.store.CloseRound(ctx, round.ID, "deadline", now, s.systemAudit("rsvp.round_closed", round.ID)); err != nil {
+			return err
+		}
 	}
 	if err := s.store.FinishScheduledAction(ctx, action.ID, "done", 0, now); err != nil {
 		return err
