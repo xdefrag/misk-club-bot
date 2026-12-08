@@ -3,6 +3,7 @@ package bot_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -214,6 +215,15 @@ func TestPollSendErrorNeedsAttentionWithoutRetry(t *testing.T) {
 	errorsList, err := st.ErrorEntries(context.Background(), 10)
 	require.NoError(t, err)
 	assert.Contains(t, errorOperations(errorsList), "rsvp.publish_poll")
+	for _, entry := range errorsList {
+		if entry.Operation != "rsvp.publish_poll" {
+			continue
+		}
+		var details map[string]any
+		require.NoError(t, json.Unmarshal([]byte(entry.Context), &details))
+		assert.Equal(t, float64(1), details["attempts"])
+		assert.Equal(t, "manual_review", details["recovery_state"])
+	}
 }
 
 func errorOperations(entries []store.ErrorEntry) map[string]bool {
@@ -363,6 +373,47 @@ func TestAdminCanRemoveOnlyYesAndLateUpdateDoesNotRestore(t *testing.T) {
 	mark, err = st.RSVPMark(ctx, round.ID, 43)
 	require.NoError(t, err)
 	assert.Equal(t, "no", mark.State)
+}
+
+func TestAdminRemovesAttendanceAfterMeetingFromSurveyMenu(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(40*time.Hour))
+	now = now.Add(5 * time.Hour)
+	service.RunDueActions(ctx)
+	round, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+
+	vote := pollAnswerUpdate(fake, 42, round.PollID, []int{0})
+	service.HandleUpdate(ctx, vote)
+
+	// Закрываем раунд по дедлайну и переходим к моменту после встречи.
+	now = time.Unix(round.DeadlineAt, 0)
+	service.RunDueActions(ctx)
+	stored, err := st.RSVPRound(ctx, round.ID)
+	require.NoError(t, err)
+	require.Equal(t, "closed", stored.State)
+	now = time.Unix(meeting.StartsAt+3600, 0)
+
+	fake.send(service, 100, "Опросы")
+	last := fake.lastText()
+	require.NotNil(t, last.markup.Inline)
+	var callbacks []string
+	for _, row := range last.markup.Inline.Rows {
+		for _, button := range row {
+			callbacks = append(callbacks, button.Data)
+		}
+	}
+	assert.Contains(t, callbacks, fmt.Sprintf("rsvp:list:%d", meeting.ID))
+
+	fake.callback(service, 100, fmt.Sprintf("rsvp:rmyes:%d:42", round.ID))
+	mark, err := st.RSVPMark(ctx, round.ID, 42)
+	require.NoError(t, err)
+	assert.Equal(t, "removed_by_admin", mark.State)
+	assert.Contains(t, fake.lastText().text, "Актуальных отметок «Буду» нет")
 }
 
 func TestLaunchSurveySendsDirectLinkAndViewsResponses(t *testing.T) {

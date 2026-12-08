@@ -195,7 +195,7 @@ func (s *Service) stopTelegramPoll(ctx context.Context, round store.RSVPRound, r
 	}
 	err := s.tg.StopPoll(ctx, round.ChatID, round.MessageID)
 	if err != nil {
-		s.notifyFailure(ctx, "rsvp.stop_poll", err, "round_id", round.ID, "reason", reason)
+		s.notifyFailure(ctx, "rsvp.stop_poll", err, 1, "round_stopped_poll_error", "round_id", round.ID, "reason", reason)
 		return
 	}
 	logx.From(ctx).Info("rsvp.poll_stopped", "round_id", round.ID, "reason", reason)
@@ -215,7 +215,8 @@ func (s *Service) secondsSetting(ctx context.Context, key string, fallback int64
 
 // notifyFailure записывает сбой, уведомляет настроенных адресатов и возвращает
 // идентификатор записи error_entry.
-func (s *Service) notifyFailure(ctx context.Context, operation string, err error, attrs ...any) int64 {
+func (s *Service) notifyFailure(ctx context.Context, operation string, err error, attempts int64, recovery string, attrs ...any) int64 {
+	attrs = append(attrs, "attempts", attempts, "recovery_state", recovery)
 	id := logx.Fail(ctx, s.store, operation, err, attrs...)
 	recipients, recErr := s.store.ErrorNotificationRecipients(ctx)
 	if recErr != nil {

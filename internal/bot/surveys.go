@@ -39,10 +39,26 @@ func (s *Service) surveysMenu(ctx context.Context, chatID int64) {
 		if !ok {
 			return
 		}
-		rows = append(rows, []telegram.Button{{
+		row := []telegram.Button{{
 			Text: truncate(label.Text, 60),
 			Data: fmt.Sprintf("srv:launch:%d", meeting.ID),
-		}})
+		}}
+		if round, err := s.store.LatestRSVPRound(ctx, meeting.ID); err == nil {
+			if round.State == "open" || round.State == "closed" {
+				rsvpText, ok := s.button(ctx, "bot.btn.rsvp")
+				if !ok {
+					return
+				}
+				row = append(row, telegram.Button{
+					Text: rsvpText,
+					Data: fmt.Sprintf("rsvp:list:%d", meeting.ID),
+				})
+			}
+		} else if !store.ErrNoRows(err) {
+			s.failDB(ctx, "latest_rsvp_round", err)
+			return
+		}
+		rows = append(rows, row)
 	}
 	responses, ok := s.button(ctx, "bot.btn.survey_responses")
 	if !ok {
@@ -148,7 +164,7 @@ func (s *Service) launchSurvey(ctx context.Context, user models.User, meetingID 
 		return nil
 	}
 	if s.botUsername == "" {
-		s.notifyFailure(ctx, "survey.launch", fmt.Errorf("bot username is not configured"), "meeting_id", meetingID)
+		s.notifyFailure(ctx, "survey.launch", fmt.Errorf("bot username is not configured"), 1, "configure_bot_username", "meeting_id", meetingID)
 		s.sendCommonError(ctx, user.ID)
 		return nil
 	}
@@ -206,27 +222,27 @@ func (s *Service) launchSurvey(ctx context.Context, user models.User, meetingID 
 	link := fmt.Sprintf("https://t.me/%s?startapp=survey_%d", s.botUsername, survey.ID)
 	sent, err := s.tg.SendGroupURLMessage(ctx, s.clubChatID, message.Text, button, link)
 	if err != nil {
-		errID := s.notifyFailure(ctx, "survey.send_link", err, "survey_id", survey.ID, "meeting_id", meetingID)
+		errID := s.notifyFailure(ctx, "survey.send_link", err, 1, "survey_closed_delivery_failed", "survey_id", survey.ID, "meeting_id", meetingID)
 		linkAudit := auditEntry(who, "survey.link_failed", "feedback_survey", survey.ID, map[string]any{
 			"meeting_id": meetingID,
 			"error_id":   errID,
 		})
 		if auditErr := s.store.RecordAudit(ctx, linkAudit); auditErr != nil {
-			logx.Fail(ctx, s.store, "survey.audit_link_failed", auditErr, "survey_id", survey.ID)
+			logx.Fail(ctx, s.store, "survey.audit_link_failed", auditErr, "survey_id", survey.ID, "attempts", 1, "recovery_state", "survey_closed_audit_error")
 		}
 		_ = s.closeSurveyAfterFailure(ctx, survey.ID)
 		s.sendKey(ctx, user.ID, "bot.survey.launch_failed", nil, telegram.Markup{})
 		return nil
 	}
 	if err := s.store.SetSurveyMessage(ctx, survey.ID, s.clubChatID, sent.ID); err != nil {
-		s.notifyFailure(ctx, "survey.save_message", err, "survey_id", survey.ID)
+		s.notifyFailure(ctx, "survey.save_message", err, 1, "survey_open_message_id_missing", "survey_id", survey.ID)
 	}
 	linkAudit := auditEntry(who, "survey.link_sent", "feedback_survey", survey.ID, map[string]any{
 		"meeting_id": meetingID,
 		"message_id": sent.ID,
 	})
 	if err := s.store.RecordAudit(ctx, linkAudit); err != nil {
-		s.notifyFailure(ctx, "survey.audit_link", err, "survey_id", survey.ID)
+		s.notifyFailure(ctx, "survey.audit_link", err, 1, "survey_open_audit_error", "survey_id", survey.ID)
 	}
 	logx.From(ctx).Info("survey.launched", "survey_id", survey.ID, "meeting_id", meetingID, "message_id", sent.ID)
 	s.sendKey(ctx, user.ID, "bot.survey.launched", map[string]any{"SurveyID": survey.ID}, telegram.Markup{})

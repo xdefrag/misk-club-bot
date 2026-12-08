@@ -114,7 +114,7 @@ func (s *Service) createMeeting(ctx context.Context, user models.User, raw strin
 	s.publishNew(ctx, created, posterAsset, caption, who, "announcement.published")
 
 	if _, _, err := s.scheduleRSVPForMeeting(ctx, created, who); err != nil {
-		s.notifyFailure(ctx, "rsvp.schedule_round", err, "meeting_id", created.ID)
+		s.notifyFailure(ctx, "rsvp.schedule_round", err, 0, "scheduler_error", "meeting_id", created.ID)
 	}
 
 	s.finishAction(ctx, user.ID, created.ID)
@@ -216,7 +216,7 @@ func (s *Service) changeDatetime(ctx context.Context, user models.User, meetingI
 		"meeting_id", meetingID, "old_starts_at", m.StartsAt, "new_starts_at", updated.StartsAt)
 
 	if err := s.recalcRSVPForMeeting(ctx, updated, who, "rescheduled"); err != nil {
-		s.notifyFailure(ctx, "rsvp.reschedule_round", err, "meeting_id", meetingID)
+		s.notifyFailure(ctx, "rsvp.reschedule_round", err, 1, "round_not_rescheduled", "meeting_id", meetingID)
 	}
 
 	s.syncPublication(ctx, updated, who, "")
@@ -503,7 +503,7 @@ func (s *Service) cancelMeeting(ctx context.Context, user models.User, meetingID
 	}
 
 	if err := s.stopRSVPForMeeting(ctx, meetingID, "cancelled", who); err != nil {
-		s.notifyFailure(ctx, "rsvp.cancel_round", err, "meeting_id", meetingID)
+		s.notifyFailure(ctx, "rsvp.cancel_round", err, 1, "round_not_stopped", "meeting_id", meetingID)
 	}
 
 	publication, err := s.store.Publication(ctx, meetingID)
