@@ -50,3 +50,45 @@ func TestApplicationsMigrationAppliesOverStage4Schema(t *testing.T) {
 	_, err = db.Exec(`INSERT INTO application (user_tg_id, message, status, submitted_at, updated_at) VALUES (77, 'текст', 'pending', 1, 1)`)
 	require.NoError(t, err)
 }
+
+// TestStage8MigrationAppliesOverStage7Schema проверяет миграцию 00013 поверх
+// базы этапов 4–7 с сохранением существующих встреч, тем и пользователей.
+func TestStage8MigrationAppliesOverStage7Schema(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "stage7.db")
+	db, err := sql.Open("sqlite", "file:"+path+"?_foreign_keys=1&_txlock=immediate")
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	sub, err := fs.Sub(migrationsFS, "migrations")
+	require.NoError(t, err)
+	provider, err := goose.NewProvider(goose.DialectSQLite3, db, sub)
+	require.NoError(t, err)
+	_, err = provider.UpTo(ctx, 12)
+	require.NoError(t, err)
+
+	_, err = db.Exec(`INSERT INTO club_user (tg_id, username, first_name, last_name, seen_at) VALUES (88, 'member', 'Член', '', 1)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO meeting (id, slug, starts_at, local_date, local_time, tz, place, status, source, created_at, updated_at)
+		VALUES (5, '2026-12-20', 1766250000, '2026-12-20', '19:00', 'Europe/Belgrade', 'Чердак Чая', 'scheduled', 'created', 1, 1)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO meeting_topic (id, meeting_id, position, text) VALUES (7, 5, 1, 'Старая тема')`)
+	require.NoError(t, err)
+
+	require.NoError(t, Migrate(ctx, db))
+
+	var topic string
+	require.NoError(t, db.QueryRow(`SELECT text FROM meeting_topic WHERE id = 7`).Scan(&topic))
+	assert.Equal(t, "Старая тема", topic)
+
+	_, err = db.Exec(`INSERT INTO rsvp_round (meeting_id, starts_at, local_date, local_time, tz, place, publish_at, deadline_at, state, created_at, updated_at)
+		VALUES (5, 1766250000, '2026-12-20', '19:00', 'Europe/Belgrade', 'Чердак Чая', 1766120400, 1766246400, 'scheduled', 1, 1)`)
+	require.NoError(t, err)
+
+	_, err = db.Exec(`INSERT INTO feedback_survey (meeting_id, state, created_by, created_at, opened_at)
+		VALUES (5, 'open', 88, 1, 1)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO feedback_survey (meeting_id, state, created_by, created_at, opened_at)
+		VALUES (5, 'open', 88, 1, 1)`)
+	require.Error(t, err, "должен быть только один открытый опрос")
+}

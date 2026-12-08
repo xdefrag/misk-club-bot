@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"time"
 
 	"github.com/Masterminds/squirrel"
 )
@@ -51,6 +52,51 @@ func (s *Store) Settings(ctx context.Context) ([]Setting, error) {
 		From("setting").
 		OrderBy("key"))
 	return list, err
+}
+
+// SetSetting сохраняет значение настройки и фиксирует ревизию.
+func (s *Store) SetSetting(ctx context.Context, key, value string) error {
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	query, args, err := squirrel.Update("setting").
+		Set("value", value).
+		Set("updated_at", time.Now().Unix()).
+		Where(squirrel.Eq{"key": key}).
+		PlaceholderFormat(squirrel.Question).
+		ToSql()
+	if err != nil {
+		return err
+	}
+	//nolint:forbidigo // setting has a non-id key; the update is built with Squirrel.
+	res, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		if _, err := insertRow(ctx, tx, "setting", map[string]any{
+			"key":        key,
+			"value":      value,
+			"updated_at": time.Now().Unix(),
+		}); err != nil {
+			return err
+		}
+	}
+	if _, err := insertRow(ctx, tx, "setting_revision", map[string]any{
+		"setting_key": key,
+		"value":       value,
+		"author":      "test",
+		"created_at":  time.Now().Unix(),
+	}); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // SettingOr возвращает значение настройки или запасное значение, если настройки нет.
