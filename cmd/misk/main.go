@@ -118,6 +118,11 @@ func runServe(ctx context.Context, _ *cli.Command) error {
 		Env:         cfg.Env,
 		PublicURL:   cfg.PublicURL,
 		BotUsername: botUsername,
+	}, site.MiniAppDependencies{
+		Verifier:   site.NewInitDataVerifier(cfg.BotToken, time.Now),
+		Membership: tg,
+		ChatID:     cfg.ClubChatID,
+		ChannelID:  cfg.ClubChannelID,
 	})
 	if err != nil {
 		return err

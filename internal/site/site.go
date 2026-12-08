@@ -41,10 +41,11 @@ type Server struct {
 	styles    template.CSS
 	appStyles template.CSS
 	static    http.Handler
+	miniapp   MiniAppDependencies
 }
 
-// New создаёт сайт.
-func New(st *store.Store, tx *texts.Texts, opts Options) (*Server, error) {
+// New создаёт сайт. Закрытые зависимости Mini App остаются только в памяти сервера.
+func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependencies) (*Server, error) {
 	tmpl, err := template.ParseFS(assets, "templates/*.html")
 	if err != nil {
 		return nil, err
@@ -69,6 +70,7 @@ func New(st *store.Store, tx *texts.Texts, opts Options) (*Server, error) {
 		styles:    template.CSS(css),
 		appStyles: template.CSS(appCSS),
 		static:    http.FileServer(http.FS(staticFS)),
+		miniapp:   miniapp,
 	}, nil
 }
 
@@ -93,6 +95,10 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/app/archive", s.appArchive)
 		r.Get("/app/meetings/{slug}", s.appMeeting)
 		r.Get("/app/me", s.appMe)
+		r.Group(func(r chi.Router) {
+			r.Use(noStore)
+			r.Get("/api/miniapp/me", s.miniAppMe)
+		})
 	})
 	r.NotFound(s.notFound)
 	return r
@@ -109,6 +115,14 @@ func (s *Server) staticFiles() http.Handler {
 func noindexNofollow(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// noStore запрещает кэширование ответов с членским состоянием.
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
 	})
 }
