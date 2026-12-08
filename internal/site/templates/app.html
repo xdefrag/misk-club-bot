@@ -1,0 +1,130 @@
+{{define "app_head"}}<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{.Title}}</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" type="image/png" sizes="64x64" href="/static/favicon-64.png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>{{.AppCSS}}</style>
+</head>
+<body data-section="{{.Active}}">
+<div class="app">
+<header class="app-header">
+<a class="app-logo" href="/app" aria-label="{{.FooterText}}"><img src="/static/logo.png" alt="" width="36" height="36"></a>
+<a class="app-title" href="/app">{{.FooterText}}</a>
+</header>
+<main class="app-main">
+{{end}}
+
+{{define "app_nav"}}
+</main>
+<nav class="app-nav" aria-label="{{.NavLabel}}">
+<a class="app-nav__link" href="/app"{{if eq .Active "afisha"}} aria-current="page"{{end}}>{{.NavAfisha}}</a>
+<a class="app-nav__link" href="/app/archive"{{if eq .Active "archive"}} aria-current="page"{{end}}>{{.NavArchive}}</a>
+<a class="app-nav__link" href="/app/me"{{if eq .Active "me"}} aria-current="page"{{end}}>{{.NavMe}}</a>
+</nav>
+</div>
+<script src="/static/miniapp.js" defer></script>
+</body>
+</html>
+{{end}}
+
+{{define "app_home"}}{{template "app_head" .}}
+{{if .Next}}
+<article class="app-meeting">
+<div class="app-meeting__poster">{{if .Next.HasPoster}}<img src="/media/posters/{{.Next.PosterID}}" alt="Афиша встречи {{.Next.Date}}" width="1080" height="1080">{{else}}<div class="app-meeting__poster-empty" role="img" aria-label="Афиша встречи {{.Next.Date}}"></div>{{end}}</div>
+<div class="app-meeting__body">
+{{if .Next.Title}}<h1 class="app-meeting__title">{{.Next.Title}}</h1>{{else}}<h1 class="visually-hidden">Встреча {{.Next.Date}}</h1>{{end}}
+<p class="app-meeting__date">{{.Next.Weekday}}, {{.Next.Date}}</p>
+<p class="app-meeting__meta"><span>{{.TimeHeading}}: {{.Next.Time}}</span>{{if .Next.Place}}<span>{{.PlaceHeading}}: {{.Next.Place}}</span>{{end}}</p>
+{{if .Next.DescriptionHTML}}<p class="app-meeting__text">{{.Next.DescriptionHTML}}</p>{{end}}
+{{if .Next.Topics}}<section class="app-section" aria-labelledby="app-topics-heading">
+<h2 class="app-section__heading" id="app-topics-heading">{{.TopicsHeading}}</h2>
+<ul class="app-topics">{{range .Next.Topics}}<li>{{.}}</li>{{end}}</ul>
+</section>{{end}}
+{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
+</div>
+</article>
+{{else}}
+<section class="app-empty">
+<p class="app-empty__line">{{.WaitingText}}</p>
+{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
+</section>
+{{end}}
+{{template "app_nav" .}}{{end}}
+
+{{define "app_archive"}}{{template "app_head" .}}
+<h1 class="app-heading">{{.ArchiveHeading}}</h1>
+{{if .Meetings}}
+<ol class="app-archive">
+{{range .Meetings}}
+<li><a class="app-archive__item" href="/app/meetings/{{.Slug}}">
+<span class="app-archive__date">{{.DateNumeric}}</span>
+<span class="app-archive__text">
+{{if .Title}}<span class="app-archive__title">{{.Title}}</span>{{end}}
+<span class="app-archive__topics">{{if .Topics}}{{.TopicsShort}}{{else}}{{$.NoTopics}}{{end}}</span>
+</span>
+</a></li>
+{{end}}
+</ol>
+{{else}}
+<p class="app-empty__line">{{.ArchiveEmpty}}</p>
+{{end}}
+{{template "app_nav" .}}{{end}}
+
+{{define "app_meeting"}}{{template "app_head" .}}
+<article class="app-meeting">
+<div class="app-meeting__poster">{{if .Meeting.HasPoster}}<img src="/media/posters/{{.Meeting.PosterID}}" alt="Афиша встречи {{.Meeting.Date}}" width="1080" height="1080">{{else}}<div class="app-meeting__poster-empty" role="img" aria-label="Афиша встречи {{.Meeting.Date}}"></div>{{end}}</div>
+<div class="app-meeting__body">
+{{if .Meeting.Title}}<h1 class="app-meeting__title">{{.Meeting.Title}}</h1>{{else}}<h1 class="visually-hidden">Встреча {{.Meeting.Date}}</h1>{{end}}
+<p class="app-meeting__date">{{.Meeting.Weekday}}, {{.Meeting.Date}}</p>
+<p class="app-meeting__meta"><span>{{.TimeHeading}}: {{.Meeting.Time}}</span>{{if .Meeting.Place}}<span>{{.PlaceHeading}}: {{.Meeting.Place}}</span>{{end}}</p>
+{{if .Meeting.DescriptionHTML}}<p class="app-meeting__text">{{.Meeting.DescriptionHTML}}</p>{{end}}
+{{if .Meeting.Topics}}<section class="app-section" aria-labelledby="app-topics-heading">
+<h2 class="app-section__heading" id="app-topics-heading">{{.TopicsHeading}}</h2>
+<ul class="app-topics">{{range .Meeting.Topics}}<li>{{.}}</li>{{end}}</ul>
+</section>{{end}}
+{{if .Meeting.Status}}<p class="app-status">{{.Meeting.Status}}</p>{{end}}
+<nav class="app-links"><a class="app-link" href="/app/archive">{{.BackText}}</a></nav>
+{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
+</div>
+</article>
+{{template "app_nav" .}}{{end}}
+
+{{define "app_me"}}{{template "app_head" .}}
+<div class="app-me" data-miniapp-me>
+<h1 class="app-heading">{{.MeHeading}}</h1>
+<p class="app-muted" data-state="checking" hidden>{{.CheckingText}}</p>
+<section class="app-card" data-state="guest">
+<p>{{.GuestText}}</p>
+{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
+</section>
+<section class="app-card" data-state="telegram-required" hidden>
+<p>{{.TelegramText}}</p>
+</section>
+<section class="app-card" data-state="expired" hidden>
+<p>{{.ExpiredText}}</p>
+</section>
+<section class="app-card" data-state="error" hidden>
+<p>{{.AuthErrorText}}</p>
+</section>
+<section class="app-card" data-state="nonmember" hidden>
+<p>{{.NonMemberText}}</p>
+{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
+</section>
+<section class="app-member" data-state="member" hidden>
+<p class="app-member__status">{{.MemberText}}</p>
+<section class="app-card">
+<h2 class="app-card__heading">{{.RsvpTitle}}</h2>
+<p class="app-muted">{{.RsvpEmpty}}</p>
+</section>
+<section class="app-card">
+<h2 class="app-card__heading">{{.ResultsTitle}}</h2>
+<p class="app-muted">{{.ResultsEmpty}}</p>
+</section>
+</section>
+</div>
+{{template "app_nav" .}}{{end}}

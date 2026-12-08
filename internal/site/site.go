@@ -34,12 +34,13 @@ type Options struct {
 
 // Server — HTTP-обработчики сайта.
 type Server struct {
-	store  *store.Store
-	texts  *texts.Texts
-	opts   Options
-	tmpl   *template.Template
-	styles template.CSS
-	static http.Handler
+	store     *store.Store
+	texts     *texts.Texts
+	opts      Options
+	tmpl      *template.Template
+	styles    template.CSS
+	appStyles template.CSS
+	static    http.Handler
 }
 
 // New создаёт сайт.
@@ -52,17 +53,22 @@ func New(st *store.Store, tx *texts.Texts, opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	appCSS, err := assets.ReadFile("static/miniapp.css")
+	if err != nil {
+		return nil, err
+	}
 	staticFS, err := fs.Sub(assets, "static")
 	if err != nil {
 		return nil, err
 	}
 	return &Server{
-		store:  st,
-		texts:  tx,
-		opts:   opts,
-		tmpl:   tmpl,
-		styles: template.CSS(css),
-		static: http.FileServer(http.FS(staticFS)),
+		store:     st,
+		texts:     tx,
+		opts:      opts,
+		tmpl:      tmpl,
+		styles:    template.CSS(css),
+		appStyles: template.CSS(appCSS),
+		static:    http.FileServer(http.FS(staticFS)),
 	}, nil
 }
 
@@ -81,6 +87,13 @@ func (s *Server) Handler() http.Handler {
 	r.Get("/robots.txt", s.robots)
 	r.Get("/sitemap.xml", s.sitemap)
 	r.Get("/healthz", s.healthz)
+	r.Group(func(r chi.Router) {
+		r.Use(noindexNofollow)
+		r.Get("/app", s.appHome)
+		r.Get("/app/archive", s.appArchive)
+		r.Get("/app/meetings/{slug}", s.appMeeting)
+		r.Get("/app/me", s.appMe)
+	})
 	r.NotFound(s.notFound)
 	return r
 }
@@ -89,6 +102,14 @@ func (s *Server) staticFiles() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "public, max-age=86400")
 		http.StripPrefix("/static/", s.static).ServeHTTP(w, r)
+	})
+}
+
+// noindexNofollow запрещает индексацию маршрутов Mini App в любой среде.
+func noindexNofollow(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -248,6 +269,115 @@ func (s *Server) meeting(w http.ResponseWriter, r *http.Request) {
 		page.JSONLD = s.eventJSONLD(view, now)
 	}
 	s.render(r.Context(), w, "meeting", page)
+}
+
+func (s *Server) appHome(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	next, err := s.store.NextScheduledMeeting(r.Context(), now.Unix())
+	if err != nil && !store.ErrNoRows(err) {
+		s.fail(w, r, "site.app_next_meeting", err)
+		return
+	}
+	page, err := s.appPageBase(r.Context(), "afisha")
+	if err != nil {
+		s.fail(w, r, "site.app_home_render", err)
+		return
+	}
+	page.Title, err = s.text(r.Context(), "site.meta.home.title", nil)
+	if err != nil {
+		s.fail(w, r, "site.meta_home_title", err)
+		return
+	}
+	if next.ID != 0 {
+		view, err := s.meetingView(r.Context(), next, now)
+		if err != nil {
+			s.fail(w, r, "site.app_next_meeting_view", err)
+			return
+		}
+		page.Next = &view
+	}
+	s.render(r.Context(), w, "app_home", page)
+}
+
+func (s *Server) appArchive(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	visible, err := s.store.VisibleMeetings(r.Context())
+	if err != nil {
+		s.fail(w, r, "site.app_visible_meetings", err)
+		return
+	}
+	page, err := s.appPageBase(r.Context(), "archive")
+	if err != nil {
+		s.fail(w, r, "site.app_archive_render", err)
+		return
+	}
+	page.Title, err = s.text(r.Context(), "site.meta.archive.title", nil)
+	if err != nil {
+		s.fail(w, r, "site.meta_archive_title", err)
+		return
+	}
+	for _, m := range visible {
+		if m.StartsAt >= now.Unix() {
+			continue
+		}
+		view, err := s.meetingView(r.Context(), m, now)
+		if err != nil {
+			s.fail(w, r, "site.app_archive_view", err)
+			return
+		}
+		page.Meetings = append(page.Meetings, view)
+	}
+	s.render(r.Context(), w, "app_archive", page)
+}
+
+func (s *Server) appMeeting(w http.ResponseWriter, r *http.Request) {
+	slug := chi.URLParam(r, "slug")
+	m, err := s.store.VisibleMeetingBySlug(r.Context(), slug)
+	if err != nil {
+		if store.ErrNoRows(err) {
+			s.notFound(w, r)
+			return
+		}
+		s.fail(w, r, "site.app_meeting", err)
+		return
+	}
+	now := time.Now()
+	view, err := s.meetingView(r.Context(), m, now)
+	if err != nil {
+		s.fail(w, r, "site.app_meeting_view", err)
+		return
+	}
+	page, err := s.appPageBase(r.Context(), "archive")
+	if err != nil {
+		s.fail(w, r, "site.app_meeting_render", err)
+		return
+	}
+	page.Title, err = s.text(r.Context(), "site.meta.meeting.title", map[string]any{
+		"Date":        view.Date,
+		"Weekday":     view.Weekday,
+		"Time":        view.Time,
+		"TopicsShort": view.TopicsShort,
+	})
+	if err != nil {
+		s.fail(w, r, "site.meta_meeting_title", err)
+		return
+	}
+	page.Meeting = &view
+	s.render(r.Context(), w, "app_meeting", page)
+}
+
+func (s *Server) appMe(w http.ResponseWriter, r *http.Request) {
+	page, err := s.appPageBase(r.Context(), "me")
+	if err != nil {
+		s.fail(w, r, "site.app_me_render", err)
+		return
+	}
+	page.Title, err = s.text(r.Context(), "site.miniapp.me.title", nil)
+	if err != nil {
+		s.fail(w, r, "site.miniapp_me_title", err)
+		return
+	}
+	s.render(r.Context(), w, "app_me", page)
 }
 
 // legacyMeeting перенаправляет старые адреса страниц встреч на новый раздел.

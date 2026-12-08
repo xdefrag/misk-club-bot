@@ -379,3 +379,93 @@ func TestMeetingPageShowsTitleAndDescription(t *testing.T) {
 	assert.Less(t, titleAt, descriptionAt)
 	assert.Less(t, descriptionAt, topicsAt)
 }
+
+func TestMiniAppPublicPages(t *testing.T) {
+	st, tx, handler := newSite(t, "test")
+	loc := texts.Location()
+	nextStart := time.Now().In(loc).AddDate(0, 0, 2).Truncate(time.Minute)
+	next := seedMeeting(t, st, tx, "2026-12-24", nextStart, "created", true, []string{"Будущая тема"})
+	pastStart := time.Now().In(loc).AddDate(0, -1, 0).Truncate(time.Minute)
+	past := seedMeeting(t, st, tx, "2024-11-20", pastStart, "manual", false, []string{"Архивная тема"})
+
+	home := request(t, handler, http.MethodGet, "/app")
+	require.Equal(t, http.StatusOK, home.Code)
+	assert.Equal(t, "noindex, nofollow", home.Header().Get("X-Robots-Tag"))
+	body := home.Body.String()
+	assert.Contains(t, body, "Афиша")
+	assert.Contains(t, body, "Архив")
+	assert.Contains(t, body, "Моё")
+	assert.Contains(t, body, "Будущая тема")
+	assert.Contains(t, body, texts.Date(nextStart))
+	assert.Contains(t, body, `href="/app/archive"`)
+	assert.Contains(t, body, `href="/app/me"`)
+	assert.Contains(t, body, "https://t.me/misk_bot?start=apply")
+	assert.Contains(t, body, "data-telegram-link")
+	assert.NotContains(t, body, `rel="canonical"`)
+	assert.NotContains(t, body, "Архивная тема")
+
+	archive := request(t, handler, http.MethodGet, "/app/archive")
+	require.Equal(t, http.StatusOK, archive.Code)
+	assert.Equal(t, "noindex, nofollow", archive.Header().Get("X-Robots-Tag"))
+	archiveBody := archive.Body.String()
+	assert.Contains(t, archiveBody, "Архивная тема")
+	assert.Contains(t, archiveBody, past.Slug)
+	assert.Contains(t, archiveBody, pastStart.Format("02.01.2006"))
+	assert.NotContains(t, archiveBody, "Будущая тема")
+	assert.Contains(t, archiveBody, `href="/app/meetings/`+past.Slug+`"`)
+
+	meeting := request(t, handler, http.MethodGet, "/app/meetings/"+next.Slug)
+	require.Equal(t, http.StatusOK, meeting.Code)
+	meetingBody := meeting.Body.String()
+	assert.Contains(t, meetingBody, "Будущая тема")
+	assert.Contains(t, meetingBody, "Встреча "+texts.Date(nextStart))
+	assert.Contains(t, meetingBody, `href="/app/archive"`)
+	assert.NotContains(t, meetingBody, `rel="canonical"`)
+
+	missing := request(t, handler, http.MethodGet, "/app/meetings/unknown")
+	assert.Equal(t, http.StatusNotFound, missing.Code)
+
+	sitemap := request(t, handler, http.MethodGet, "/sitemap.xml")
+	assert.NotContains(t, sitemap.Body.String(), "/app")
+	assert.Contains(t, sitemap.Body.String(), "/archive/"+next.Slug)
+}
+
+func TestMiniAppEmptyStatesAndGuestSection(t *testing.T) {
+	_, _, handler := newSite(t, "test")
+
+	home := request(t, handler, http.MethodGet, "/app")
+	require.Equal(t, http.StatusOK, home.Code)
+	assert.Contains(t, home.Body.String(), "В ожидании встречи...")
+
+	archive := request(t, handler, http.MethodGet, "/app/archive")
+	require.Equal(t, http.StatusOK, archive.Code)
+	assert.Contains(t, archive.Body.String(), "В архиве пока нет встреч.")
+
+	me := request(t, handler, http.MethodGet, "/app/me")
+	require.Equal(t, http.StatusOK, me.Code)
+	assert.Equal(t, "noindex, nofollow", me.Header().Get("X-Robots-Tag"))
+	meBody := me.Body.String()
+	assert.Contains(t, meBody, "Личные отметки и итоги доступны участникам клуба.")
+	assert.Contains(t, meBody, "https://t.me/misk_bot?start=apply")
+	assert.Contains(t, meBody, `data-state="guest"`)
+	assert.Contains(t, meBody, `data-state="telegram-required"`)
+	assert.Contains(t, meBody, "Данные появятся после запуска опросов.")
+	assert.NotContains(t, meBody, `rel="canonical"`)
+}
+
+func TestMiniAppProductionRoutesStayNoindex(t *testing.T) {
+	st, tx, handler := newSite(t, "production")
+	seedMeeting(t, st, tx, "2026-12-26", time.Now().In(texts.Location()).AddDate(0, 0, 2), "created", true, []string{"Тема"})
+
+	home := request(t, handler, http.MethodGet, "/app")
+	require.Equal(t, http.StatusOK, home.Code)
+	assert.Equal(t, "noindex, nofollow", home.Header().Get("X-Robots-Tag"))
+
+	me := request(t, handler, http.MethodGet, "/app/me")
+	require.Equal(t, http.StatusOK, me.Code)
+	assert.Equal(t, "noindex, nofollow", me.Header().Get("X-Robots-Tag"))
+
+	publicHome := request(t, handler, http.MethodGet, "/")
+	require.Equal(t, http.StatusOK, publicHome.Code)
+	assert.Empty(t, publicHome.Header().Get("X-Robots-Tag"))
+}

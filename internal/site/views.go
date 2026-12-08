@@ -90,6 +90,112 @@ type simplePage struct {
 	JSONLD      template.JS
 }
 
+// appTexts — подписи Mini App, загруженные из версионируемых шаблонов.
+type appTexts struct {
+	NavLabel       string
+	NavAfisha      string
+	NavArchive     string
+	NavMe          string
+	FooterText     string
+	ArchiveHeading string
+	NoTopics       string
+	TimeHeading    string
+	PlaceHeading   string
+	TopicsHeading  string
+	BackText       string
+	ApplyText      string
+	WaitingText    string
+	ArchiveEmpty   string
+	MeHeading      string
+	GuestText      string
+	CheckingText   string
+	TelegramText   string
+	ExpiredText    string
+	AuthErrorText  string
+	MemberText     string
+	NonMemberText  string
+	RsvpTitle      string
+	RsvpEmpty      string
+	ResultsTitle   string
+	ResultsEmpty   string
+}
+
+type appPage struct {
+	appTexts
+	Title    string
+	Active   string
+	AppCSS   template.CSS
+	ApplyURL string
+	Next     *meetingView
+	Meetings []meetingView
+	Meeting  *meetingView
+}
+
+// appTextFields связывает ключи шаблонов Mini App с полями представления.
+func (s *Server) loadAppTexts(ctx context.Context) (appTexts, error) {
+	var texts appTexts
+	fields := []struct {
+		key string
+		dst *string
+	}{
+		{"site.miniapp.nav.label", &texts.NavLabel},
+		{"site.miniapp.nav.afisha", &texts.NavAfisha},
+		{"site.miniapp.nav.archive", &texts.NavArchive},
+		{"site.miniapp.nav.me", &texts.NavMe},
+		{"site.footer_text", &texts.FooterText},
+		{"site.archive_heading", &texts.ArchiveHeading},
+		{"site.archive.no_topics", &texts.NoTopics},
+		{"site.time_heading", &texts.TimeHeading},
+		{"site.place_heading", &texts.PlaceHeading},
+		{"site.topics_heading", &texts.TopicsHeading},
+		{"site.back_archive_text", &texts.BackText},
+		{"site.miniapp.apply", &texts.ApplyText},
+		{"site.waiting_link_text", &texts.WaitingText},
+		{"site.archive.empty", &texts.ArchiveEmpty},
+		{"site.miniapp.me.heading", &texts.MeHeading},
+		{"site.miniapp.me.guest", &texts.GuestText},
+		{"site.miniapp.me.checking", &texts.CheckingText},
+		{"site.miniapp.me.telegram_required", &texts.TelegramText},
+		{"site.miniapp.me.auth_expired", &texts.ExpiredText},
+		{"site.miniapp.me.auth_error", &texts.AuthErrorText},
+		{"site.miniapp.me.member", &texts.MemberText},
+		{"site.miniapp.me.nonmember", &texts.NonMemberText},
+		{"site.miniapp.me.rsvp_title", &texts.RsvpTitle},
+		{"site.miniapp.me.rsvp_empty", &texts.RsvpEmpty},
+		{"site.miniapp.me.results_title", &texts.ResultsTitle},
+		{"site.miniapp.me.results_empty", &texts.ResultsEmpty},
+	}
+	for _, field := range fields {
+		value, err := s.text(ctx, field.key, nil)
+		if err != nil {
+			return appTexts{}, err
+		}
+		*field.dst = value
+	}
+	return texts, nil
+}
+
+func (s *Server) appPageBase(ctx context.Context, active string) (appPage, error) {
+	texts, err := s.loadAppTexts(ctx)
+	if err != nil {
+		return appPage{}, err
+	}
+	return appPage{
+		appTexts: texts,
+		Active:   active,
+		AppCSS:   s.appStyles,
+		ApplyURL: s.applyURL(),
+	}, nil
+}
+
+// applyURL ведёт в личный чат бота и запускает существующий сценарий заявки.
+func (s *Server) applyURL() string {
+	if s.opts.BotUsername == "" {
+		return ""
+	}
+	return "https://t.me/" + s.opts.BotUsername + "?start=apply"
+}
+
 func (s *Server) homeData(ctx context.Context, now time.Time, next store.Meeting) (homePage, error) {
 	title, err := s.text(ctx, "site.meta.home.title", nil)
 	if err != nil {
