@@ -300,3 +300,24 @@ func callbackID(data, prefix string) (int64, bool) {
 	}
 	return id, true
 }
+
+// callbackPair разбирает callback вида prefix:<id>:<id>.
+func callbackPair(data, prefix string) (int64, int64, bool) {
+	rest, ok := strings.CutPrefix(data, prefix)
+	if !ok {
+		return 0, 0, false
+	}
+	parts := strings.Split(rest, ":")
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	first, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		return 0, 0, false
+	}
+	second, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil {
+		return 0, 0, false
+	}
+	return first, second, true
+}

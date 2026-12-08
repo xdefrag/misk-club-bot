@@ -1,0 +1,459 @@
+package bot_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/go-telegram/bot/models"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	botpkg "misk-club-bot/internal/bot"
+	"misk-club-bot/internal/store"
+	"misk-club-bot/internal/texts"
+)
+
+func setClock(service *botpkg.Service, at *time.Time) {
+	service.SetNow(func() time.Time { return *at })
+}
+
+func latestScheduledMeeting(t *testing.T, st *store.Store) store.Meeting {
+	t.Helper()
+	meetings, err := st.UpcomingScheduled(context.Background(), 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, meetings)
+	best := meetings[0]
+	for _, meeting := range meetings {
+		if meeting.ID > best.ID {
+			best = meeting
+		}
+	}
+	return best
+}
+
+func createMeetingAt(t *testing.T, st *store.Store, fake *fakeTelegram, service *botpkg.Service, start time.Time) store.Meeting {
+	t.Helper()
+	fake.send(service, 100, "Новая встреча")
+	fake.send(service, 100, start.Format("02.01.2006 15:04"))
+	return latestScheduledMeeting(t, st)
+}
+
+func seedPastMeeting(t *testing.T, st *store.Store, start time.Time, topics []string) store.Meeting {
+	t.Helper()
+	m, err := st.CreateMeeting(context.Background(), store.Meeting{
+		Slug:      fmt.Sprintf("past-%d", start.Unix()),
+		StartsAt:  start.Unix(),
+		LocalDate: start.Format("2006-01-02"),
+		LocalTime: start.Format("15:04"),
+		TZ:        "Europe/Belgrade",
+		Place:     "Чердак Чая",
+		Status:    "scheduled",
+		Source:    "manual",
+	}, topics, store.PosterAsset{
+		Source:   "placeholder",
+		MimeType: "image/png",
+		Data:     []byte("png"),
+	}, store.AuditEntry{Action: "meeting.created"})
+	require.NoError(t, err)
+	return m
+}
+
+func pollAnswerUpdate(fake *fakeTelegram, userID int64, pollID string, options []int) *models.Update {
+	fake.nextUpdate++
+	return &models.Update{
+		ID: fake.nextUpdate,
+		PollAnswer: &models.PollAnswer{
+			PollID:    pollID,
+			User:      &models.User{ID: userID, FirstName: "Анна"},
+			OptionIDs: options,
+		},
+	}
+}
+
+func TestCreateMeetingSchedulesRSVPRoundAtThreshold(t *testing.T) {
+	st, fake, service := newService(t)
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	eligible := createMeetingAt(t, st, fake, service, now.Add(36*time.Hour))
+	round, err := st.LatestRSVPRound(context.Background(), eligible.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "scheduled", round.State)
+	assert.Equal(t, eligible.StartsAt-36*60*60, round.PublishAt)
+	assert.Equal(t, eligible.StartsAt-60*60, round.DeadlineAt)
+	assert.Equal(t, "Чердак Чая", round.Place)
+
+	tooLate := createMeetingAt(t, st, fake, service, now.Add(35*time.Hour))
+	_, err = st.LatestRSVPRound(context.Background(), tooLate.ID)
+	assert.True(t, store.ErrNoRows(err))
+}
+
+func TestSchedulerPublishesLateRecoveryAndPins(t *testing.T) {
+	st, fake, service := newService(t)
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+	service.SetBotUsername("misk_bot")
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(40*time.Hour))
+	round, err := st.LatestRSVPRound(context.Background(), meeting.ID)
+	require.NoError(t, err)
+	assert.Equal(t, now.Unix()+4*60*60, round.PublishAt)
+
+	// Планировщик пропустил публикацию на час, но дедлайн ещё впереди.
+	now = now.Add(5 * time.Hour)
+	service.RunDueActions(context.Background())
+
+	require.Len(t, fake.polls, 1)
+	assert.Equal(t, int64(-100), fake.polls[0].chatID)
+	assert.Contains(t, fake.polls[0].question, "в 04:00")
+	assert.Equal(t, []string{"Буду", "Не буду"}, fake.polls[0].options)
+	require.Len(t, fake.pinned, 1)
+	assert.Equal(t, fake.polls[0].options, []string{"Буду", "Не буду"})
+
+	stored, err := st.RSVPRound(context.Background(), round.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "open", stored.State)
+	assert.NotEmpty(t, stored.PollID)
+	assert.NotZero(t, stored.MessageID)
+
+	service.RunDueActions(context.Background())
+	assert.Len(t, fake.polls, 1)
+}
+
+func TestSchedulerSkipsWhenDeadlinePassed(t *testing.T) {
+	st, fake, service := newService(t)
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(36*time.Hour))
+	round, err := st.LatestRSVPRound(context.Background(), meeting.ID)
+	require.NoError(t, err)
+
+	now = time.Unix(round.DeadlineAt, 0)
+	service.RunDueActions(context.Background())
+
+	assert.Empty(t, fake.polls)
+	stored, err := st.RSVPRound(context.Background(), round.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "skipped", stored.State)
+	assert.Equal(t, "deadline_passed", stored.EndReason)
+}
+
+func TestPinFailureKeepsRoundOpenAndNotifies(t *testing.T) {
+	st, fake, service := newService(t)
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+	require.NoError(t, st.SetSetting(context.Background(), "errors.notification_recipients", "[100]"))
+	fake.pinErr = errors.New("pin failed")
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(40*time.Hour))
+	now = now.Add(5 * time.Hour)
+	service.RunDueActions(context.Background())
+
+	round, err := st.LatestRSVPRound(context.Background(), meeting.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "open", round.State)
+	require.Len(t, fake.polls, 1)
+	assert.Empty(t, fake.pinned)
+
+	var notified bool
+	for _, message := range fake.texts {
+		if message.chatID == 100 && stringsContains(message.text, "rsvp.pin_poll") {
+			notified = true
+		}
+	}
+	assert.True(t, notified)
+
+	errorsList, err := st.ErrorEntries(context.Background(), 10)
+	require.NoError(t, err)
+	var found bool
+	for _, entry := range errorsList {
+		if entry.Operation == "rsvp.pin_poll" {
+			found = true
+		}
+	}
+	assert.True(t, found)
+}
+
+func stringsContains(value, part string) bool {
+	for i := 0; i+len(part) <= len(value); i++ {
+		if value[i:i+len(part)] == part {
+			return true
+		}
+	}
+	return false
+}
+
+func TestPollAnswersPersistChangeWithdrawAndIgnoreInvalid(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(40*time.Hour))
+	now = now.Add(5 * time.Hour)
+	service.RunDueActions(ctx)
+	round, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, round.PollID)
+
+	first := pollAnswerUpdate(fake, 42, round.PollID, []int{0})
+	service.HandleUpdate(ctx, first)
+	mark, err := st.RSVPMark(ctx, round.ID, 42)
+	require.NoError(t, err)
+	assert.Equal(t, "yes", mark.State)
+
+	change := pollAnswerUpdate(fake, 42, round.PollID, []int{1})
+	service.HandleUpdate(ctx, change)
+	mark, err = st.RSVPMark(ctx, round.ID, 42)
+	require.NoError(t, err)
+	assert.Equal(t, "no", mark.State)
+
+	withdraw := pollAnswerUpdate(fake, 42, round.PollID, []int{})
+	service.HandleUpdate(ctx, withdraw)
+	mark, err = st.RSVPMark(ctx, round.ID, 42)
+	require.NoError(t, err)
+	assert.Equal(t, "withdrawn", mark.State)
+
+	history, err := st.AttendanceHistoryList(ctx, round.ID)
+	require.NoError(t, err)
+	require.Len(t, history, 3)
+	assert.Equal(t, "vote", history[0].Action)
+	assert.Equal(t, "change", history[1].Action)
+	assert.Equal(t, "withdraw", history[2].Action)
+
+	// Повторная доставка того же update не добавляет историю.
+	service.HandleUpdate(ctx, first)
+	history, err = st.AttendanceHistoryList(ctx, round.ID)
+	require.NoError(t, err)
+	assert.Len(t, history, 3)
+
+	// Голос от имени чата и неизвестный poll безопасно игнорируются.
+	fake.nextUpdate++
+	service.HandleUpdate(ctx, &models.Update{
+		ID: fake.nextUpdate,
+		PollAnswer: &models.PollAnswer{
+			PollID:    round.PollID,
+			VoterChat: &models.Chat{ID: -100},
+		},
+	})
+	fake.nextUpdate++
+	service.HandleUpdate(ctx, &models.Update{
+		ID: fake.nextUpdate,
+		PollAnswer: &models.PollAnswer{
+			PollID:    "unknown",
+			User:      &models.User{ID: 42, FirstName: "Анна"},
+			OptionIDs: []int{0},
+		},
+	})
+	history, err = st.AttendanceHistoryList(ctx, round.ID)
+	require.NoError(t, err)
+	assert.Len(t, history, 3)
+
+	// После дедлайна голос не меняет отметку.
+	now = time.Unix(round.DeadlineAt, 0)
+	late := pollAnswerUpdate(fake, 42, round.PollID, []int{0})
+	service.HandleUpdate(ctx, late)
+	mark, err = st.RSVPMark(ctx, round.ID, 42)
+	require.NoError(t, err)
+	assert.Equal(t, "withdrawn", mark.State)
+}
+
+func TestAdminCanRemoveOnlyYesAndLateUpdateDoesNotRestore(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(40*time.Hour))
+	now = now.Add(5 * time.Hour)
+	service.RunDueActions(ctx)
+	round, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+
+	yes := pollAnswerUpdate(fake, 42, round.PollID, []int{0})
+	service.HandleUpdate(ctx, yes)
+	fake.callback(service, 100, fmt.Sprintf("rsvp:list:%d", meeting.ID))
+	require.Contains(t, fake.lastText().text, "Отметки «Буду»")
+
+	fake.callback(service, 100, fmt.Sprintf("rsvp:rmyes:%d:42", round.ID))
+	mark, err := st.RSVPMark(ctx, round.ID, 42)
+	require.NoError(t, err)
+	assert.Equal(t, "removed_by_admin", mark.State)
+
+	again := pollAnswerUpdate(fake, 42, round.PollID, []int{0})
+	service.HandleUpdate(ctx, again)
+	mark, err = st.RSVPMark(ctx, round.ID, 42)
+	require.NoError(t, err)
+	assert.Equal(t, "removed_by_admin", mark.State)
+
+	// Нельзя снять отметку «Не буду».
+	no := pollAnswerUpdate(fake, 43, round.PollID, []int{1})
+	service.HandleUpdate(ctx, no)
+	fake.callback(service, 100, fmt.Sprintf("rsvp:rmyes:%d:43", round.ID))
+	mark, err = st.RSVPMark(ctx, round.ID, 43)
+	require.NoError(t, err)
+	assert.Equal(t, "no", mark.State)
+}
+
+func TestLaunchSurveySendsDirectLinkAndViewsResponses(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+	service.SetBotUsername("misk_bot")
+
+	past := seedPastMeeting(t, st, now.Add(-24*time.Hour), []string{"Тема A", "Тема B"})
+	fake.callback(service, 100, fmt.Sprintf("srv:launch:%d", past.ID))
+
+	require.Len(t, fake.urlTexts, 1)
+	assert.Equal(t, int64(-100), fake.urlTexts[0].chatID)
+	assert.Equal(t, "Открыть анкету", fake.urlTexts[0].button)
+	assert.Contains(t, fake.urlTexts[0].url, "https://t.me/misk_bot?startapp=survey_")
+	assert.Contains(t, fake.urlTexts[0].url, fmt.Sprintf("survey_%d", 1))
+
+	survey, err := st.OpenSurvey(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, past.ID, survey.MeetingID)
+	assert.NotZero(t, survey.TGMessageID)
+	questions, err := st.SurveyQuestions(ctx, survey.ID)
+	require.NoError(t, err)
+	require.Len(t, questions, 3)
+	options, err := st.SurveyOptions(ctx, questions[0].ID)
+	require.NoError(t, err)
+	require.Len(t, options, 2)
+	assert.Equal(t, "Тема A", options[0].Text)
+
+	// Снимок темы не меняется вслед за правкой списка тем встречи.
+	require.NoError(t, st.DeleteTopic(ctx, options[0].TopicID.Int64, store.AuditEntry{Action: "meeting.topic_removed"}))
+	options, err = st.SurveyOptions(ctx, questions[0].ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Тема A", options[0].Text)
+
+	// Повторный запуск для той же открытой анкеты отклоняется.
+	fake.callback(service, 100, fmt.Sprintf("srv:launch:%d", past.ID))
+	assert.Contains(t, fake.lastText().text, "уже открыта")
+	assert.Len(t, fake.urlTexts, 1)
+
+	// Новая анкета закрывает предыдущую.
+	another := seedPastMeeting(t, st, now.Add(-48*time.Hour), []string{"Тема C"})
+	fake.callback(service, 100, fmt.Sprintf("srv:launch:%d", another.ID))
+	require.Len(t, fake.urlTexts, 2)
+	closed, err := st.Survey(ctx, survey.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "closed", closed.State)
+	open, err := st.OpenSurvey(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, another.ID, open.MeetingID)
+
+	// Ответ и просмотр в приватном интерфейсе.
+	require.NoError(t, st.SaveUser(ctx, store.ClubUser{TGID: 42, FirstName: "Анна", Username: "anna"}))
+	questions, err = st.SurveyQuestions(ctx, open.ID)
+	require.NoError(t, err)
+	options, err = st.SurveyOptions(ctx, questions[0].ID)
+	require.NoError(t, err)
+	response, err := st.SaveSurveyResponse(ctx, store.SurveyResponse{
+		SurveyID: open.ID, UserTGID: 42,
+		Rating: sql.NullInt64{Int64: 8, Valid: true}, Comment: "Очень понравилось",
+	}, []int64{options[0].ID}, now.Unix(), store.AuditEntry{})
+	require.NoError(t, err)
+
+	fake.callback(service, 100, fmt.Sprintf("srv:resp:%d:0", open.ID))
+	last := fake.lastText()
+	require.NotNil(t, last.markup.Inline)
+	var labels []string
+	for _, row := range last.markup.Inline.Rows {
+		for _, button := range row {
+			labels = append(labels, button.Text)
+		}
+	}
+	assert.Contains(t, labels, "Анна — "+texts.Date(now))
+	fake.callback(service, 100, fmt.Sprintf("srv:ans:%d", response.ID))
+	assert.Contains(t, fake.lastText().text, "Очень понравилось")
+	assert.Contains(t, fake.lastText().text, "8")
+}
+
+func TestLaunchSurveyRequiresTopicsAndAdmin(t *testing.T) {
+	st, fake, service := newService(t)
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+	service.SetBotUsername("misk_bot")
+
+	past := seedPastMeeting(t, st, now.Add(-24*time.Hour), nil)
+	fake.callback(service, 100, fmt.Sprintf("srv:launch:%d", past.ID))
+	assert.Contains(t, fake.lastText().text, "нет тем")
+	assert.Empty(t, fake.urlTexts)
+
+	pastWithTopics := seedPastMeeting(t, st, now.Add(-25*time.Hour), []string{"Тема"})
+	fake.callback(service, 999, fmt.Sprintf("srv:launch:%d", pastWithTopics.ID))
+	assert.Contains(t, fake.lastText().text, "администраторов")
+	assert.Empty(t, fake.urlTexts)
+}
+
+func TestSchedulerBackfillsRoundForExistingMeetingOnce(t *testing.T) {
+	st, _, service := newService(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	meeting := seedPastMeeting(t, st, now.Add(48*time.Hour), []string{"Тема"})
+	_, err := st.LatestRSVPRound(ctx, meeting.ID)
+	assert.True(t, store.ErrNoRows(err))
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		service.RunScheduler(runCtx)
+	}()
+	require.Eventually(t, func() bool {
+		_, err := st.LatestRSVPRound(ctx, meeting.ID)
+		return err == nil
+	}, time.Second, 10*time.Millisecond)
+	cancel()
+	<-done
+
+	round, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "scheduled", round.State)
+
+	rounds, err := st.DueScheduledActions(ctx, round.PublishAt, 10)
+	require.NoError(t, err)
+	assert.Len(t, rounds, 1)
+	assert.Equal(t, "rsvp_publish", rounds[0].Kind)
+}
+
+func TestRecalcStopsOldRoundAndCreatesNew(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(40*time.Hour))
+	oldRound, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+
+	fake.send(service, 100, "Ближайшая встреча")
+	fake.callback(service, 100, fmt.Sprintf("mtg:dt:%d", meeting.ID))
+	fake.send(service, 100, now.Add(48*time.Hour).Format("02.01.2006 15:04"))
+	now = now.Add(time.Hour)
+	service.RunDueActions(ctx)
+
+	stopped, err := st.RSVPRound(ctx, oldRound.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "stopped", stopped.State)
+	assert.Equal(t, "rescheduled", stopped.EndReason)
+	assert.Empty(t, fake.polls)
+
+	updated, err := st.Meeting(ctx, meeting.ID)
+	require.NoError(t, err)
+	newRound, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+	assert.NotEqual(t, oldRound.ID, newRound.ID)
+	assert.Equal(t, "scheduled", newRound.State)
+	assert.Equal(t, updated.StartsAt-36*60*60, newRound.PublishAt)
+}

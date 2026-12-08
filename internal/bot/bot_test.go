@@ -54,6 +54,19 @@ type deletedMessage struct {
 	messageID int64
 }
 
+type sentPoll struct {
+	chatID   int64
+	question string
+	options  []string
+}
+
+type sentURLMessage struct {
+	chatID int64
+	text   string
+	button string
+	url    string
+}
+
 type fakeTelegram struct {
 	admins     map[int64][]int64
 	adminErr   error
@@ -71,6 +84,14 @@ type fakeTelegram struct {
 	captionErr error
 	mediaErr   error
 	deleteErr  error
+	polls      []sentPoll
+	pollErr    error
+	stopped    []deletedMessage
+	stopErr    error
+	pinned     []deletedMessage
+	pinErr     error
+	urlTexts   []sentURLMessage
+	urlErr     error
 }
 
 func (f *fakeTelegram) SendMessage(_ context.Context, chatID int64, text string, markup telegram.Markup) (telegram.SentMessage, error) {
@@ -140,6 +161,40 @@ func (f *fakeTelegram) GetChatMember(_ context.Context, chatID, userID int64) (t
 
 func (f *fakeTelegram) DownloadFile(_ context.Context, _ string) ([]byte, error) {
 	return []byte("jpegdata"), nil
+}
+
+func (f *fakeTelegram) SendPoll(_ context.Context, chatID int64, question string, options []string) (telegram.SentMessage, error) {
+	if f.pollErr != nil {
+		return telegram.SentMessage{}, f.pollErr
+	}
+	f.nextID++
+	f.polls = append(f.polls, sentPoll{chatID: chatID, question: question, options: options})
+	return telegram.SentMessage{ID: f.nextID, PollID: fmt.Sprintf("poll-%d", f.nextID)}, nil
+}
+
+func (f *fakeTelegram) StopPoll(_ context.Context, chatID, messageID int64) error {
+	if f.stopErr != nil {
+		return f.stopErr
+	}
+	f.stopped = append(f.stopped, deletedMessage{chatID: chatID, messageID: messageID})
+	return nil
+}
+
+func (f *fakeTelegram) PinChatMessage(_ context.Context, chatID, messageID int64) error {
+	if f.pinErr != nil {
+		return f.pinErr
+	}
+	f.pinned = append(f.pinned, deletedMessage{chatID: chatID, messageID: messageID})
+	return nil
+}
+
+func (f *fakeTelegram) SendGroupURLMessage(_ context.Context, chatID int64, text, buttonText, url string) (telegram.SentMessage, error) {
+	if f.urlErr != nil {
+		return telegram.SentMessage{}, f.urlErr
+	}
+	f.nextID++
+	f.urlTexts = append(f.urlTexts, sentURLMessage{chatID: chatID, text: text, button: buttonText, url: url})
+	return telegram.SentMessage{ID: f.nextID}, nil
 }
 
 func newService(t *testing.T) (*store.Store, *fakeTelegram, *botpkg.Service) {

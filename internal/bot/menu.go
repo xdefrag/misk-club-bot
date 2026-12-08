@@ -23,9 +23,13 @@ func (s *Service) mainMenu(ctx context.Context, chatID int64, who actor) bool {
 	if !ok {
 		return false
 	}
+	surveysText, ok := s.button(ctx, "bot.menu.surveys")
+	if !ok {
+		return false
+	}
 	markup := telegram.Markup{Reply: &telegram.ReplyKeyboard{Rows: [][]string{
 		{newText, nextText},
-		{applicationsText},
+		{applicationsText, surveysText},
 	}}}
 	return s.sendKey(ctx, chatID, "bot.start.admin", map[string]any{"Name": who.Name}, markup)
 }
@@ -86,7 +90,14 @@ func (s *Service) meetingMenu(ctx context.Context, chatID, meetingID int64) bool
 		return false
 	}
 
-	rows, ok := s.meetingButtons(ctx, meetingID, m, len(topics) > 0, active)
+	hasRSVP := false
+	if round, err := s.store.LatestRSVPRound(ctx, meetingID); err == nil {
+		hasRSVP = round.State == "open" || round.State == "closed"
+	} else if !store.ErrNoRows(err) {
+		s.failDB(ctx, "latest_rsvp_round", err)
+	}
+
+	rows, ok := s.meetingButtons(ctx, meetingID, m, len(topics) > 0, active, hasRSVP)
 	if !ok {
 		return false
 	}
@@ -97,7 +108,7 @@ func (s *Service) meetingMenu(ctx context.Context, chatID, meetingID int64) bool
 	return true
 }
 
-func (s *Service) meetingButtons(ctx context.Context, meetingID int64, m store.Meeting, hasTopics, active bool) ([][]telegram.Button, bool) {
+func (s *Service) meetingButtons(ctx context.Context, meetingID int64, m store.Meeting, hasTopics, active, hasRSVP bool) ([][]telegram.Button, bool) {
 	add := func(key, data string, row *[]telegram.Button) bool {
 		text, ok := s.button(ctx, key)
 		if !ok {
@@ -165,6 +176,14 @@ func (s *Service) meetingButtons(ctx context.Context, meetingID int64, m store.M
 		}
 	}
 	rows = append(rows, row)
+
+	if hasRSVP {
+		row = nil
+		if !add("bot.btn.rsvp", fmt.Sprintf("rsvp:list:%d", meetingID), &row) {
+			return nil, false
+		}
+		rows = append(rows, row)
+	}
 
 	row = nil
 	if !add("bot.btn.back", "mtg:back", &row) {

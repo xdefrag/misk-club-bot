@@ -113,6 +113,10 @@ func (s *Service) createMeeting(ctx context.Context, user models.User, raw strin
 
 	s.publishNew(ctx, created, posterAsset, caption, who, "announcement.published")
 
+	if _, _, err := s.scheduleRSVPForMeeting(ctx, created, who); err != nil {
+		s.notifyFailure(ctx, "rsvp.schedule_round", err, "meeting_id", created.ID)
+	}
+
 	s.finishAction(ctx, user.ID, created.ID)
 	return nil
 }
@@ -210,6 +214,10 @@ func (s *Service) changeDatetime(ctx context.Context, user models.User, meetingI
 	}
 	logx.From(ctx).Info("meeting.datetime_changed",
 		"meeting_id", meetingID, "old_starts_at", m.StartsAt, "new_starts_at", updated.StartsAt)
+
+	if err := s.recalcRSVPForMeeting(ctx, updated, who, "rescheduled"); err != nil {
+		s.notifyFailure(ctx, "rsvp.reschedule_round", err, "meeting_id", meetingID)
+	}
 
 	s.syncPublication(ctx, updated, who, "")
 
@@ -492,6 +500,10 @@ func (s *Service) cancelMeeting(ctx context.Context, user models.User, meetingID
 		}
 		logx.From(ctx).Info("meeting.cancelled", "meeting_id", meetingID)
 		m.Status = "cancelled"
+	}
+
+	if err := s.stopRSVPForMeeting(ctx, meetingID, "cancelled", who); err != nil {
+		s.notifyFailure(ctx, "rsvp.cancel_round", err, "meeting_id", meetingID)
 	}
 
 	publication, err := s.store.Publication(ctx, meetingID)

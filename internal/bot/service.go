@@ -31,6 +31,10 @@ type Telegram interface {
 	GetChatAdministrators(ctx context.Context, chatID int64) ([]int64, error)
 	GetChatMember(ctx context.Context, chatID, userID int64) (telegram.MemberState, error)
 	DownloadFile(ctx context.Context, fileID string) ([]byte, error)
+	SendPoll(ctx context.Context, chatID int64, question string, options []string) (telegram.SentMessage, error)
+	StopPoll(ctx context.Context, chatID, messageID int64) error
+	PinChatMessage(ctx context.Context, chatID, messageID int64) error
+	SendGroupURLMessage(ctx context.Context, chatID int64, text, buttonText, url string) (telegram.SentMessage, error)
 }
 
 // Service обрабатывает обновления Telegram.
@@ -42,6 +46,8 @@ type Service struct {
 	clubChannelID int64
 	admins        *adminCache
 	now           func() time.Time
+	botUsername   string
+	telegramGate  sync.Mutex
 }
 
 // New создаёт службу бота.
@@ -54,6 +60,18 @@ func New(st *store.Store, tx *texts.Texts, tg Telegram, clubChatID, clubChannelI
 		clubChannelID: clubChannelID,
 		admins:        newAdminCache(5*time.Minute, time.Now),
 		now:           time.Now,
+	}
+}
+
+// SetBotUsername сохраняет имя бота для Direct Link Mini App.
+func (s *Service) SetBotUsername(name string) {
+	s.botUsername = name
+}
+
+// SetNow подменяет текущее время; используется внедряемыми часами в тестах.
+func (s *Service) SetNow(now func() time.Time) {
+	if now != nil {
+		s.now = now
 	}
 }
 
@@ -140,6 +158,8 @@ func updateIDFromContext(ctx context.Context) (int64, bool) {
 }
 
 func (s *Service) processStored(ctx context.Context, u *models.Update) {
+	s.telegramGate.Lock()
+	defer s.telegramGate.Unlock()
 	err := s.processSafely(ctx, u)
 	if err != nil {
 		id := logx.Fail(ctx, s.store, "update.processing_failed", err, "update_id", u.ID)
@@ -168,9 +188,10 @@ func (s *Service) processSafely(ctx context.Context, u *models.Update) (err erro
 		return s.handleChatMember(ctx, u.ChatMember)
 	case u.MyChatMember != nil:
 		return s.handleMyChatMember(ctx, u.MyChatMember)
-	case u.Poll != nil, u.PollAnswer != nil:
-		logx.From(ctx).Debug("update.stored", "update_id", u.ID, "types", updateTypes(u))
-		return nil
+	case u.Poll != nil:
+		return s.handlePoll(ctx, u.Poll)
+	case u.PollAnswer != nil:
+		return s.handlePollAnswer(ctx, u.PollAnswer)
 	default:
 		logx.From(ctx).Debug("update.ignored", "update_id", u.ID, "types", updateTypes(u))
 		return nil

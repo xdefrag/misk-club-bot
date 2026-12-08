@@ -109,6 +109,7 @@ func runServe(ctx context.Context, _ *cli.Command) error {
 		logx.Fail(ctx, st, "telegram.request_failed", err, "request_id", "app", "operation", "get_me")
 		return err
 	}
+	botService.SetBotUsername(botUsername)
 
 	if err := botService.ProcessPending(ctx); err != nil {
 		logx.Fail(ctx, st, "database.request_failed", err, "request_id", "app", "operation", "process_pending")
@@ -143,6 +144,11 @@ func runServe(ctx context.Context, _ *cli.Command) error {
 	go func() {
 		defer wg.Done()
 		tg.Start(ctx)
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		botService.RunScheduler(ctx)
 	}()
 
 	serverErr := make(chan error, 1)

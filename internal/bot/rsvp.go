@@ -1,0 +1,419 @@
+package bot
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-telegram/bot/models"
+
+	"misk-club-bot/internal/logx"
+	"misk-club-bot/internal/store"
+	"misk-club-bot/internal/telegram"
+	"misk-club-bot/internal/texts"
+)
+
+const (
+	// defaultRSVPLeadSeconds — опрос публикуется за 36 часов до встречи.
+	defaultRSVPLeadSeconds = int64(36 * 60 * 60)
+	// defaultRSVPDeadlineSeconds — голосование закрывается за час до встречи.
+	defaultRSVPDeadlineSeconds = int64(60 * 60)
+	// rsvpPollYes и rsvpPollNo — фиксированные индексы вариантов Telegram.
+	rsvpPollYes = 0
+	rsvpPollNo  = 1
+)
+
+// handlePoll фиксирует обновление опроса в журнале; состояние раунда меняет
+// планировщик, а не клиентское обновление.
+func (s *Service) handlePoll(ctx context.Context, poll *models.Poll) error {
+	if poll == nil || poll.ID == "" {
+		return nil
+	}
+	if _, err := s.store.RSVPRoundByPollID(ctx, poll.ID); err != nil {
+		if store.ErrNoRows(err) {
+			logx.From(ctx).Debug("rsvp.unknown_poll", "poll_id", poll.ID)
+			return nil
+		}
+		return err
+	}
+	logx.From(ctx).Debug("rsvp.poll_update", "poll_id", poll.ID, "is_closed", poll.IsClosed)
+	return nil
+}
+
+// handlePollAnswer применяет голос только для известного открытого раунда и
+// только к пользовательской отметке, пришедшей в проверенном update.
+func (s *Service) handlePollAnswer(ctx context.Context, answer *models.PollAnswer) error {
+	if answer == nil {
+		return nil
+	}
+	if answer.User == nil {
+		logx.From(ctx).Debug("rsvp.answer_without_user", "poll_id", answer.PollID)
+		return nil
+	}
+	round, err := s.store.RSVPRoundByPollID(ctx, answer.PollID)
+	if err != nil {
+		if store.ErrNoRows(err) {
+			logx.From(ctx).Debug("rsvp.unknown_poll", "poll_id", answer.PollID)
+			return nil
+		}
+		return err
+	}
+	if round.State != "open" {
+		logx.From(ctx).Debug("rsvp.answer_ignored", "poll_id", answer.PollID, "state", round.State)
+		return nil
+	}
+	now := s.now().Unix()
+	if now >= round.DeadlineAt {
+		logx.From(ctx).Debug("rsvp.answer_after_deadline", "poll_id", answer.PollID)
+		return nil
+	}
+
+	state := ""
+	switch {
+	case len(answer.OptionIDs) == 0:
+		state = "withdrawn"
+	case len(answer.OptionIDs) == 1 && answer.OptionIDs[0] == rsvpPollYes:
+		state = "yes"
+	case len(answer.OptionIDs) == 1 && answer.OptionIDs[0] == rsvpPollNo:
+		state = "no"
+	default:
+		logx.From(ctx).Debug("rsvp.answer_invalid_options", "poll_id", answer.PollID, "options", answer.OptionIDs)
+		return nil
+	}
+
+	user := *answer.User
+	if err := s.store.SaveUser(ctx, clubUser(user)); err != nil {
+		s.failDB(ctx, "save_user", err)
+		return err
+	}
+	updateID, _ := updateIDFromContext(ctx)
+	changed, err := s.store.ApplyPollAnswer(ctx, round.ID, user.ID, state, actorFromUser(user).Name, updateID, now, store.AuditEntry{})
+	if err != nil {
+		if errors.Is(err, store.ErrRSVPRoundClosed) {
+			logx.From(ctx).Debug("rsvp.answer_round_closed", "round_id", round.ID)
+			return nil
+		}
+		return err
+	}
+	if changed {
+		logx.From(ctx).Info("rsvp.answer_applied", "round_id", round.ID, "user_id", user.ID, "state", state)
+	}
+	return nil
+}
+
+// scheduleRSVPForMeeting создаёт раунд и задачи публикации/закрытия, если до
+// встречи остаётся не меньше настроенного срока публикации.
+func (s *Service) scheduleRSVPForMeeting(ctx context.Context, m store.Meeting, who actor) (store.RSVPRound, bool, error) {
+	if m.Status != "scheduled" {
+		return store.RSVPRound{}, false, nil
+	}
+	now := s.now()
+	lead, err := s.secondsSetting(ctx, "rsvp.lead_seconds", defaultRSVPLeadSeconds)
+	if err != nil {
+		return store.RSVPRound{}, false, err
+	}
+	deadlineLead, err := s.secondsSetting(ctx, "rsvp.deadline_seconds", defaultRSVPDeadlineSeconds)
+	if err != nil {
+		return store.RSVPRound{}, false, err
+	}
+	if m.StartsAt-now.Unix() < lead {
+		logx.From(ctx).Debug("rsvp.round_not_needed", "meeting_id", m.ID, "starts_at", m.StartsAt)
+		return store.RSVPRound{}, false, nil
+	}
+	if latest, err := s.store.LatestRSVPRound(ctx, m.ID); err == nil {
+		if latest.State == "scheduled" || latest.State == "open" {
+			return latest, false, nil
+		}
+	} else if !store.ErrNoRows(err) {
+		return store.RSVPRound{}, false, err
+	}
+
+	start := meetingStart(m)
+	place := m.Place
+	if strings.TrimSpace(place) == "" {
+		place = texts.DefaultPlace
+	}
+	round := store.RSVPRound{
+		MeetingID:  m.ID,
+		StartsAt:   m.StartsAt,
+		LocalDate:  start.Format("2006-01-02"),
+		LocalTime:  start.Format("15:04"),
+		TZ:         texts.Location().String(),
+		Place:      place,
+		PublishAt:  m.StartsAt - lead,
+		DeadlineAt: m.StartsAt - deadlineLead,
+	}
+	audit := auditEntry(who, "rsvp.round_created", "rsvp_round", 0, map[string]any{
+		"meeting_id":  m.ID,
+		"starts_at":   m.StartsAt,
+		"publish_at":  round.PublishAt,
+		"deadline_at": round.DeadlineAt,
+	})
+	if who.ID == 0 {
+		audit.ActorType = "system"
+	}
+	created, err := s.store.CreateRSVPRound(ctx, round, audit)
+	if err != nil {
+		return store.RSVPRound{}, false, err
+	}
+	logx.From(ctx).Info("rsvp.round_created", "meeting_id", m.ID, "round_id", created.ID, "publish_at", created.PublishAt)
+	return created, true, nil
+}
+
+// stopRSVPForMeeting останавливает активный раунд и закрывает его опрос в Telegram.
+func (s *Service) stopRSVPForMeeting(ctx context.Context, meetingID int64, reason string, who actor) error {
+	stopped, err := s.store.StopActiveRounds(ctx, meetingID, reason, s.now().Unix(), auditEntry(who, "rsvp.round_stopped", "rsvp_round", 0, map[string]any{
+		"meeting_id": meetingID,
+		"reason":     reason,
+	}))
+	if err != nil {
+		return err
+	}
+	for _, round := range stopped {
+		s.stopTelegramPoll(ctx, round, reason)
+	}
+	return nil
+}
+
+// recalcRSVPForMeeting останавливает прежний раунд и создаёт новый по новой дате.
+func (s *Service) recalcRSVPForMeeting(ctx context.Context, m store.Meeting, who actor, reason string) error {
+	if err := s.stopRSVPForMeeting(ctx, m.ID, reason, who); err != nil {
+		return err
+	}
+	_, _, err := s.scheduleRSVPForMeeting(ctx, m, who)
+	return err
+}
+
+// stopTelegramPoll закрывает опрос прежнего раунда; сбой не отменяет остановку
+// раунда и не восстанавливает голоса.
+func (s *Service) stopTelegramPoll(ctx context.Context, round store.RSVPRound, reason string) {
+	if round.State != "open" || round.ChatID == 0 || round.MessageID == 0 {
+		return
+	}
+	err := s.tg.StopPoll(ctx, round.ChatID, round.MessageID)
+	if err != nil {
+		s.notifyFailure(ctx, "rsvp.stop_poll", err, "round_id", round.ID, "reason", reason)
+		return
+	}
+	logx.From(ctx).Info("rsvp.poll_stopped", "round_id", round.ID, "reason", reason)
+}
+
+func (s *Service) secondsSetting(ctx context.Context, key string, fallback int64) (int64, error) {
+	raw, err := s.setting(ctx, key, strconv.FormatInt(fallback, 10))
+	if err != nil {
+		return 0, err
+	}
+	value, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || value < 0 {
+		return 0, fmt.Errorf("parse %s: %q", key, raw)
+	}
+	return value, nil
+}
+
+// notifyFailure записывает сбой, уведомляет настроенных адресатов и возвращает
+// идентификатор записи error_entry.
+func (s *Service) notifyFailure(ctx context.Context, operation string, err error, attrs ...any) int64 {
+	id := logx.Fail(ctx, s.store, operation, err, attrs...)
+	recipients, recErr := s.store.ErrorNotificationRecipients(ctx)
+	if recErr != nil {
+		logx.Error(ctx, "rsvp.notification_recipients_failed", "error", recErr.Error())
+		return id
+	}
+	if len(recipients) == 0 {
+		logx.From(ctx).Debug("rsvp.notification_recipients_empty", "operation", operation)
+		return id
+	}
+	out, renderErr := s.texts.Render(ctx, "error.notification", map[string]any{
+		"Operation": operation,
+		"Message":   err.Error(),
+		"Context":   formatAttrs(attrs),
+	})
+	if renderErr != nil {
+		logx.Error(ctx, "rsvp.notification_render_failed", "error", renderErr.Error())
+		return id
+	}
+	for _, chatID := range recipients {
+		if _, sendErr := s.tg.SendMessage(ctx, chatID, out.Text, telegram.Markup{}); sendErr != nil {
+			logx.Error(ctx, "rsvp.notification_failed", "chat_id", chatID, "error", sendErr.Error())
+		}
+	}
+	return id
+}
+
+func formatAttrs(attrs []any) string {
+	var parts []string
+	for i := 0; i+1 < len(attrs); i += 2 {
+		key, ok := attrs[i].(string)
+		if !ok {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s=%v", key, attrs[i+1]))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// sendRSVPList показывает актуальные отметки «Буду» встречи.
+func (s *Service) sendRSVPList(ctx context.Context, chatID, meetingID int64) error {
+	round, err := s.store.LatestRSVPRound(ctx, meetingID)
+	if err != nil {
+		if store.ErrNoRows(err) {
+			s.sendKey(ctx, chatID, "bot.rsvp.not_found", nil, telegram.Markup{})
+			return nil
+		}
+		s.failDB(ctx, "latest_rsvp_round", err)
+		return err
+	}
+	if round.State != "open" && round.State != "closed" {
+		s.sendKey(ctx, chatID, "bot.rsvp.not_found", nil, telegram.Markup{})
+		return nil
+	}
+	marks, err := s.store.AttendanceMarkList(ctx, round.ID, "yes")
+	if err != nil {
+		s.failDB(ctx, "attendance_marks", err)
+		return err
+	}
+	start := time.Unix(round.StartsAt, 0).In(texts.Location())
+	heading, ok := s.render(ctx, "bot.rsvp.list", map[string]any{
+		"Date":  texts.Date(start),
+		"Count": len(marks),
+	})
+	if !ok {
+		return nil
+	}
+	var rows [][]telegram.Button
+	for _, mark := range marks {
+		name, username := markName(mark)
+		label, ok := s.render(ctx, "bot.rsvp.list_item", map[string]any{
+			"Name":     name,
+			"Username": username,
+		})
+		if !ok {
+			return nil
+		}
+		rows = append(rows, []telegram.Button{{
+			Text: truncate(label.Text, 60),
+			Data: fmt.Sprintf("rsvp:rm:%d:%d", round.ID, mark.UserTGID),
+		}})
+	}
+	back, ok := s.button(ctx, "bot.btn.back")
+	if ok {
+		rows = append(rows, []telegram.Button{{Text: back, Data: fmt.Sprintf("rsvp:back:%d", meetingID)}})
+	}
+	text := heading.Text
+	if len(marks) == 0 {
+		empty, ok := s.render(ctx, "bot.rsvp.empty", nil)
+		if !ok {
+			return nil
+		}
+		text = text + "\n\n" + empty.Text
+	}
+	if _, err := s.tg.SendMessage(ctx, chatID, text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
+		s.failTelegram(ctx, "send_rsvp_list", err)
+		return err
+	}
+	return nil
+}
+
+// confirmRemoveRSVPMark показывает подтверждение снятия отметки.
+func (s *Service) confirmRemoveRSVPMark(ctx context.Context, chatID, roundID, userID int64) error {
+	marks, err := s.store.AttendanceMarkList(ctx, roundID, "yes")
+	if err != nil {
+		s.failDB(ctx, "attendance_marks", err)
+		return err
+	}
+	name := ""
+	for _, mark := range marks {
+		if mark.UserTGID == userID {
+			name, _ = markName(mark)
+			break
+		}
+	}
+	if name == "" {
+		s.sendKey(ctx, chatID, "bot.rsvp.remove_denied", nil, telegram.Markup{})
+		return nil
+	}
+	heading, ok := s.render(ctx, "bot.rsvp.confirm", map[string]any{"Name": name})
+	if !ok {
+		return nil
+	}
+	round, err := s.store.RSVPRound(ctx, roundID)
+	if err != nil {
+		s.failDB(ctx, "rsvp_round", err)
+		return err
+	}
+	yes, ok := s.button(ctx, "bot.btn.yes")
+	if !ok {
+		return nil
+	}
+	no, ok := s.button(ctx, "bot.btn.no")
+	if !ok {
+		return nil
+	}
+	rows := [][]telegram.Button{
+		{{Text: yes, Data: fmt.Sprintf("rsvp:rmyes:%d:%d", roundID, userID)}},
+		{{Text: no, Data: fmt.Sprintf("rsvp:list:%d", round.MeetingID)}},
+	}
+	if _, err := s.tg.SendMessage(ctx, chatID, heading.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
+		s.failTelegram(ctx, "send_rsvp_confirm", err)
+		return err
+	}
+	return nil
+}
+
+// removeRSVPMark снимает отметку «Буду» и показывает обновлённый список.
+func (s *Service) removeRSVPMark(ctx context.Context, user models.User, roundID, targetID int64) error {
+	who := actorFromUser(user)
+	changed, err := s.store.AdminRemoveMark(ctx, roundID, targetID, s.now().Unix(), auditEntry(who, "rsvp.mark_removed", "rsvp_round", roundID, map[string]any{
+		"user_tg_id": targetID,
+	}))
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrRSVPNotYes):
+			s.sendKey(ctx, user.ID, "bot.rsvp.remove_denied", nil, telegram.Markup{})
+			return nil
+		case errors.Is(err, store.ErrRSVPRoundClosed):
+			s.sendKey(ctx, user.ID, "bot.rsvp.remove_denied", nil, telegram.Markup{})
+			return nil
+		default:
+			s.failDB(ctx, "admin_remove_mark", err)
+			return err
+		}
+	}
+	round, err := s.store.RSVPRound(ctx, roundID)
+	if err != nil {
+		s.failDB(ctx, "rsvp_round", err)
+		return err
+	}
+	name := fmt.Sprintf("%d", targetID)
+	if marks, err := s.store.AttendanceMarkList(ctx, roundID, ""); err == nil {
+		for _, mark := range marks {
+			if mark.UserTGID == targetID {
+				name, _ = markName(mark)
+				break
+			}
+		}
+	}
+	if changed {
+		logx.From(ctx).Info("rsvp.mark_removed", "round_id", roundID, "user_id", targetID, "admin_id", who.ID)
+		if removed, ok := s.render(ctx, "bot.rsvp.removed", map[string]any{"Name": name}); ok {
+			if _, err := s.tg.SendMessage(ctx, user.ID, removed.Text, telegram.Markup{}); err != nil {
+				s.failTelegram(ctx, "send_rsvp_removed", err)
+			}
+		}
+	}
+	return s.sendRSVPList(ctx, user.ID, round.MeetingID)
+}
+
+func markName(mark store.AttendanceMarkView) (string, string) {
+	name := strings.TrimSpace(mark.FirstName + " " + mark.LastName)
+	if name == "" {
+		name = mark.Username
+	}
+	if name == "" {
+		name = fmt.Sprintf("%d", mark.UserTGID)
+	}
+	return name, mark.Username
+}

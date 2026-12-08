@@ -1,0 +1,250 @@
+package bot
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"misk-club-bot/internal/logx"
+	"misk-club-bot/internal/store"
+	"misk-club-bot/internal/texts"
+)
+
+const (
+	// schedulerInterval — период проверки просроченных действий.
+	schedulerInterval = 30 * time.Second
+	// schedulerBatch — максимум действий за один тик.
+	schedulerBatch = 50
+)
+
+// RunScheduler запускает фоновую обработку отложенных действий и переживает
+// перезапуск: прерванные отправки не повторяются автоматически.
+func (s *Service) RunScheduler(ctx context.Context) {
+	s.ensureUpcomingRounds(ctx)
+	s.recoverInterruptedActions(ctx)
+	s.RunDueActions(ctx)
+
+	ticker := time.NewTicker(schedulerInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.RunDueActions(ctx)
+		}
+	}
+}
+
+// ensureUpcomingRounds создаёт расписание для подходящих предстоящих встреч,
+// которые появились до миграции или были пропущены при создании.
+func (s *Service) ensureUpcomingRounds(ctx context.Context) {
+	meetings, err := s.store.UpcomingScheduled(ctx, s.now().Unix())
+	if err != nil {
+		logx.Fail(ctx, s.store, "rsvp.upcoming_meetings_failed", err)
+		return
+	}
+	for _, meeting := range meetings {
+		round, created, err := s.scheduleRSVPForMeeting(ctx, meeting, actor{Name: "system"})
+		if err != nil {
+			s.notifyFailure(ctx, "rsvp.schedule_round", err, "meeting_id", meeting.ID)
+			continue
+		}
+		if created {
+			logx.From(ctx).Info("rsvp.round_created", "meeting_id", meeting.ID, "round_id", round.ID)
+		}
+	}
+}
+
+// recoverInterruptedActions помечает действия, прерванные остановкой процесса,
+// как требующие внимания: результат внешнего вызова неизвестен.
+func (s *Service) recoverInterruptedActions(ctx context.Context) {
+	actions, err := s.store.InterruptedActions(ctx, s.now().Unix())
+	if err != nil {
+		logx.Fail(ctx, s.store, "rsvp.recover_actions_failed", err)
+		return
+	}
+	for _, action := range actions {
+		s.telegramGate.Lock()
+		errID := s.notifyFailure(ctx, "rsvp.action_interrupted",
+			errors.New("background action was interrupted; verify the Telegram state before retrying"),
+			"action_id", action.ID, "kind", action.Kind, "round_id", action.RoundID.Int64)
+		s.telegramGate.Unlock()
+		if finishErr := s.store.FinishScheduledAction(ctx, action.ID, "needs_attention", errID, s.now().Unix()); finishErr != nil {
+			logx.Fail(ctx, s.store, "rsvp.finish_action_failed", finishErr, "action_id", action.ID)
+		}
+	}
+}
+
+// RunDueActions выполняет все действия, время которых наступило.
+func (s *Service) RunDueActions(ctx context.Context) {
+	actions, err := s.store.DueScheduledActions(ctx, s.now().Unix(), schedulerBatch)
+	if err != nil {
+		logx.Fail(ctx, s.store, "rsvp.due_actions_failed", err)
+		return
+	}
+	for _, action := range actions {
+		s.telegramGate.Lock()
+		runErr := s.runScheduledAction(ctx, action)
+		s.telegramGate.Unlock()
+		if runErr != nil {
+			logx.Fail(ctx, s.store, "rsvp.action_failed", runErr, "action_id", action.ID, "kind", action.Kind)
+		}
+	}
+}
+
+func (s *Service) runScheduledAction(ctx context.Context, action store.ScheduledAction) error {
+	now := s.now().Unix()
+	claimed, err := s.store.ClaimScheduledAction(ctx, action.ID, now)
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		return nil
+	}
+	switch action.Kind {
+	case "rsvp_publish":
+		return s.runPublishAction(ctx, action, now)
+	case "rsvp_close":
+		return s.runCloseAction(ctx, action, now)
+	default:
+		return s.store.FinishScheduledAction(ctx, action.ID, "cancelled", 0, now)
+	}
+}
+
+func (s *Service) runPublishAction(ctx context.Context, action store.ScheduledAction, now int64) error {
+	if !action.RoundID.Valid {
+		return s.store.FinishScheduledAction(ctx, action.ID, "cancelled", 0, now)
+	}
+	round, err := s.store.RSVPRound(ctx, action.RoundID.Int64)
+	if err != nil {
+		if store.ErrNoRows(err) {
+			return s.store.FinishScheduledAction(ctx, action.ID, "cancelled", 0, now)
+		}
+		return err
+	}
+	if round.State != "scheduled" {
+		return s.store.FinishScheduledAction(ctx, action.ID, "cancelled", 0, now)
+	}
+	meeting, err := s.store.Meeting(ctx, round.MeetingID)
+	if err != nil {
+		return err
+	}
+	if meeting.Status != "scheduled" {
+		return s.store.FinishScheduledAction(ctx, action.ID, "cancelled", 0, now)
+	}
+	if now >= round.DeadlineAt {
+		if err := s.store.MarkRoundSkipped(ctx, round.ID, "deadline_passed", now, s.systemAudit("rsvp.round_skipped", round.ID)); err != nil {
+			return err
+		}
+		logx.From(ctx).Info("rsvp.round_skipped", "round_id", round.ID, "reason", "deadline_passed")
+		return s.store.FinishScheduledAction(ctx, action.ID, "skipped", 0, now)
+	}
+
+	question, ok := s.render(ctx, "rsvp.poll.question", map[string]any{
+		"Date":  texts.Date(time.Unix(round.StartsAt, 0).In(texts.Location())),
+		"Time":  round.LocalTime,
+		"Place": round.Place,
+	})
+	if !ok {
+		errID := s.notifyFailure(ctx, "rsvp.poll_render", errors.New("poll question template is not available"),
+			"round_id", round.ID, "action_id", action.ID)
+		return s.store.FinishScheduledAction(ctx, action.ID, "needs_attention", errID, now)
+	}
+	yes, ok := s.button(ctx, "rsvp.poll.yes")
+	if !ok {
+		errID := s.notifyFailure(ctx, "rsvp.poll_render", errors.New("poll yes option template is not available"),
+			"round_id", round.ID, "action_id", action.ID)
+		return s.store.FinishScheduledAction(ctx, action.ID, "needs_attention", errID, now)
+	}
+	no, ok := s.button(ctx, "rsvp.poll.no")
+	if !ok {
+		errID := s.notifyFailure(ctx, "rsvp.poll_render", errors.New("poll no option template is not available"),
+			"round_id", round.ID, "action_id", action.ID)
+		return s.store.FinishScheduledAction(ctx, action.ID, "needs_attention", errID, now)
+	}
+
+	sent, err := s.tg.SendPoll(ctx, s.clubChatID, question.Text, []string{yes, no})
+	if err != nil {
+		errID := s.notifyFailure(ctx, "rsvp.publish_poll", err, "round_id", round.ID, "action_id", action.ID)
+		return s.store.FinishScheduledAction(ctx, action.ID, "needs_attention", errID, now)
+	}
+	if sent.PollID == "" {
+		errID := s.notifyFailure(ctx, "rsvp.publish_poll", errors.New("telegram returned empty poll id"),
+			"round_id", round.ID, "action_id", action.ID)
+		return s.store.FinishScheduledAction(ctx, action.ID, "needs_attention", errID, now)
+	}
+	if err := s.store.MarkRoundOpen(ctx, round.ID, sent.PollID, s.clubChatID, sent.ID, now); err != nil {
+		s.notifyFailure(ctx, "rsvp.save_poll_ids", err, "round_id", round.ID, "action_id", action.ID)
+		return err
+	}
+	if err := s.store.FinishScheduledAction(ctx, action.ID, "done", 0, now); err != nil {
+		return err
+	}
+	audit := s.systemAudit("rsvp.poll_published", round.ID)
+	audit.Details = `{"poll_saved":true}`
+	_ = s.store.RecordAudit(ctx, audit)
+	logx.From(ctx).Info("rsvp.poll_published", "round_id", round.ID, "message_id", sent.ID)
+
+	if err := s.tg.PinChatMessage(ctx, s.clubChatID, sent.ID); err != nil {
+		s.notifyFailure(ctx, "rsvp.pin_poll", err, "round_id", round.ID)
+	} else {
+		logx.From(ctx).Info("rsvp.poll_pinned", "round_id", round.ID, "message_id", sent.ID)
+	}
+	return nil
+}
+
+func (s *Service) runCloseAction(ctx context.Context, action store.ScheduledAction, now int64) error {
+	if !action.RoundID.Valid {
+		return s.store.FinishScheduledAction(ctx, action.ID, "cancelled", 0, now)
+	}
+	round, err := s.store.RSVPRound(ctx, action.RoundID.Int64)
+	if err != nil {
+		if store.ErrNoRows(err) {
+			return s.store.FinishScheduledAction(ctx, action.ID, "cancelled", 0, now)
+		}
+		return err
+	}
+	switch round.State {
+	case "closed":
+		return s.store.FinishScheduledAction(ctx, action.ID, "done", 0, now)
+	case "open":
+	default:
+		return s.store.FinishScheduledAction(ctx, action.ID, "cancelled", 0, now)
+	}
+	if round.ChatID != 0 && round.MessageID != 0 {
+		if err := s.tg.StopPoll(ctx, round.ChatID, round.MessageID); err != nil && !telegramPollClosed(err) {
+			s.notifyFailure(ctx, "rsvp.close_poll", err, "round_id", round.ID, "action_id", action.ID)
+		}
+	}
+	if _, err := s.store.CloseRound(ctx, round.ID, "deadline", now, s.systemAudit("rsvp.round_closed", round.ID)); err != nil {
+		return err
+	}
+	if err := s.store.FinishScheduledAction(ctx, action.ID, "done", 0, now); err != nil {
+		return err
+	}
+	logx.From(ctx).Info("rsvp.round_closed", "round_id", round.ID)
+	return nil
+}
+
+func (s *Service) systemAudit(action string, entityID int64) store.AuditEntry {
+	return store.AuditEntry{
+		Action:     action,
+		EntityType: "rsvp_round",
+		EntityID:   entityID,
+		ActorType:  "system",
+		Details:    "{}",
+	}
+}
+
+// telegramPollClosed сообщает, что Telegram уже закрыл опрос.
+func telegramPollClosed(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := err.Error()
+	return strings.Contains(message, "poll has already been closed") ||
+		strings.Contains(message, "poll is closed") ||
+		strings.Contains(message, "poll was closed")
+}

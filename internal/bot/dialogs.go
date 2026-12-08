@@ -74,6 +74,7 @@ func (s *Service) handleMessage(ctx context.Context, msg *models.Message) error 
 	newText, _ := s.button(ctx, "bot.menu.new_meeting")
 	nextText, _ := s.button(ctx, "bot.menu.next_meeting")
 	applicationsText, _ := s.button(ctx, "bot.menu.applications")
+	surveysText, _ := s.button(ctx, "bot.menu.surveys")
 	switch text {
 	case newText:
 		if err := s.startNewMeeting(ctx, user.ID); err != nil {
@@ -83,6 +84,8 @@ func (s *Service) handleMessage(ctx context.Context, msg *models.Message) error 
 		s.nextMeetingList(ctx, user.ID)
 	case applicationsText:
 		s.applicationsMenu(ctx, user.ID)
+	case surveysText:
+		s.surveysMenu(ctx, user.ID)
 	default:
 		s.mainMenu(ctx, user.ID, actorFromUser(user))
 	}
@@ -379,6 +382,37 @@ func (s *Service) handleCallback(ctx context.Context, cq *models.CallbackQuery) 
 			return nil
 		}
 		return s.openMeeting(ctx, user.ID, id)
+
+	case strings.HasPrefix(data, "rsvp:list:"):
+		id, ok := callbackID(data, "rsvp:list:")
+		if !ok {
+			return nil
+		}
+		return s.sendRSVPList(ctx, user.ID, id)
+
+	case strings.HasPrefix(data, "rsvp:rm:"):
+		roundID, targetID, ok := callbackPair(data, "rsvp:rm:")
+		if !ok {
+			return nil
+		}
+		return s.confirmRemoveRSVPMark(ctx, user.ID, roundID, targetID)
+
+	case strings.HasPrefix(data, "rsvp:rmyes:"):
+		roundID, targetID, ok := callbackPair(data, "rsvp:rmyes:")
+		if !ok {
+			return nil
+		}
+		return s.removeRSVPMark(ctx, user, roundID, targetID)
+
+	case strings.HasPrefix(data, "rsvp:back:"):
+		id, ok := callbackID(data, "rsvp:back:")
+		if !ok {
+			return nil
+		}
+		return s.openMeeting(ctx, user.ID, id)
+
+	case strings.HasPrefix(data, "srv:"):
+		return s.handleSurveyCallback(ctx, user, data)
 
 	case strings.HasPrefix(data, "app:"):
 		return s.handleApplicationCallback(ctx, user, data)
