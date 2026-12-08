@@ -199,6 +199,10 @@ func (s *Service) handleChatMember(ctx context.Context, update *models.ChatMembe
 	}
 	state := membershipState(update.NewChatMember)
 	oldState := membershipState(update.OldChatMember)
+	if state != "member" && state != "left" {
+		logx.From(ctx).Debug("membership.unknown_state", "user_id", member.ID, "resource", resource)
+		return nil
+	}
 	who := actorFromUser(*member)
 	now := s.now().Unix()
 

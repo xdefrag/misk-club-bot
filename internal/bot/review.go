@@ -76,7 +76,7 @@ func (s *Service) applicationList(ctx context.Context, chatID int64, kind string
 		apps = apps[:applicationPageSize]
 	}
 	if len(apps) == 0 && offset == 0 {
-		return s.sendKey(ctx, chatID, emptyKey, nil, s.applicationsBackMarkup(ctx, kind, offset))
+		return s.sendKey(ctx, chatID, emptyKey, nil, s.applicationsBackMarkup(ctx))
 	}
 
 	heading, ok := s.render(ctx, headingKey, map[string]any{"Count": total})
@@ -140,13 +140,13 @@ func (s *Service) applicationList(ctx context.Context, chatID int64, kind string
 	return true
 }
 
-func (s *Service) applicationsBackMarkup(ctx context.Context, kind string, offset int) telegram.Markup {
+func (s *Service) applicationsBackMarkup(ctx context.Context) telegram.Markup {
 	back, ok := s.button(ctx, "bot.btn.back")
 	if !ok {
 		return telegram.Markup{}
 	}
 	return telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: [][]telegram.Button{{
-		{Text: back, Data: fmt.Sprintf("app:list:%s:%d", kind, offset)},
+		{Text: back, Data: "app:menu"},
 	}}}}
 }
 
