@@ -134,13 +134,39 @@ type InboundUpdate struct {
 	ErrorID    sql.NullInt64 `db:"error_id"`
 }
 
-// DialogState — состояние диалога администратора.
+// DialogState — состояние диалога пользователя.
 type DialogState struct {
-	UserTGID  int64  `db:"user_tg_id"`
-	Flow      string `db:"flow"`
-	Step      string `db:"step"`
-	MeetingID int64  `db:"meeting_id"`
-	UpdatedAt int64  `db:"updated_at"`
+	UserTGID      int64  `db:"user_tg_id"`
+	Flow          string `db:"flow"`
+	Step          string `db:"step"`
+	MeetingID     int64  `db:"meeting_id"`
+	ApplicationID int64  `db:"application_id"`
+	UpdatedAt     int64  `db:"updated_at"`
+}
+
+// Application — заявка на вступление в клуб.
+type Application struct {
+	ID                    int64         `db:"id"`
+	UserTGID              int64         `db:"user_tg_id"`
+	Message               string        `db:"message"`
+	ApplicantName         string        `db:"applicant_name"`
+	ApplicantUsername     string        `db:"applicant_username"`
+	Status                string        `db:"status"`
+	SubmittedAt           int64         `db:"submitted_at"`
+	UpdatedAt             int64         `db:"updated_at"`
+	PreviousApplicationID sql.NullInt64 `db:"previous_application_id"`
+	RepeatAfter           sql.NullInt64 `db:"repeat_after"`
+}
+
+// ApplicationDecision — неизменяемое решение администратора по заявке.
+type ApplicationDecision struct {
+	ID            int64          `db:"id"`
+	ApplicationID int64          `db:"application_id"`
+	Decision      string         `db:"decision"`
+	AdminTGID     int64          `db:"admin_tg_id"`
+	AdminName     string         `db:"admin_name"`
+	DecidedAt     int64          `db:"decided_at"`
+	Reason        sql.NullString `db:"reason"`
 }
 
 var (
@@ -159,5 +185,9 @@ var (
 	templateColumns       = []string{"id", "template_key", "version", "text", "author", "created_at", "is_active"}
 	auditColumns          = []string{"id", "at", "action", "entity_type", "entity_id", "actor_type", "actor_tg_id", "actor_name", "details"}
 	updateColumns         = []string{"update_id", "received_at", "type", "payload", "status", "attempts", "error_id"}
-	dialogColumns         = []string{"user_tg_id", "flow", "step", "meeting_id", "updated_at"}
+	dialogColumns         = []string{"user_tg_id", "flow", "step", "meeting_id", "application_id", "updated_at"}
+	applicationColumns    = []string{
+		"id", "user_tg_id", "message", "applicant_name", "applicant_username",
+		"status", "submitted_at", "updated_at", "previous_application_id", "repeat_after",
+	}
 )

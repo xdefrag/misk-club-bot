@@ -63,14 +63,15 @@ func (s *Store) PendingUpdates(ctx context.Context) ([]InboundUpdate, error) {
 func (s *Store) SaveDialog(ctx context.Context, state DialogState) error {
 	//nolint:forbidigo // dialog_state has a non-id key and needs an upsert.
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO dialog_state (user_tg_id, flow, step, meeting_id, updated_at)
-		 VALUES (?, ?, ?, ?, ?)
+		`INSERT INTO dialog_state (user_tg_id, flow, step, meeting_id, application_id, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(user_tg_id) DO UPDATE SET
 		     flow = excluded.flow,
 		     step = excluded.step,
 		     meeting_id = excluded.meeting_id,
+		     application_id = excluded.application_id,
 		     updated_at = excluded.updated_at`,
-		state.UserTGID, state.Flow, state.Step, state.MeetingID, time.Now().Unix())
+		state.UserTGID, state.Flow, state.Step, state.MeetingID, state.ApplicationID, time.Now().Unix())
 	return err
 }
 
