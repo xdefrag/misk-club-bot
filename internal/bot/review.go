@@ -239,6 +239,18 @@ func (s *Service) handleApplicationCallback(ctx context.Context, user models.Use
 			return nil
 		}
 		s.openApplication(ctx, user.ID, id)
+	case strings.HasPrefix(data, "app:approve:"):
+		id, ok := callbackID(data, "app:approve:")
+		if !ok {
+			return nil
+		}
+		return s.approveApplication(ctx, user, id)
+	case strings.HasPrefix(data, "app:reject:"):
+		id, ok := callbackID(data, "app:reject:")
+		if !ok {
+			return nil
+		}
+		return s.startRejection(ctx, user, id)
 	default:
 		s.applicationsMenu(ctx, user.ID)
 	}

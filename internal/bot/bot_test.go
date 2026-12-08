@@ -58,6 +58,7 @@ type fakeTelegram struct {
 	adminErr   error
 	members    map[int64]map[int64]telegram.MemberState
 	memberErr  error
+	sendErr    map[int64]error
 	texts      []sentText
 	photos     []sentPhoto
 	captions   []captionEdit
@@ -72,6 +73,9 @@ type fakeTelegram struct {
 }
 
 func (f *fakeTelegram) SendMessage(_ context.Context, chatID int64, text string, markup telegram.Markup) (telegram.SentMessage, error) {
+	if err := f.sendErr[chatID]; err != nil {
+		return telegram.SentMessage{}, err
+	}
 	f.nextID++
 	f.texts = append(f.texts, sentText{chatID: chatID, text: text, markup: markup})
 	return telegram.SentMessage{ID: f.nextID}, nil
@@ -979,6 +983,131 @@ func TestNonAdminCannotOpenApplicationCard(t *testing.T) {
 
 	fake.callback(service, 999, fmt.Sprintf("app:open:%d", app.ID))
 	assert.Equal(t, "Этот бот предназначен для администраторов клуба.", fake.lastText().text)
+}
+
+func applicantMessages(fake *fakeTelegram, userID int64) []string {
+	var messages []string
+	for _, message := range fake.texts {
+		if message.chatID == userID {
+			messages = append(messages, message.text)
+		}
+	}
+	return messages
+}
+
+func TestApproveApplicationIsIdempotent(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	app := seedApplication(t, st, 940, "Прошу одобрить", time.Now().Unix())
+
+	fake.callback(service, 100, fmt.Sprintf("app:approve:%d", app.ID))
+	approved, err := st.Application(ctx, app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "approved_waiting", approved.Status)
+
+	messages := applicantMessages(fake, 940)
+	require.Len(t, messages, 1)
+	assert.Contains(t, messages[0], "одобрена")
+
+	fake.callback(service, 100, fmt.Sprintf("app:approve:%d", app.ID))
+	assert.Contains(t, fake.lastText().text, "Решение уже принято")
+
+	approved, err = st.Application(ctx, app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "approved_waiting", approved.Status)
+	assert.Len(t, applicantMessages(fake, 940), 1)
+
+	audit, err := st.AuditEntries(ctx, 10)
+	require.NoError(t, err)
+	approvedAudits := 0
+	for _, entry := range audit {
+		if entry.Action == "application.approved" {
+			approvedAudits++
+		}
+	}
+	assert.Equal(t, 1, approvedAudits)
+}
+
+func TestRejectApplicationRequiresReasonAndSetsRepeatDate(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	app := seedApplication(t, st, 941, "Заявка на отказ", time.Now().Unix())
+
+	fake.callback(service, 100, fmt.Sprintf("app:reject:%d", app.ID))
+	assert.Contains(t, fake.lastText().text, "Отправьте причину отказа")
+	state, err := st.Dialog(ctx, 100)
+	require.NoError(t, err)
+	assert.Equal(t, "application_review", state.Flow)
+	assert.Equal(t, app.ID, state.ApplicationID)
+
+	fake.send(service, 100, "")
+	assert.Contains(t, fake.lastText().text, "не может быть пустой")
+	stillPending, err := st.Application(ctx, app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "pending", stillPending.Status)
+
+	fake.send(service, 100, "Сейчас клуб не набирает участников")
+	rejected, err := st.Application(ctx, app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "rejected", rejected.Status)
+	require.True(t, rejected.RepeatAfter.Valid)
+	assert.InDelta(t, time.Now().Add(7*24*time.Hour).Unix(), rejected.RepeatAfter.Int64, 120)
+
+	messages := applicantMessages(fake, 941)
+	require.Len(t, messages, 1)
+	assert.Contains(t, messages[0], "Сейчас клуб не набирает участников")
+	assert.Contains(t, messages[0], "Повторная заявка доступна")
+
+	state, err = st.Dialog(ctx, 100)
+	require.NoError(t, err)
+	assert.Empty(t, state.Flow)
+
+	// Повторная stale-кнопка не меняет решение и не дублирует ответ.
+	fake.callback(service, 100, fmt.Sprintf("app:reject:%d", app.ID))
+	assert.Contains(t, fake.lastText().text, "Решение уже принято")
+	assert.Len(t, applicantMessages(fake, 941), 1)
+}
+
+func TestCancelRejectReasonKeepsApplication(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	app := seedApplication(t, st, 942, "Заявка", time.Now().Unix())
+
+	fake.callback(service, 100, fmt.Sprintf("app:reject:%d", app.ID))
+	fake.callback(service, 100, "mtg:cancelinput")
+
+	stillPending, err := st.Application(ctx, app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "pending", stillPending.Status)
+	state, err := st.Dialog(ctx, 100)
+	require.NoError(t, err)
+	assert.Empty(t, state.Flow)
+	assert.Contains(t, fake.lastText().text, "Текст заявки")
+}
+
+func TestApplicantDeliveryFailureDoesNotRollbackDecision(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	app := seedApplication(t, st, 943, "Заявка", time.Now().Unix())
+	fake.sendErr = map[int64]error{943: errors.New("bot was blocked by the user")}
+
+	fake.callback(service, 100, fmt.Sprintf("app:approve:%d", app.ID))
+
+	approved, err := st.Application(ctx, app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "approved_waiting", approved.Status)
+	assert.Empty(t, applicantMessages(fake, 943))
+
+	entries, err := st.ErrorEntries(ctx, 10)
+	require.NoError(t, err)
+	found := false
+	for _, entry := range entries {
+		if entry.Operation == "application.applicant_notify_failed" {
+			found = true
+			assert.NotContains(t, entry.Context, "Заявка")
+		}
+	}
+	assert.True(t, found)
 }
 
 func TestSkipDescriptionKeepsExistingValue(t *testing.T) {

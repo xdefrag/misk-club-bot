@@ -60,6 +60,10 @@ func (s *Service) handleMessage(ctx context.Context, msg *models.Message) error 
 	if len(msg.Photo) > 0 && state.Step == "poster" {
 		return s.handlePhotoInput(ctx, user, state, msg)
 	}
+	if state.Flow == "application_review" && state.Step == "reject_reason" && text == "" {
+		s.sendInputKey(ctx, user.ID, "bot.app.reason_required", nil)
+		return nil
+	}
 	if text != "" && state.Step != "" {
 		return s.handleTextInput(ctx, user, state, text)
 	}
@@ -149,6 +153,10 @@ func (s *Service) handleTextInput(ctx context.Context, user models.User, state s
 		case "place":
 			return s.changePlace(ctx, user, state.MeetingID, text)
 		}
+	case "application_review":
+		if state.Step == "reject_reason" && state.ApplicationID != 0 {
+			return s.submitRejection(ctx, user, state.ApplicationID, text)
+		}
 	}
 	if err := s.resetDialog(ctx, user.ID); err != nil {
 		return err
@@ -211,9 +219,12 @@ func (s *Service) handleCallback(ctx context.Context, cq *models.CallbackQuery) 
 			return err
 		}
 		s.sendKey(ctx, user.ID, "bot.common.cancelled", nil, telegram.Markup{})
-		if state.Flow == "meeting" && state.MeetingID != 0 {
+		switch {
+		case state.Flow == "meeting" && state.MeetingID != 0:
 			s.meetingMenu(ctx, user.ID, state.MeetingID)
-		} else {
+		case state.Flow == "application_review" && state.ApplicationID != 0:
+			s.openApplication(ctx, user.ID, state.ApplicationID)
+		default:
 			s.mainMenu(ctx, user.ID, actorFromUser(user))
 		}
 
