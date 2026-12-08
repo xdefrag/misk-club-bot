@@ -229,6 +229,22 @@ a:focus-visible {
     background: var(--color-bg);
 }
 
+.app-meeting__poster-link {
+    display: block;
+    color: inherit;
+    text-decoration: none;
+}
+
+.app-meeting__title-link {
+    color: inherit;
+    text-decoration: none;
+}
+
+.app-meeting__title-link:hover,
+.app-meeting__title-link:focus-visible {
+    color: var(--color-accent);
+}
+
 .app-meeting__body {
     display: flex;
     flex-direction: column;

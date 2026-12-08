@@ -409,6 +409,7 @@ func TestMiniAppPublicPages(t *testing.T) {
 	assert.Contains(t, body, texts.Date(nextStart))
 	assert.Contains(t, body, `href="/app/archive"`)
 	assert.Contains(t, body, `href="/app/me"`)
+	assert.Contains(t, body, `href="/app/meetings/`+next.Slug+`"`)
 	assert.Contains(t, body, "https://t.me/misk_bot?start=apply")
 	assert.Contains(t, body, "data-telegram-link")
 	assert.Contains(t, body, "Афиша встречи "+texts.Date(nextStart))
@@ -566,11 +567,11 @@ func TestMiniAppMeReturnsMemberStateWithoutPersonalData(t *testing.T) {
 	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
 	assert.Equal(t, "noindex, nofollow", rec.Header().Get("X-Robots-Tag"))
 	var payload struct {
-		Member                bool `json:"member"`
-		PersonalDataAvailable bool `json:"personal_data_available"`
+		Status                string `json:"status"`
+		PersonalDataAvailable bool   `json:"personal_data_available"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
-	assert.True(t, payload.Member)
+	assert.Equal(t, "member", payload.Status)
 	assert.False(t, payload.PersonalDataAvailable)
 	assert.NotContains(t, rec.Body.String(), "42")
 	assert.NotContains(t, rec.Body.String(), "tester")
@@ -592,15 +593,27 @@ func TestMiniAppMeReturnsMemberStateWithoutPersonalData(t *testing.T) {
 	}
 }
 
+func decodeMiniAppState(t *testing.T, rec *httptest.ResponseRecorder) (string, bool) {
+	t.Helper()
+	var payload struct {
+		Status                string `json:"status"`
+		PersonalDataAvailable bool   `json:"personal_data_available"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+	return payload.Status, payload.PersonalDataAvailable
+}
+
 func TestMiniAppMeMembershipRules(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("nonmember gets public state only", func(t *testing.T) {
+	t.Run("all checks succeed and show nonmember", func(t *testing.T) {
 		checker := &fakeMembership{}
 		_, _, handler := newSiteWithMiniApp(t, "test", "misk_bot", miniAppDeps(checker, -100, -200))
 		rec := miniAppMeRequest(t, handler, "/api/miniapp/me", validInitData(t))
 		require.Equal(t, http.StatusOK, rec.Code)
-		assert.Contains(t, rec.Body.String(), `"member":false`)
+		status, personal := decodeMiniAppState(t, rec)
+		assert.Equal(t, "non_member", status)
+		assert.False(t, personal)
 	})
 
 	t.Run("membership in channel only is enough", func(t *testing.T) {
@@ -611,7 +624,8 @@ func TestMiniAppMeMembershipRules(t *testing.T) {
 		_, _, handler := newSiteWithMiniApp(t, "test", "misk_bot", miniAppDeps(checker, -100, -200))
 		rec := miniAppMeRequest(t, handler, "/api/miniapp/me", validInitData(t))
 		require.Equal(t, http.StatusOK, rec.Code)
-		assert.Contains(t, rec.Body.String(), `"member":true`)
+		status, _ := decodeMiniAppState(t, rec)
+		assert.Equal(t, "member", status)
 	})
 
 	t.Run("one resource error does not close access", func(t *testing.T) {
@@ -622,7 +636,8 @@ func TestMiniAppMeMembershipRules(t *testing.T) {
 		st, _, handler := newSiteWithMiniApp(t, "test", "misk_bot", miniAppDeps(checker, -100, -200))
 		rec := miniAppMeRequest(t, handler, "/api/miniapp/me", validInitData(t))
 		require.Equal(t, http.StatusOK, rec.Code)
-		assert.Contains(t, rec.Body.String(), `"member":true`)
+		status, _ := decodeMiniAppState(t, rec)
+		assert.Equal(t, "member", status)
 
 		observations, err := st.MembershipObservations(ctx, 10)
 		require.NoError(t, err)
@@ -632,28 +647,58 @@ func TestMiniAppMeMembershipRules(t *testing.T) {
 		assert.Equal(t, "lookup", observations[0].Source)
 	})
 
-	t.Run("all resources failing closes access", func(t *testing.T) {
+	t.Run("one success and one error is unavailable", func(t *testing.T) {
+		checker := &fakeMembership{errs: map[int64]error{
+			-200: errors.New("telegram unavailable"),
+		}}
+		st, _, handler := newSiteWithMiniApp(t, "test", "misk_bot", miniAppDeps(checker, -100, -200))
+		rec := miniAppMeRequest(t, handler, "/api/miniapp/me", validInitData(t))
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+		status, personal := decodeMiniAppState(t, rec)
+		assert.Equal(t, "unavailable", status)
+		assert.False(t, personal)
+
+		observations, err := st.MembershipObservations(ctx, 10)
+		require.NoError(t, err)
+		require.Len(t, observations, 1)
+		assert.Equal(t, "chat", observations[0].Resource)
+		assert.Equal(t, "left", observations[0].State)
+	})
+
+	t.Run("all resources failing is unavailable", func(t *testing.T) {
 		checker := &fakeMembership{errs: map[int64]error{
 			-100: errors.New("telegram unavailable"),
 			-200: errors.New("telegram unavailable"),
 		}}
 		st, _, handler := newSiteWithMiniApp(t, "test", "misk_bot", miniAppDeps(checker, -100, -200))
 		rec := miniAppMeRequest(t, handler, "/api/miniapp/me", validInitData(t))
-		require.Equal(t, http.StatusOK, rec.Code)
-		assert.Contains(t, rec.Body.String(), `"member":false`)
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+		status, _ := decodeMiniAppState(t, rec)
+		assert.Equal(t, "unavailable", status)
 
 		observations, err := st.MembershipObservations(ctx, 10)
 		require.NoError(t, err)
 		assert.Empty(t, observations)
 	})
 
-	t.Run("missing club ids closes access", func(t *testing.T) {
+	t.Run("missing club ids is unavailable", func(t *testing.T) {
 		checker := &fakeMembership{}
 		_, _, handler := newSiteWithMiniApp(t, "test", "misk_bot", miniAppDeps(checker, 0, 0))
 		rec := miniAppMeRequest(t, handler, "/api/miniapp/me", validInitData(t))
-		require.Equal(t, http.StatusOK, rec.Code)
-		assert.Contains(t, rec.Body.String(), `"member":false`)
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		status, _ := decodeMiniAppState(t, rec)
+		assert.Equal(t, "unavailable", status)
 		assert.Empty(t, checker.calls)
+	})
+
+	t.Run("missing membership client is unavailable", func(t *testing.T) {
+		_, _, handler := newSiteWithMiniApp(t, "test", "misk_bot", miniAppDeps(nil, -100, -200))
+		rec := miniAppMeRequest(t, handler, "/api/miniapp/me", validInitData(t))
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		status, _ := decodeMiniAppState(t, rec)
+		assert.Equal(t, "unavailable", status)
 	})
 
 	t.Run("query user id cannot override init data", func(t *testing.T) {
@@ -663,7 +708,8 @@ func TestMiniAppMeMembershipRules(t *testing.T) {
 		_, _, handler := newSiteWithMiniApp(t, "test", "misk_bot", miniAppDeps(checker, -100, -200))
 		rec := miniAppMeRequest(t, handler, "/api/miniapp/me?user_id=999", validInitData(t))
 		require.Equal(t, http.StatusOK, rec.Code)
-		assert.Contains(t, rec.Body.String(), `"member":true`)
+		status, _ := decodeMiniAppState(t, rec)
+		assert.Equal(t, "member", status)
 		require.NotEmpty(t, checker.calls)
 		assert.Equal(t, int64(42), checker.calls[0].userID)
 	})

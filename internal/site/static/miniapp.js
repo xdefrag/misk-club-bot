@@ -62,7 +62,13 @@
             if (!data) {
                 return;
             }
-            show(data.member ? "member" : "nonmember");
+            if (data.status === "member") {
+                show("member");
+            } else if (data.status === "non_member") {
+                show("nonmember");
+            } else {
+                show("error");
+            }
         })
         .catch(function () {
             show("error");

@@ -35,9 +35,11 @@
 {{define "app_home"}}{{template "app_head" .}}
 {{if .Next}}
 <article class="app-meeting">
+<a class="app-meeting__poster-link" href="/app/meetings/{{.Next.Slug}}">
 <div class="app-meeting__poster">{{if .Next.HasPoster}}<img src="/media/posters/{{.Next.PosterID}}" alt="{{.PosterAlt}}" width="1080" height="1080">{{else}}<div class="app-meeting__poster-empty" role="img" aria-label="{{.PosterAlt}}"></div>{{end}}</div>
+</a>
 <div class="app-meeting__body">
-{{if .Next.Title}}<h1 class="app-meeting__title">{{.Next.Title}}</h1>{{else}}<h1 class="visually-hidden">{{.FallbackName}}</h1>{{end}}
+{{if .Next.Title}}<h1 class="app-meeting__title"><a class="app-meeting__title-link" href="/app/meetings/{{.Next.Slug}}">{{.Next.Title}}</a></h1>{{else}}<h1 class="visually-hidden">{{.FallbackName}}</h1>{{end}}
 <p class="app-meeting__date">{{.Next.Weekday}}, {{.Next.Date}}</p>
 <p class="app-meeting__meta"><span>{{.TimeHeading}}: {{.Next.Time}}</span>{{if .Next.Place}}<span>{{.PlaceHeading}}: {{.Next.Place}}</span>{{end}}</p>
 {{if .Next.DescriptionHTML}}<p class="app-meeting__text">{{.Next.DescriptionHTML}}</p>{{end}}

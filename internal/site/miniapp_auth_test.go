@@ -70,6 +70,28 @@ func TestInitDataVerifierAcceptsValidSignature(t *testing.T) {
 	assert.Equal(t, "ru", user.LanguageCode)
 }
 
+// fixedInitData — независимый тест-вектор. Подпись посчитана вне Go-кода
+// (Python hmac и повторно openssl) по алгоритму из документации Telegram:
+// secret_key = HMAC("WebAppData", bot_token), hash = HMAC(secret_key,
+// data_check_string). Тест не пересчитывает ожидаемый hash тем же helper,
+// которым пользуются остальные проверки.
+const (
+	fixedInitDataToken = "123456:fixed-review-token"
+	fixedInitData      = "auth_date=1765200000&query_id=AAH-fixed-review&user=%7B%22id%22%3A777%2C%22first_name%22%3A%22%D0%A4%D0%B8%D0%BA%D1%81%D0%B8%D1%80%D0%BE%D0%B2%D0%B0%D0%BD%D0%BD%D1%8B%D0%B9%22%2C%22username%22%3A%22fixed_user%22%7D&hash=6681137a5809d3488984a688a6bc09f000e42bbda6377cc280fb2417efa03b79"
+)
+
+func TestInitDataVerifierAcceptsFixedTelegramVector(t *testing.T) {
+	verifier := site.NewInitDataVerifier(fixedInitDataToken, func() time.Time {
+		return time.Unix(1765200000, 0)
+	})
+
+	user, err := verifier.Verify(fixedInitData)
+	require.NoError(t, err)
+	assert.Equal(t, int64(777), user.ID)
+	assert.Equal(t, "Фиксированный", user.FirstName)
+	assert.Equal(t, "fixed_user", user.Username)
+}
+
 func TestInitDataVerifierRejectsInvalidData(t *testing.T) {
 	now := fixedNow()
 	verifier := site.NewInitDataVerifier(testBotToken, fixedNow)

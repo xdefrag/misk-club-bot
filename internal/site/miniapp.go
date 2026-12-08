@@ -26,9 +26,20 @@ type MiniAppDependencies struct {
 	ChannelID  int64
 }
 
+type miniAppMemberStatus string
+
+const (
+	// miniAppMember — членство подтверждено хотя бы одним ресурсом.
+	miniAppMember miniAppMemberStatus = "member"
+	// miniAppNonMember — все настроенные проверки успешно показали отсутствие членства.
+	miniAppNonMember miniAppMemberStatus = "non_member"
+	// miniAppUnavailable — членство не удалось проверить или ресурсы не настроены.
+	miniAppUnavailable miniAppMemberStatus = "unavailable"
+)
+
 type miniAppMeResponse struct {
-	Member                bool `json:"member"`
-	PersonalDataAvailable bool `json:"personal_data_available"`
+	Status                miniAppMemberStatus `json:"status"`
+	PersonalDataAvailable bool                `json:"personal_data_available"`
 }
 
 // miniAppMe отдаёт только состояние текущего пользователя после проверки
@@ -53,19 +64,25 @@ func (s *Server) miniAppMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, miniAppMeResponse{
-		Member:                s.miniAppMember(r.Context(), user.ID),
+	status := s.miniAppMember(r.Context(), user.ID)
+	code := http.StatusOK
+	if status == miniAppUnavailable {
+		code = http.StatusServiceUnavailable
+	}
+	writeJSON(w, code, miniAppMeResponse{
+		Status:                status,
 		PersonalDataAvailable: false,
 	})
 }
 
 // miniAppMember проверяет членство в каждом настроенном ресурсе. Ошибка одного
-// ресурса не отменяет подтверждение другого, но сама по себе не даёт доступа.
-func (s *Server) miniAppMember(ctx context.Context, userID int64) bool {
+// ресурса не отменяет подтверждение другого, но неопределённый статус не
+// превращается в подтверждённое отсутствие членства.
+func (s *Server) miniAppMember(ctx context.Context, userID int64) miniAppMemberStatus {
 	if s.miniapp.Membership == nil {
 		logx.Fail(ctx, s.store, "mini_app.membership_not_configured",
 			errors.New("telegram membership client is not configured"), "user_id", userID)
-		return false
+		return miniAppUnavailable
 	}
 	type resource struct {
 		id   int64
@@ -81,20 +98,23 @@ func (s *Server) miniAppMember(ctx context.Context, userID int64) bool {
 	if len(resources) == 0 {
 		logx.Fail(ctx, s.store, "mini_app.membership_not_configured",
 			errors.New("CLUB_CHAT_ID and CLUB_CHANNEL_ID are empty"), "user_id", userID)
-		return false
+		return miniAppUnavailable
 	}
 
-	member := false
+	confirmed := false
+	failed := false
 	for _, current := range resources {
 		state, err := s.miniapp.Membership.GetChatMember(ctx, current.id, userID)
 		if err != nil {
 			logx.Fail(ctx, s.store, "mini_app.membership_lookup_failed", err,
 				"resource", current.name, "user_id", userID)
+			failed = true
 			continue
 		}
 		if state != telegram.MemberStateMember && state != telegram.MemberStateLeft {
 			logx.Error(ctx, "mini_app.membership_unknown_state",
 				"resource", current.name, "user_id", userID)
+			failed = true
 			continue
 		}
 		if err := s.store.SaveMembershipObservation(ctx, store.MembershipObservation{
@@ -106,10 +126,17 @@ func (s *Server) miniAppMember(ctx context.Context, userID int64) bool {
 			logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "save_membership")
 		}
 		if state == telegram.MemberStateMember {
-			member = true
+			confirmed = true
 		}
 	}
-	return member
+	switch {
+	case confirmed:
+		return miniAppMember
+	case failed:
+		return miniAppUnavailable
+	default:
+		return miniAppNonMember
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
