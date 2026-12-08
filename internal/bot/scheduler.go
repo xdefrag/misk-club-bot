@@ -60,18 +60,27 @@ func (s *Service) ensureUpcomingRounds(ctx context.Context) {
 // recoverInterruptedActions помечает действия, прерванные остановкой процесса,
 // как требующие внимания: результат внешнего вызова неизвестен.
 func (s *Service) recoverInterruptedActions(ctx context.Context) {
-	actions, err := s.store.InterruptedActions(ctx, s.now().Unix())
+	actions, err := s.store.InterruptedActions(ctx)
 	if err != nil {
 		logx.Fail(ctx, s.store, "rsvp.recover_actions_failed", err)
 		return
 	}
+	now := s.now().Unix()
 	for _, action := range actions {
+		if action.Kind == "rsvp_close" {
+			// Закрытие идемпотентно: повторная остановка уже закрытого опроса
+			// безопасна, поэтому действие возвращается в очередь.
+			if finishErr := s.store.FinishScheduledAction(ctx, action.ID, "scheduled", 0, now); finishErr != nil {
+				logx.Fail(ctx, s.store, "rsvp.finish_action_failed", finishErr, "action_id", action.ID)
+			}
+			continue
+		}
 		s.telegramGate.Lock()
 		errID := s.notifyFailure(ctx, "rsvp.action_interrupted",
 			errors.New("background action was interrupted; verify the Telegram state before retrying"),
 			"action_id", action.ID, "kind", action.Kind, "round_id", action.RoundID.Int64)
 		s.telegramGate.Unlock()
-		if finishErr := s.store.FinishScheduledAction(ctx, action.ID, "needs_attention", errID, s.now().Unix()); finishErr != nil {
+		if finishErr := s.store.FinishScheduledAction(ctx, action.ID, "needs_attention", errID, now); finishErr != nil {
 			logx.Fail(ctx, s.store, "rsvp.finish_action_failed", finishErr, "action_id", action.ID)
 		}
 	}
@@ -176,8 +185,8 @@ func (s *Service) runPublishAction(ctx context.Context, action store.ScheduledAc
 		return s.store.FinishScheduledAction(ctx, action.ID, "needs_attention", errID, now)
 	}
 	if err := s.store.MarkRoundOpen(ctx, round.ID, sent.PollID, s.clubChatID, sent.ID, now); err != nil {
-		s.notifyFailure(ctx, "rsvp.save_poll_ids", err, "round_id", round.ID, "action_id", action.ID)
-		return err
+		errID := s.notifyFailure(ctx, "rsvp.save_poll_ids", err, "round_id", round.ID, "action_id", action.ID)
+		return s.store.FinishScheduledAction(ctx, action.ID, "needs_attention", errID, now)
 	}
 	if err := s.store.FinishScheduledAction(ctx, action.ID, "done", 0, now); err != nil {
 		return err

@@ -414,22 +414,15 @@ func (s *Store) FinishScheduledAction(ctx context.Context, id int64, state strin
 	})
 }
 
-// InterruptedActions возвращает действия, прерванные остановкой процесса, и
-// переводит их в needs_attention, чтобы не публиковать опрос повторно вслепую.
-func (s *Store) InterruptedActions(ctx context.Context, now int64) ([]ScheduledAction, error) {
+// InterruptedActions возвращает действия, оставшиеся в running после остановки
+// процесса. Решение о безопасном повторе принимает вызывающий код.
+func (s *Store) InterruptedActions(ctx context.Context) ([]ScheduledAction, error) {
 	var list []ScheduledAction
-	if err := selectSelect(ctx, s.db, &list, squirrel.Select(scheduledActionColumns...).
+	err := selectSelect(ctx, s.db, &list, squirrel.Select(scheduledActionColumns...).
 		From("scheduled_action").
 		Where(squirrel.Eq{"state": "running"}).
-		OrderBy("id")); err != nil {
-		return nil, err
-	}
-	for _, action := range list {
-		if err := s.FinishScheduledAction(ctx, action.ID, "needs_attention", action.ErrorID.Int64, now); err != nil {
-			return nil, err
-		}
-	}
-	return list, nil
+		OrderBy("id"))
+	return list, err
 }
 
 // MarkRoundOpen сохраняет идентификаторы Telegram и открывает раунд.
