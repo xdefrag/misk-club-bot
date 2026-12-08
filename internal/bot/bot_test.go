@@ -801,6 +801,63 @@ func TestVisitorCancelTextDoesNotSubmitApplication(t *testing.T) {
 	}
 }
 
+func TestStartApplyDeepLinkStartsApplication(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+
+	fake.send(service, 999, "/start apply")
+	state, err := st.Dialog(ctx, 999)
+	require.NoError(t, err)
+	assert.Equal(t, "application", state.Flow)
+	assert.Equal(t, "message", state.Step)
+	assert.Contains(t, fake.lastText().text, "Отправьте текст заявки")
+	assert.NotContains(t, fake.lastText().text, "Здравствуйте")
+}
+
+func TestStartApplyDeepLinkWithBotSuffixSubmitsApplication(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+
+	fake.send(service, 999, "/start@misk_bot apply")
+	assert.Contains(t, fake.lastText().text, "Отправьте текст заявки")
+
+	fake.send(service, 999, "Хочу вступить в клуб")
+	assert.Contains(t, fake.lastText().text, "Заявка принята")
+	app, err := st.LatestApplication(ctx, 999)
+	require.NoError(t, err)
+	assert.Equal(t, "pending", app.Status)
+}
+
+func TestUnknownStartPayloadFallsBackToVisitorMenu(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+
+	fake.send(service, 999, "/start unknown")
+	assert.Contains(t, fake.lastText().text, "Подайте заявку")
+	state, err := st.Dialog(ctx, 999)
+	require.NoError(t, err)
+	assert.Empty(t, state.Flow)
+}
+
+func TestAdminStartApplyDoesNotStartApplication(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+
+	fake.send(service, 100, "/start apply")
+	last := fake.lastText()
+	assert.Contains(t, last.text, "администратор")
+	assert.NotContains(t, last.text, "Отправьте текст заявки")
+	require.NotNil(t, last.markup.Reply)
+	var buttons []string
+	for _, row := range last.markup.Reply.Rows {
+		buttons = append(buttons, row...)
+	}
+	assert.Contains(t, buttons, "Новая встреча")
+	state, err := st.Dialog(ctx, 100)
+	require.NoError(t, err)
+	assert.Empty(t, state.Flow)
+}
+
 func TestMissingClubIDsAreReportedAndApplicationIsAccepted(t *testing.T) {
 	st, fake, service := newServiceWithClubs(t, 0, 0)
 	ctx := context.Background()

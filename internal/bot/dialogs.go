@@ -27,8 +27,8 @@ func (s *Service) handleMessage(ctx context.Context, msg *models.Message) error 
 	}
 
 	text := strings.TrimSpace(msg.Text)
-	if text == "/start" || strings.HasPrefix(text, "/start@") {
-		return s.handleStart(ctx, user)
+	if payload, ok := startPayload(text); ok {
+		return s.handleStart(ctx, user, payload)
 	}
 
 	admin, err := s.isAdmin(ctx, user.ID)
@@ -89,7 +89,7 @@ func (s *Service) handleMessage(ctx context.Context, msg *models.Message) error 
 	return nil
 }
 
-func (s *Service) handleStart(ctx context.Context, user models.User) error {
+func (s *Service) handleStart(ctx context.Context, user models.User, payload string) error {
 	if err := s.resetDialog(ctx, user.ID); err != nil {
 		return err
 	}
@@ -100,11 +100,31 @@ func (s *Service) handleStart(ctx context.Context, user models.User) error {
 		return nil
 	}
 	if !admin {
+		if payload == "apply" {
+			return s.startApplication(ctx, user)
+		}
 		s.visitorMenu(ctx, user.ID, actorFromUser(user))
 		return nil
 	}
 	s.mainMenu(ctx, user.ID, actorFromUser(user))
 	return nil
+}
+
+// startPayload разбирает команду /start и её параметр deep link. Второй
+// результат — была ли это команда /start или /start@bot. Незнакомые параметры
+// обрабатываются как обычный /start и не открывают действий.
+func startPayload(text string) (string, bool) {
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
+		return "", false
+	}
+	if fields[0] != "/start" && !strings.HasPrefix(fields[0], "/start@") {
+		return "", false
+	}
+	if len(fields) < 2 {
+		return "", true
+	}
+	return fields[1], true
 }
 
 // handleVisitorMessage обслуживает не-администратора: подачу заявки и её статус.
