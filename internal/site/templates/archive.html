@@ -5,7 +5,10 @@
 {{range .Meetings}}
 <li><a class="archive__item row" href="{{.URL}}">
 <span class="archive__date col-4">{{.DateNumeric}}</span>
-<span class="archive__topics col-8">{{if .Topics}}{{.TopicsShort}}{{else}}{{$.NoTopics}}{{end}}</span>
+<span class="archive__text col-8">
+{{if .Title}}<span class="archive__title">{{.Title}}</span>{{end}}
+<span>{{if .Topics}}{{.TopicsShort}}{{else}}{{$.NoTopics}}{{end}}</span>
+</span>
 </a></li>
 {{end}}
 </ol>{{else}}<p class="archive__empty">{{.Empty}}</p>{{end}}

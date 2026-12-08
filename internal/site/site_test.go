@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,6 +133,28 @@ func TestHomePageShowsNextMeeting(t *testing.T) {
 	assert.Equal(t, "public, max-age=31536000, immutable", posterRec.Header().Get("Cache-Control"))
 }
 
+func TestHomeShowsMeetingIntroBeforeTopics(t *testing.T) {
+	st, tx, handler := newSite(t, "test")
+	start := time.Now().In(texts.Location()).AddDate(0, 0, 2).Truncate(time.Minute)
+	m := seedMeeting(t, st, tx, "2026-12-22", start, "created", true, []string{"Тема"})
+	require.NoError(t, st.UpdateMeeting(context.Background(), m.ID, map[string]any{
+		"title":       "Название встречи",
+		"description": "Описание встречи",
+	}, store.AuditEntry{Action: "meeting.title_changed"}))
+
+	rec := request(t, handler, http.MethodGet, "/")
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+	titleAt := strings.Index(body, "Название встречи")
+	descriptionAt := strings.Index(body, "Описание встречи")
+	topicsAt := strings.Index(body, `id="topics-heading"`)
+	require.NotEqual(t, -1, titleAt)
+	require.NotEqual(t, -1, descriptionAt)
+	require.NotEqual(t, -1, topicsAt)
+	assert.Less(t, titleAt, descriptionAt)
+	assert.Less(t, descriptionAt, topicsAt)
+}
+
 func TestEmptyHomeShowsWaitingAndArchiveLinks(t *testing.T) {
 	_, _, handler := newSite(t, "test")
 
@@ -166,7 +189,12 @@ func TestArchivePageShowsPastMeetings(t *testing.T) {
 	nextMeeting := seedMeeting(t, st, tx, "2026-12-12", next, "created", true, []string{"Будущая тема"})
 	pastStart := time.Now().In(loc).AddDate(0, -1, 0).Truncate(time.Minute)
 	past := seedMeeting(t, st, tx, "2024-01-20", pastStart, "manual", false, []string{"Архивная тема"})
-	noTopics := seedMeeting(t, st, tx, "2024-02-20", pastStart.AddDate(0, 1, 0), "manual", false, nil)
+	noTopics := seedMeeting(t, st, tx, "2024-02-20", pastStart.AddDate(0, 0, 1), "manual", false, nil)
+	titled := seedMeeting(t, st, tx, "2024-03-20", pastStart.AddDate(0, 0, 2), "manual", false, []string{"Глава 1"})
+	require.NoError(t, st.UpdateMeeting(context.Background(), titled.ID, map[string]any{
+		"title":       "Читаем Magnifica Humanitas",
+		"description": "Введение и первая глава",
+	}, store.AuditEntry{Action: "meeting.title_changed"}))
 
 	rec := request(t, handler, http.MethodGet, "/archive")
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -176,6 +204,8 @@ func TestArchivePageShowsPastMeetings(t *testing.T) {
 	assert.Contains(t, body, past.Slug)
 	assert.Contains(t, body, noTopics.Slug)
 	assert.Contains(t, body, "Темы не указаны")
+	assert.Contains(t, body, "Читаем Magnifica Humanitas")
+	assert.Contains(t, body, "Глава 1")
 	assert.Contains(t, body, pastStart.Format("02.01.2006"))
 	assert.NotContains(t, body, "Будущая тема")
 	assert.NotContains(t, body, nextMeeting.Slug)
@@ -339,6 +369,13 @@ func TestMeetingPageShowsTitleAndDescription(t *testing.T) {
 
 	rec := request(t, handler, http.MethodGet, "/archive/"+m.Slug)
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), "Название встречи")
-	assert.Contains(t, rec.Body.String(), "Описание встречи")
+	body := rec.Body.String()
+	assert.Contains(t, body, "Название встречи")
+	assert.Contains(t, body, "Описание встречи")
+	titleAt := strings.Index(body, "Название встречи")
+	descriptionAt := strings.Index(body, "Описание встречи")
+	topicsAt := strings.Index(body, `id="topics-heading"`)
+	require.NotEqual(t, -1, topicsAt)
+	assert.Less(t, titleAt, descriptionAt)
+	assert.Less(t, descriptionAt, topicsAt)
 }

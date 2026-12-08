@@ -29,9 +29,9 @@
 
 :root {
     /* Палитра: единственные цвета сайта. */
-    --color-bg: #292c80;
-    --color-accent: #ef0a11;
-    --color-ink: #fdf9ec;
+    --color-bg: #050f04;
+    --color-accent: #ee080e;
+    --color-ink: #ffffff;
 
     /* Типографика. */
     --font-site: "IBM Plex Mono", "SFMono-Regular", Menlo, Consolas, monospace;
@@ -225,7 +225,7 @@ a:focus-visible {
     outline-color: var(--color-ink);
 }
 
-/* Ссылка-полоса на синем фоне. */
+/* Ссылка-полоса на тёмном фоне. */
 
 .site-nav {
     border-top: var(--border);
@@ -247,6 +247,7 @@ a:focus-visible {
 }
 
 .nav-link:hover {
+    background: var(--color-accent);
     color: var(--color-ink);
 }
 
@@ -307,6 +308,14 @@ a:focus-visible {
 /* Сведения о встрече. */
 
 .meeting__info {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border-bottom: var(--border);
+}
+
+.meeting__intro {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
@@ -401,8 +410,16 @@ a:focus-visible {
     color: var(--color-ink);
 }
 
-.archive__topics {
+.archive__text {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
     overflow-wrap: anywhere;
+}
+
+.archive__title {
+    font-size: var(--font-size-display);
+    line-height: var(--line-height-display);
 }
 
 .archive__empty {
@@ -461,11 +478,11 @@ a:focus-visible {
     }
 
     .archive__date,
-    .archive__topics {
+    .archive__text {
         grid-column: 1 / -1;
     }
 
-    .archive__topics {
+    .archive__text {
         margin-top: var(--space-1);
     }
 }
