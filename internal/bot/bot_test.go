@@ -994,6 +994,7 @@ func TestApplicationCardShowsFullMessageAndDecisionButtons(t *testing.T) {
 	fake.callback(service, 100, fmt.Sprintf("app:open:%d", app.ID))
 	approvedCard := fake.lastText()
 	assert.Contains(t, approvedCard.text, "Одобрена, ожидает добавления")
+	assert.Contains(t, approvedCard.text, "не истекает")
 	for _, row := range approvedCard.markup.Inline.Rows {
 		for _, button := range row {
 			assert.NotEqual(t, "app:approve:"+strconv.FormatInt(app.ID, 10), button.Data)

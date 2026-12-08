@@ -162,6 +162,12 @@ func (s *Service) openApplication(ctx context.Context, chatID, id int64) bool {
 		s.sendCommonError(ctx, chatID)
 		return false
 	}
+	note := ""
+	if app.Status == "approved_waiting" {
+		if text, ok := s.button(ctx, "bot.app.approved_note"); ok {
+			note = text
+		}
+	}
 	card, ok := s.render(ctx, "bot.app.card", map[string]any{
 		"Status":        s.applicationStatus(ctx, app.Status),
 		"Name":          applicationName(app),
@@ -170,6 +176,7 @@ func (s *Service) openApplication(ctx context.Context, chatID, id int64) bool {
 		"ApplicationID": app.ID,
 		"Date":          applicationDate(app.SubmittedAt),
 		"Message":       app.Message,
+		"Note":          note,
 	})
 	if !ok {
 		return false
