@@ -1,5 +1,7 @@
 # Институт Мискатоник
 
+[![CI](https://github.com/xdefrag/misk-club-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/xdefrag/misk-club-bot/actions/workflows/ci.yml)
+
 Проект цифровой инфраструктуры закрытого русскоязычного книжного и дискуссионного клуба в Белграде:
 
 - Telegram-бот для управления встречами;
@@ -12,6 +14,7 @@
 - [Логическая модель данных](docs/data-model.md)
 - [Технологическое исследование и базовая архитектура](docs/technology-research.md)
 - [План реализации этапов 4–5: бот и сайт](docs/plan-stage-4-5.md)
+- [Дизайн сайта: плакатная система](docs/design-site.md)
 
 ## Состояние
 
@@ -304,7 +307,10 @@ docker compose -f deploy/docker-compose.prod.yml up -d --build
 ```sh
 go vet ./...
 go test ./...
+golangci-lint run ./...
 ```
+
+Те же проверки и сборка Docker-образа выполняются в GitHub Actions при каждом пуше и пул-реквесте (`.github/workflows/ci.yml`).
 
 Покрыто: проверка конфигурации, формат журнала и `request_id`, миграции и триггеры, повторная доставка обновлений, шаблоны и отсутствующие переменные, автоафиша по макету, права администратора, создание и редактирование встреч, отмена, удаление и повторная публикация, сайт, SEO, `robots.txt`, `sitemap.xml`, резервное копирование и восстановление.
 
