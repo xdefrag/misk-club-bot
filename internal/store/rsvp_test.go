@@ -110,9 +110,14 @@ func TestPollAnswerLifecycleAndIdempotency(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "yes", mark.State)
 
-	changed, err = st.ApplyPollAnswer(ctx, round.ID, 42, "yes", "Анна", 1001, now+2, store.AuditEntry{})
+	// Тот же update_id не меняет отметку и не добавляет историю, даже если
+	// полезная нагрузка отличается.
+	changed, err = st.ApplyPollAnswer(ctx, round.ID, 42, "no", "Анна", 1001, now+2, store.AuditEntry{})
 	require.NoError(t, err)
 	assert.False(t, changed)
+	mark, err = st.RSVPMark(ctx, round.ID, 42)
+	require.NoError(t, err)
+	assert.Equal(t, "yes", mark.State)
 
 	changed, err = st.ApplyPollAnswer(ctx, round.ID, 42, "no", "Анна", 1002, now+3, store.AuditEntry{})
 	require.NoError(t, err)
