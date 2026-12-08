@@ -19,7 +19,14 @@ func (s *Service) mainMenu(ctx context.Context, chatID int64, who actor) bool {
 	if !ok {
 		return false
 	}
-	markup := telegram.Markup{Reply: &telegram.ReplyKeyboard{Rows: [][]string{{newText, nextText}}}}
+	applicationsText, ok := s.button(ctx, "bot.menu.applications")
+	if !ok {
+		return false
+	}
+	markup := telegram.Markup{Reply: &telegram.ReplyKeyboard{Rows: [][]string{
+		{newText, nextText},
+		{applicationsText},
+	}}}
 	return s.sendKey(ctx, chatID, "bot.start.admin", map[string]any{"Name": who.Name}, markup)
 }
 

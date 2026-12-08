@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -245,8 +246,13 @@ func TestAdminRights(t *testing.T) {
 	last = fake.lastText()
 	assert.Contains(t, last.text, "Здравствуйте")
 	require.NotNil(t, last.markup.Reply)
-	require.Len(t, last.markup.Reply.Rows, 1)
-	assert.Contains(t, last.markup.Reply.Rows[0], "Новая встреча")
+	require.NotEmpty(t, last.markup.Reply.Rows)
+	var adminButtons []string
+	for _, row := range last.markup.Reply.Rows {
+		adminButtons = append(adminButtons, row...)
+	}
+	assert.Contains(t, adminButtons, "Новая встреча")
+	assert.Contains(t, adminButtons, "Заявки")
 }
 
 func TestDialogStatePersistsAndInvalidDatesAreRejected(t *testing.T) {
@@ -822,6 +828,159 @@ func TestApplicationNotificationUsesPreview(t *testing.T) {
 	assert.Equal(t, strings.TrimSpace(long), app.Message)
 }
 
+func seedApplication(t *testing.T, st *store.Store, userID int64, text string, now int64) store.Application {
+	t.Helper()
+	ctx := context.Background()
+	require.NoError(t, st.SaveUser(ctx, store.ClubUser{TGID: userID, FirstName: fmt.Sprintf("Гость %d", userID)}))
+	app, err := st.SubmitApplication(ctx, store.Application{
+		UserTGID:      userID,
+		Message:       text,
+		ApplicantName: fmt.Sprintf("Гость %d", userID),
+	}, now, store.AuditEntry{Action: "application.submitted", ActorType: "applicant", ActorTGID: userID})
+	require.NoError(t, err)
+	return app
+}
+
+func TestApplicationQueueShowsActiveAndHistory(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+
+	active := seedApplication(t, st, 901, "Активная заявка", time.Now().Unix())
+	approved := seedApplication(t, st, 902, "Одобренная заявка", time.Now().Unix())
+	_, err := st.DecideApplication(ctx, approved.ID, "approved", "", 0, time.Now().Unix(), store.AuditEntry{
+		Action: "application.approved", ActorTGID: 100, ActorName: "Админ",
+	})
+	require.NoError(t, err)
+	rejected := seedApplication(t, st, 903, "Отклонённая заявка", time.Now().Unix())
+	_, err = st.DecideApplication(ctx, rejected.ID, "rejected", "Не сейчас", time.Now().Add(24*time.Hour).Unix(), time.Now().Unix(), store.AuditEntry{
+		Action: "application.rejected", ActorTGID: 100, ActorName: "Админ",
+	})
+	require.NoError(t, err)
+
+	fake.callback(service, 100, "app:list:active:0")
+	activeText := fake.lastText()
+	assert.Contains(t, activeText.text, "Активные заявки")
+	require.NotNil(t, activeText.markup.Inline)
+	activeOpened := map[int64]bool{}
+	for _, row := range activeText.markup.Inline.Rows {
+		for _, button := range row {
+			if id, ok := testCallbackID(button.Data, "app:open:"); ok {
+				activeOpened[id] = true
+			}
+		}
+	}
+	assert.True(t, activeOpened[active.ID])
+	assert.True(t, activeOpened[approved.ID])
+	assert.False(t, activeOpened[rejected.ID])
+
+	fake.callback(service, 100, "app:list:history:0")
+	historyText := fake.lastText()
+	assert.Contains(t, historyText.text, "История заявок")
+	historyOpened := map[int64]bool{}
+	for _, row := range historyText.markup.Inline.Rows {
+		for _, button := range row {
+			if id, ok := testCallbackID(button.Data, "app:open:"); ok {
+				historyOpened[id] = true
+			}
+		}
+	}
+	assert.True(t, historyOpened[rejected.ID])
+	assert.False(t, historyOpened[active.ID])
+}
+
+func TestApplicationQueuePaginates(t *testing.T) {
+	st, fake, service := newService(t)
+	now := time.Now().Unix()
+	for i := int64(0); i < 6; i++ {
+		seedApplication(t, st, 910+i, fmt.Sprintf("Заявка %d", i), now+int64(i))
+	}
+
+	fake.callback(service, 100, "app:list:active:0")
+	first := fake.lastText()
+	require.NotNil(t, first.markup.Inline)
+	opened := 0
+	nextFound := false
+	for _, row := range first.markup.Inline.Rows {
+		for _, button := range row {
+			if strings.HasPrefix(button.Data, "app:open:") {
+				opened++
+			}
+			if button.Data == "app:list:active:5" {
+				nextFound = true
+			}
+		}
+	}
+	assert.Equal(t, 5, opened)
+	assert.True(t, nextFound)
+
+	fake.callback(service, 100, "app:list:active:5")
+	second := fake.lastText()
+	opened = 0
+	prevFound := false
+	for _, row := range second.markup.Inline.Rows {
+		for _, button := range row {
+			if strings.HasPrefix(button.Data, "app:open:") {
+				opened++
+			}
+			if button.Data == "app:list:active:0" {
+				prevFound = true
+			}
+		}
+	}
+	assert.Equal(t, 1, opened)
+	assert.True(t, prevFound)
+}
+
+func TestApplicationCardShowsFullMessageAndDecisionButtons(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	text := "Полный текст заявки, который должен быть виден администратору целиком."
+	app := seedApplication(t, st, 920, text, time.Now().Unix())
+
+	fake.callback(service, 100, fmt.Sprintf("app:open:%d", app.ID))
+	card := fake.lastText()
+	assert.Contains(t, card.text, text)
+	assert.Contains(t, card.text, "На рассмотрении")
+	assert.Contains(t, card.text, "Telegram ID: 920")
+	require.NotNil(t, card.markup.Inline)
+	hasApprove := false
+	hasReject := false
+	for _, row := range card.markup.Inline.Rows {
+		for _, button := range row {
+			if button.Data == fmt.Sprintf("app:approve:%d", app.ID) {
+				hasApprove = true
+			}
+			if button.Data == fmt.Sprintf("app:reject:%d", app.ID) {
+				hasReject = true
+			}
+		}
+	}
+	assert.True(t, hasApprove)
+	assert.True(t, hasReject)
+
+	_, err := st.DecideApplication(ctx, app.ID, "approved", "", 0, time.Now().Unix(), store.AuditEntry{
+		Action: "application.approved", ActorTGID: 100, ActorName: "Админ",
+	})
+	require.NoError(t, err)
+	fake.callback(service, 100, fmt.Sprintf("app:open:%d", app.ID))
+	approvedCard := fake.lastText()
+	assert.Contains(t, approvedCard.text, "Одобрена, ожидает добавления")
+	for _, row := range approvedCard.markup.Inline.Rows {
+		for _, button := range row {
+			assert.NotEqual(t, "app:approve:"+strconv.FormatInt(app.ID, 10), button.Data)
+			assert.NotEqual(t, "app:reject:"+strconv.FormatInt(app.ID, 10), button.Data)
+		}
+	}
+}
+
+func TestNonAdminCannotOpenApplicationCard(t *testing.T) {
+	st, fake, service := newService(t)
+	app := seedApplication(t, st, 930, "Заявка", time.Now().Unix())
+
+	fake.callback(service, 999, fmt.Sprintf("app:open:%d", app.ID))
+	assert.Equal(t, "Этот бот предназначен для администраторов клуба.", fake.lastText().text)
+}
+
 func TestSkipDescriptionKeepsExistingValue(t *testing.T) {
 	st, fake, service := newService(t)
 	ctx := context.Background()
@@ -834,4 +993,16 @@ func TestSkipDescriptionKeepsExistingValue(t *testing.T) {
 	updated, err := st.Meeting(ctx, m.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "Старое описание", updated.Description)
+}
+
+func testCallbackID(data, prefix string) (int64, bool) {
+	rest, ok := strings.CutPrefix(data, prefix)
+	if !ok {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(rest, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return id, true
 }

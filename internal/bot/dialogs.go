@@ -69,6 +69,7 @@ func (s *Service) handleMessage(ctx context.Context, msg *models.Message) error 
 
 	newText, _ := s.button(ctx, "bot.menu.new_meeting")
 	nextText, _ := s.button(ctx, "bot.menu.next_meeting")
+	applicationsText, _ := s.button(ctx, "bot.menu.applications")
 	switch text {
 	case newText:
 		if err := s.startNewMeeting(ctx, user.ID); err != nil {
@@ -76,6 +77,8 @@ func (s *Service) handleMessage(ctx context.Context, msg *models.Message) error 
 		}
 	case nextText:
 		s.nextMeetingList(ctx, user.ID)
+	case applicationsText:
+		s.applicationsMenu(ctx, user.ID)
 	default:
 		s.mainMenu(ctx, user.ID, actorFromUser(user))
 	}
@@ -336,6 +339,9 @@ func (s *Service) handleCallback(ctx context.Context, cq *models.CallbackQuery) 
 			return nil
 		}
 		return s.openMeeting(ctx, user.ID, id)
+
+	case strings.HasPrefix(data, "app:"):
+		return s.handleApplicationCallback(ctx, user, data)
 
 	case strings.HasPrefix(data, "mtg:publish:"):
 		id, ok := callbackID(data, "mtg:publish:")
