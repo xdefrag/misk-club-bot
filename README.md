@@ -187,7 +187,7 @@ Mini App обслуживается тем же Go-сервером, что и �
 - Афиша и архив ведут на карточку встречи `/app/meetings/{slug}`.
 - Маршруты Mini App отдают `X-Robots-Tag: noindex, nofollow` и не входят в `sitemap.xml`. Приватный API отдаёт `Cache-Control: no-store`; членские данные не пишутся в `localStorage`, URL, HTML или service worker. CORS не включается.
 - Подписи навигации, пустые состояния и ошибки Mini App хранятся в `template_version` (миграции `00011`–`00014`).
-- Сообщение об анкете в клубном чате содержит обычную URL-кнопку Direct Link Main Mini App вида `https://t.me/<bot>?startapp=survey_<id>`; кнопка `web_app` в группах недоступна. Параметр `start_param` используется только для перехода на `/app/survey/{id}`, а сервер заново проверяет `initData` и членство.
+- Сообщение об анкете в клубном чате содержит обычную URL-кнопку Direct Link Main Mini App вида `https://t.me/<bot>?startapp=survey_<id>`; кнопка `web_app` в группах недоступна. GET-параметр `tgWebAppStartParam` используется только для перехода на `/app/survey/{id}`, а сервер заново проверяет `initData` и членство.
 
 ### Тестовый запуск в Telegram
 

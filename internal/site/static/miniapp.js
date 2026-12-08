@@ -24,11 +24,11 @@
     }
 
     function startParam() {
-        if (webApp && webApp.initDataUnsafe && webApp.initDataUnsafe.start_param) {
-            return webApp.initDataUnsafe.start_param;
-        }
+        // Telegram передаёт startapp и в поле start_param, и в GET-параметре.
+        // Используем только URL, чтобы повторный переход на /app не возвращал
+        // пользователя на анкету из сохранённого поля сессии.
         try {
-            return new URLSearchParams(window.location.search).get("tgWebAppStartParam");
+            return new URLSearchParams(window.location.search).get("tgWebAppStartParam") || "";
         } catch (error) {
             return "";
         }
@@ -36,7 +36,7 @@
 
     // Direct Link открывает Main Mini App по адресу /app с параметром startapp.
     // Параметр используется только для навигации; сервер заново проверяет initData.
-    if (window.location.pathname === "/app") {
+    if (window.location.pathname.replace(/\/+$/, "") === "/app") {
         var match = /^survey_([0-9]+)$/.exec(startParam() || "");
         if (match) {
             window.location.replace("/app/survey/" + match[1]);
