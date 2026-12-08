@@ -145,6 +145,7 @@ type appTexts struct {
 	SurveySending          string
 	SurveyValidationTopics string
 	SurveyValidationRating string
+	SurveyTooLarge         string
 	SurveySummaryTitle     string
 	SurveySummaryTopics    string
 	SurveySummaryRating    string
@@ -223,6 +224,7 @@ func (s *Server) loadAppTexts(ctx context.Context) (appTexts, error) {
 		{"site.miniapp.survey.sending", &texts.SurveySending},
 		{"site.miniapp.survey.validation_topics", &texts.SurveyValidationTopics},
 		{"site.miniapp.survey.validation_rating", &texts.SurveyValidationRating},
+		{"site.miniapp.survey.too_large", &texts.SurveyTooLarge},
 		{"site.miniapp.survey.summary_title", &texts.SurveySummaryTitle},
 		{"site.miniapp.survey.summary_topics", &texts.SurveySummaryTopics},
 		{"site.miniapp.survey.summary_locked", &texts.SurveySummaryLocked},

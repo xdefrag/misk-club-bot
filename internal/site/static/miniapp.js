@@ -374,6 +374,10 @@
                                 return null;
                             });
                         }
+                        if (response.status === 413) {
+                            showValidation("too_large");
+                            return null;
+                        }
                         if (!response.ok) {
                             throw new Error("survey submit failed");
                         }

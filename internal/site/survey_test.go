@@ -319,6 +319,8 @@ func TestMiniAppSurveyPageShellAndSitemap(t *testing.T) {
 	assert.Contains(t, body, "Анкета после встречи")
 	assert.Contains(t, body, "Интересные темы")
 	assert.Contains(t, body, `data-miniapp-survey`)
+	assert.Contains(t, body, `data-survey-validation="too_large"`)
+	assert.Contains(t, body, "Ответ слишком длинный")
 	assert.NotContains(t, body, "Свободный текст")
 	assert.NotContains(t, body, "tester")
 
@@ -327,4 +329,8 @@ func TestMiniAppSurveyPageShellAndSitemap(t *testing.T) {
 
 	sitemap := request(t, handler, http.MethodGet, "/sitemap.xml")
 	assert.NotContains(t, sitemap.Body.String(), "/app/survey")
+
+	script := request(t, handler, http.MethodGet, "/static/miniapp.js")
+	require.Equal(t, http.StatusOK, script.Code)
+	assert.Contains(t, script.Body.String(), `showValidation("too_large")`)
 }
