@@ -1,6 +1,6 @@
 # Non-secret host settings. Secrets live in vault.yml (ansible-vault, not in git).
 
-misk_host: misk.club
+misk_host: "{{ vault_misk_host }}"
 misk_deploy_user: deploy
 misk_domain: misk.club
 misk_staging_domain: staging.misk.club

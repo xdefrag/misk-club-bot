@@ -2,6 +2,9 @@
 #   ansible-vault encrypt group_vars/all/vault.yml
 # vault.yml is git-ignored and must never be committed.
 
+# Host address for SSH and DNS. Kept in vault so it is not in the repository.
+vault_misk_host: ""
+
 # sudo password for the deploy user (interactive sudo) and its SHA-512 hash
 # for the user account (openssl passwd -6).
 vault_deploy_password: ""
