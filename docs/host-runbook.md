@@ -121,9 +121,9 @@ systemctl stop misk-rollback.timer
 
 ## Отложено
 
-- **Прод** (этап 4): нужен боевой токен бота и `CLUB_CHAT_ID` /
-  `CLUB_CHANNEL_ID` в vault, затем `misk_prod_enabled: true`. Сейчас
-  `misk.club` отдаёт заглушку 503 на валидном сертификате.
+- Заполнение `application.notification_recipients` и
+  `errors.notification_recipients` (Telegram user ID администраторов).
+- Main Mini App и кнопка меню в BotFather на `https://misk.club/app`.
 - **Выгрузка копий в R2** (этап 5): нужны ключи R2 и пароль rclone crypt.
 - **Внешние оповещения**: uptime `https://misk.club/healthz` и пинг
   backup-таймера (healthchecks.io).

@@ -55,10 +55,6 @@ services:
     depends_on:
       misk-staging:
         condition: service_healthy
-{% if misk_prod_enabled %}
-      misk-prod:
-        condition: service_healthy
-{% endif %}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

@@ -60,9 +60,9 @@ Staging работает образом из GHCR (`sha256:38127a…`), собр
 2. ~~Cloudflare~~ — зона перенесена, записи в прокси, Caddy получил
    сертификаты, включён origin-lock: 80/443 только с диапазонов Cloudflare,
    ежесуточное обновление наборов, проверено перезагрузкой.
-3. Прод: боевой токен бота и `CLUB_CHAT_ID`/`CLUB_CHANNEL_ID` в vault,
-   `misk_prod_enabled: true`, затем заполнить
-   `application.notification_recipients` и `errors.notification_recipients`.
+3. ~~Прод~~ — включён: бот `@misk_club_bot`, тэг `v0.1.0`, `misk.club`
+   отдаёт приложение. Осталось заполнить `application.notification_recipients`
+   и `errors.notification_recipients` и настроить Mini App в BotFather.
 4. R2: ключи и пароль rclone crypt в vault, включить выгрузку и пинг
    healthchecks.io в `backup.sh`.
 5. Проверить в панели TornadoVPS внешний L3/L4-фильтр.

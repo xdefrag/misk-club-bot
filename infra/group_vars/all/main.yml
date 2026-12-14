@@ -18,7 +18,7 @@ cloudflare_ttl: 300
 
 # Production environment. Enabled once the prod bot token and club IDs are
 # in the vault; until then only staging runs on the host.
-misk_prod_enabled: false
+misk_prod_enabled: true
 
 # Plain HTTP on the VPS IP while there is no DNS for staging.
 # Switch to https://staging.misk.club together with the Caddyfile change.
