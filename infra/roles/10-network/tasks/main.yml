@@ -7,6 +7,14 @@
     group: root
     mode: "0755"
 
+- name: Create the state directory
+  ansible.builtin.file:
+    path: /var/lib/misk
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Install firewall systemd unit
   ansible.builtin.copy:
     src: misk-firewall.service
@@ -23,7 +31,6 @@
     owner: root
     group: root
     mode: "0644"
-  notify: reload misk firewall
 
 - name: Keep the stock nftables config from flushing all tables
   ansible.builtin.copy:
@@ -36,6 +43,46 @@
       # Do not use `flush ruleset`: it erases Docker's tables and cuts
       # container egress. The host firewall lives in table `inet misk`.
       include "/etc/misk/firewall.nft"
+
+- name: Install the Cloudflare range refresher
+  ansible.builtin.copy:
+    src: misk-cloudflare-ips.sh
+    dest: /usr/local/sbin/misk-cloudflare-ips.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+# The set file has to exist before the strict rule is loaded, otherwise 80/443
+# would be closed to everyone including Cloudflare.
+- name: Populate the Cloudflare ranges before enabling the strict rule
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/misk-cloudflare-ips.sh
+  when: cloudflare_proxy_enabled | bool
+  changed_when: true
+
+- name: Install the Cloudflare refresher units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - misk-cloudflare-ips.service
+    - misk-cloudflare-ips.timer
+  when: cloudflare_proxy_enabled | bool
+  notify: reload firewall unit
+
+- name: Schedule the daily Cloudflare range refresh
+  ansible.builtin.systemd:
+    name: misk-cloudflare-ips.timer
+    enabled: true
+    state: started
+  when:
+    - cloudflare_proxy_enabled | bool
+    # In check mode the unit files above are not written, so the service
+    # lookup would fail on a fresh host.
+    - not ansible_check_mode
 
 - name: Enable the firewall at boot
   ansible.builtin.systemd:
@@ -52,9 +99,38 @@
     mode: "0644"
   notify: apply network sysctl
 
-# The handlers install a 5-minute rollback fuse before touching the live
-# firewall/sshd; these tasks close it after a fresh SSH connection works.
-- name: Apply pending firewall changes
+# A ruleset must be applied whenever the rendered file differs from the last
+# applied one, not only when the template task happens to report "changed":
+# a failed run would otherwise leave the live policy stale forever.
+- name: Stat the rendered ruleset
+  ansible.builtin.stat:
+    path: /etc/misk/firewall.nft
+    checksum_algorithm: sha256
+  register: misk_fw_rendered
+  check_mode: false
+
+- name: Stat the last applied ruleset
+  ansible.builtin.stat:
+    path: /var/lib/misk/firewall.applied
+    checksum_algorithm: sha256
+  register: misk_fw_applied
+  check_mode: false
+
+- name: Apply the firewall under a rollback fuse
+  ansible.builtin.shell: |
+    set -eu
+    nft list table inet misk > /run/misk-fw-previous.nft 2>/dev/null || rm -f /run/misk-fw-previous.nft
+    systemd-run --on-active=5min --unit=misk-rollback-fw --collect /bin/sh -c \
+      'if [ -s /run/misk-fw-previous.nft ]; then nft -f /run/misk-fw-previous.nft; else nft delete table inet misk; fi'
+    nft -f /etc/misk/firewall.nft
+    cp -f /etc/misk/firewall.nft /var/lib/misk/firewall.applied
+  when: >-
+    not misk_fw_applied.stat.exists
+    or misk_fw_rendered.stat.checksum != misk_fw_applied.stat.checksum
+
+# The apply task arms a 5-minute rollback fuse; it is disarmed only after a
+# fresh SSH connection and (when proxied) a request through Cloudflare work.
+- name: Apply pending unit changes
   ansible.builtin.meta: flush_handlers
 
 - name: Verify the host is still reachable over SSH
@@ -69,6 +145,18 @@
   until: misk_ssh_probe.rc == 0
   retries: 3
   delay: 3
+
+- name: Verify the site is reachable through Cloudflare
+  ansible.builtin.command:
+    cmd: curl -fsS --max-time 15 https://{{ misk_staging_domain }}/healthz
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  when: cloudflare_proxy_enabled | bool
+  register: misk_edge_probe
+  until: misk_edge_probe.rc == 0
+  retries: 5
+  delay: 5
 
 - name: Disarm the firewall rollback fuse
   ansible.builtin.command:

@@ -12,7 +12,7 @@ misk_backup_dir: /var/backups/misk
 # Stage 3: Cloudflare proxy for misk.club / staging.misk.club.
 # Disabled until the zone is added to Cloudflare and NS are moved at Porkbun.
 cloudflare_enabled: false
-cloudflare_proxy_enabled: false
+cloudflare_proxy_enabled: true
 cloudflare_zone: misk.club
 cloudflare_ttl: 300
 

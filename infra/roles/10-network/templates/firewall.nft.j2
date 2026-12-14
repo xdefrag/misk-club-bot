@@ -55,3 +55,8 @@ table inet misk {
 {% endif %}
     }
 }
+{% if cloudflare_proxy_enabled %}
+# Edge ranges live in a separate, daily-refreshed file so a reboot never leaves
+# the strict web rule pointing at empty sets.
+include "/etc/misk/cloudflare-sets.nft"
+{% endif %}

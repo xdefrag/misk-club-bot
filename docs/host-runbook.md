@@ -67,6 +67,13 @@ sudo docker compose -f /opt/misk/docker-compose.yml --profile prod start misk-pr
 её пересоздаёт. Docker-таблицы не трогаются; `flush ruleset` на хосте не
 использовать.
 
+Веб принимается только с диапазонов Cloudflare: наборы `cloudflare4` /
+`cloudflare6` лежат отдельным файлом `/etc/misk/cloudflare-sets.nft` (его
+подключает `firewall.nft`), а `misk-cloudflare-ips.timer` раз в сутки сверяет
+их с `www.cloudflare.com/ips-v4|ips-v6`. Скрипт отбрасывает список без
+известного префикса Cloudflare и применяет изменения одной транзакцией `nft`
+под таймером отката, поэтому пустой набор не отрежет сайт.
+
 Любое изменение правил или sshd — под предохранителем:
 
 ```sh
@@ -79,13 +86,9 @@ systemctl stop misk-rollback.timer
 
 ## Отложено
 
-- **Cloudflare** (этап 3): зона добавлена, NS на `lia/oswald.ns.cloudflare.com`,
-  записи `misk.club` и `staging.misk.club` созданы серыми. Caddy получил
-  сертификаты, `misk.club` отдаёт заглушку 503, `staging.misk.club` — staging.
-  Осталось: SSL mode Full (strict), Always Use HTTPS, переключение записей на
-  прокси, затем origin-lock на диапазоны Cloudflare.
 - **Прод** (этап 4): нужен боевой токен бота и `CLUB_CHAT_ID` /
-  `CLUB_CHANNEL_ID` в vault, затем `misk_prod_enabled: true`.
+  `CLUB_CHANNEL_ID` в vault, затем `misk_prod_enabled: true`. Сейчас
+  `misk.club` отдаёт заглушку 503 на валидном сертификате.
 - **Выгрузка копий в R2** (этап 5): нужны ключи R2 и пароль rclone crypt.
 - **Внешние оповещения**: uptime `https://misk.club/healthz` и пинг
   backup-таймера (healthchecks.io).

@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh the Cloudflare edge ranges used by the misk firewall
+Documentation=file:///etc/misk/firewall.nft
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/misk-cloudflare-ips.sh

@@ -3,15 +3,6 @@
   ansible.builtin.systemd:
     daemon_reload: true
 
-- name: reload misk firewall
-  ansible.builtin.shell: |
-    set -eu
-    nft list table inet misk > /run/misk-fw-previous.nft 2>/dev/null || rm -f /run/misk-fw-previous.nft
-    systemd-run --on-active=5min --unit=misk-rollback-fw --collect /bin/sh -c \
-      'if [ -s /run/misk-fw-previous.nft ]; then nft -f /run/misk-fw-previous.nft; else nft delete table inet misk; fi'
-    nft -f /etc/misk/firewall.nft
-  changed_when: true
-
 - name: apply network sysctl
   ansible.builtin.command:
     cmd: sysctl --system
