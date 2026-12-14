@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Replace the staging database with a snapshot of production.
+# Staging is disposable: the copy is one-way and prod is never touched.
+# The snapshot goes through `misk backup` (VACUUM INTO), so prod stays online
+# and the copy is consistent even while the bot is writing.
+set -euo pipefail
+cd {{ misk_root }}
+
+[ -f {{ misk_root }}/.env.prod ] || { echo "prod is not configured" >&2; exit 1; }
+IMAGE_TAG="$(sed -n 's/^IMAGE_TAG=//p' {{ misk_root }}/.env 2>/dev/null || true)"
+[ -n "${IMAGE_TAG:-}" ] || { echo "no IMAGE_TAG for prod" >&2; exit 1; }
+IMAGE="{{ misk_image }}:$IMAGE_TAG"
+
+DIR={{ misk_backup_dir }}
+SNAP="$DIR/misk-sync-$(date -u +%F).db"
+TMP="$SNAP.tmp"
+
+install -d -m 0700 -o 65532 -g 65532 "$DIR"
+rm -f "$TMP"
+
+docker run --rm --user 65532:65532 \
+  -e MISK_DATA_DIR=/data \
+  -v misk_prod-data:/data \
+  -v "$DIR":/backup \
+  "$IMAGE" backup "/backup/$(basename "$TMP")"
+
+[ -s "$TMP" ] || { echo "prod snapshot missing or empty" >&2; exit 1; }
+[ "$(head -c 15 "$TMP")" = "SQLite format 3" ] || { echo "prod snapshot is not SQLite" >&2; rm -f "$TMP"; exit 1; }
+chown 65532:65532 "$TMP"
+mv -f "$TMP" "$SNAP"
+
+# Whatever happens below, staging must come back up.
+trap 'docker compose start misk-staging >/dev/null 2>&1 || true' EXIT
+
+docker compose stop misk-staging >/dev/null
+
+# caddy ships with a shell; the distroless app image does not.
+docker run --rm --entrypoint sh \
+  -v misk_staging-data:/dst \
+  -v "$DIR":/src:ro \
+  caddy:2-alpine -c "rm -f /dst/misk.db /dst/misk.db-wal /dst/misk.db-shm && \
+    cp /src/$(basename "$SNAP") /dst/misk.db && \
+    chown 65532:65532 /dst/misk.db && chmod 0600 /dst/misk.db"
+
+docker compose start misk-staging >/dev/null
+{{ misk_root }}/wait-healthy.sh misk-staging 90
+
+rm -f "$SNAP"
+echo "staging replaced with the production snapshot"

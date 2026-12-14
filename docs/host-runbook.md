@@ -54,12 +54,25 @@ ls -la /var/backups/misk
 Восстановление прода:
 
 ```sh
-sudo docker compose -f /opt/misk/docker-compose.yml stop misk-prod
-# заменить file в томе misk_prod-data на копию, владелец 65532:65532
-sudo docker run --rm -v misk_prod-data:/data -v /var/backups/misk:/backup \
-  alpine sh -c 'rm -f /data/misk.db-wal /data/misk.db-shm && cp /backup/misk-prod-YYYY-MM-DD.db /data/misk.db'
+sudo docker compose -f /opt/misk/docker-compose.yml --profile prod stop misk-prod
+sudo docker run --rm --entrypoint sh -v misk_prod-data:/data -v /var/backups/misk:/backup \
+  caddy:2-alpine -c 'rm -f /data/misk.db-wal /data/misk.db-shm && cp /backup/misk-prod-YYYY-MM-DD.db /data/misk.db && chown 65532:65532 /data/misk.db'
 sudo docker compose -f /opt/misk/docker-compose.yml --profile prod start misk-prod
 ```
+
+### Синхронизация прода в staging
+
+Каждую ночь в 04:30 UTC `misk-sync-staging.timer` заменяет базу staging
+снимком прода (`sync-staging.sh`): снимок снимается через `misk backup`, прод
+при этом работает, staging на время подмены файла останавливается и
+поднимается обратно.
+
+- Staging одноразовый: любые правки в его базе пропадут при следующей
+  синхронизации.
+- В staging попадают реальные персональные данные клуба (заявки, анкеты,
+  отметки). Домен закрыт `noindex`, но не авторизацией — при расширении круга
+  тестировщиков стоит закрыть staging через Cloudflare Access.
+- Запустить вручную: `sudo /opt/misk/sync-staging.sh`.
 
 ## Наполнение архива встречами
 

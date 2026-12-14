@@ -1,0 +1,11 @@
+[Unit]
+Description=Replace the misk staging database with a production snapshot
+ConditionPathExists=/opt/misk/.env.prod
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/misk/sync-staging.sh
+Nice=10
+IOSchedulingClass=idle

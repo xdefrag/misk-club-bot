@@ -55,6 +55,35 @@
     state: started
     daemon_reload: true
 
+# Staging is disposable: every night it is replaced with a copy of prod.
+- name: Install the staging sync script
+  ansible.builtin.template:
+    src: sync-staging.sh.j2
+    dest: "{{ misk_root }}/sync-staging.sh"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the staging sync units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - misk-sync-staging.service
+    - misk-sync-staging.timer
+  notify: reload staging sync units
+
+- name: Enable the daily staging sync
+  ansible.builtin.systemd:
+    name: misk-sync-staging.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not ansible_check_mode
+
 # Off-host copies (stage 5, deferred until R2 keys are in the vault).
 - name: Install the rclone config for R2
   ansible.builtin.copy:
