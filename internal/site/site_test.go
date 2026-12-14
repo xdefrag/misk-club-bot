@@ -165,6 +165,39 @@ func TestHomeShowsMeetingIntroBeforeTopics(t *testing.T) {
 	assert.Less(t, descriptionAt, topicsAt)
 }
 
+func TestMeetingCardShowsWhenWhereThenTitleDescriptionTopics(t *testing.T) {
+	st, tx, handler := newSite(t, "test")
+	start := time.Now().In(texts.Location()).AddDate(0, 0, 2).Truncate(time.Minute)
+	m := seedMeeting(t, st, tx, "2026-12-23", start, "created", true, []string{"Первая тема"})
+	require.NoError(t, st.UpdateMeeting(context.Background(), m.ID, map[string]any{
+		"title":       "Название встречи",
+		"description": "Описание встречи",
+	}, store.AuditEntry{Action: "meeting.title_changed"}))
+
+	when := start.Format("02.01.2006") + " " + texts.Clock(start) + "; Белград"
+	checkOrder := func(t *testing.T, path string) {
+		t.Helper()
+		rec := request(t, handler, http.MethodGet, path)
+		require.Equal(t, http.StatusOK, rec.Code)
+		body := rec.Body.String()
+		body = body[strings.Index(body, "<body>"):]
+		whenAt := strings.Index(body, when)
+		titleAt := strings.Index(body, "Название встречи")
+		descriptionAt := strings.Index(body, "Описание встречи")
+		topicsAt := strings.Index(body, `id="topics-heading"`)
+		require.NotEqual(t, -1, whenAt, path)
+		require.NotEqual(t, -1, titleAt, path)
+		require.NotEqual(t, -1, descriptionAt, path)
+		require.NotEqual(t, -1, topicsAt, path)
+		assert.Less(t, whenAt, titleAt, path)
+		assert.Less(t, titleAt, descriptionAt, path)
+		assert.Less(t, descriptionAt, topicsAt, path)
+	}
+
+	checkOrder(t, "/")
+	checkOrder(t, "/archive/"+m.Slug)
+}
+
 func TestEmptyHomeShowsWaitingAndArchiveLinks(t *testing.T) {
 	_, _, handler := newSite(t, "test")
 

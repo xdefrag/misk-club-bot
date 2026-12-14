@@ -20,6 +20,7 @@ type meetingView struct {
 	Weekday         string
 	Time            string
 	TimeISO         string
+	WhenWhere       string
 	Place           string
 	Topics          []string
 	TopicsShort     string
@@ -425,6 +426,7 @@ func (s *Server) meetingView(ctx context.Context, m store.Meeting, now time.Time
 		Past:            !start.After(now),
 		URL:             s.canonical("/archive/" + m.Slug),
 	}
+	view.WhenWhere = view.DateNumeric + " " + view.Time + "; " + view.Place
 	if view.Cancelled {
 		status, err := s.texts.Render(ctx, "site.status.cancelled", nil)
 		if err != nil {

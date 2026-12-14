@@ -305,6 +305,19 @@ a:focus-visible {
     overflow-wrap: anywhere;
 }
 
+/* Строка «когда и где». */
+
+.meeting__when {
+    padding: var(--space-3);
+    border-bottom: var(--border);
+    overflow-wrap: anywhere;
+}
+
+.meeting__status {
+    padding: var(--space-3);
+    border-bottom: var(--border);
+}
+
 /* Сведения о встрече. */
 
 .meeting__info {

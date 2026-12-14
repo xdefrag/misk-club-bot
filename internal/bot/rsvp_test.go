@@ -88,7 +88,7 @@ func TestCreateMeetingSchedulesRSVPRoundAtThreshold(t *testing.T) {
 	assert.Equal(t, "scheduled", round.State)
 	assert.Equal(t, eligible.StartsAt-36*60*60, round.PublishAt)
 	assert.Equal(t, eligible.StartsAt-60*60, round.DeadlineAt)
-	assert.Equal(t, "Чердак Чая", round.Place)
+	assert.Equal(t, texts.DefaultPlace, round.Place)
 
 	tooLate := createMeetingAt(t, st, fake, service, now.Add(35*time.Hour))
 	_, err = st.LatestRSVPRound(context.Background(), tooLate.ID)

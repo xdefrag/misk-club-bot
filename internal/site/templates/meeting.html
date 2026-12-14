@@ -2,6 +2,7 @@
 <article class="meeting">
 {{if .Meeting.HasPoster}}<div class="meeting__poster"><img src="/media/posters/{{.Meeting.PosterID}}" alt="Афиша встречи {{.Meeting.Date}}" width="1080" height="1080"></div>{{else}}<div class="meeting__poster meeting__poster--empty" role="img" aria-label="Афиша встречи {{.Meeting.Date}}"></div>{{end}}
 <div class="meeting__desc">
+<p class="meeting__when">{{.Meeting.WhenWhere}}</p>
 {{if or .Meeting.Title .Meeting.DescriptionHTML}}<section class="meeting__intro">
 {{if .Meeting.Title}}<h1 class="meeting__title">{{.Meeting.Title}}</h1>{{else}}<h1 class="visually-hidden">Встреча {{.Meeting.Date}}</h1>{{end}}
 {{if .Meeting.DescriptionHTML}}<p class="meeting__text">{{.Meeting.DescriptionHTML}}</p>{{end}}
@@ -10,11 +11,7 @@
 <h2 class="bar" id="topics-heading">{{.TopicsHeading}}</h2>
 <ul class="topics__list">{{range .Meeting.Topics}}<li>{{.}}</li>{{end}}</ul>
 </section>{{end}}
-<section class="meeting__info">
-<p class="meeting__date">{{.Meeting.Weekday}}, {{.Meeting.Date}}</p>
-<p class="meeting__meta"><span>{{.TimeHeading}}: {{.Meeting.Time}}</span>{{if .Meeting.Place}}<span>{{.PlaceHeading}}: {{.Meeting.Place}}</span>{{end}}</p>
-{{if .Meeting.Status}}<p class="status">{{.Meeting.Status}}</p>{{end}}
-</section>
+{{if .Meeting.Status}}<p class="meeting__status status">{{.Meeting.Status}}</p>{{end}}
 <div class="meeting__spacer"></div>
 <a class="bar bar--link" href="/archive">{{.BackText}}</a>
 </div>
