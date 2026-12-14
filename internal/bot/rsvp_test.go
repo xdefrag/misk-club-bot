@@ -991,10 +991,18 @@ func TestCloseCompletionFailureKeepsNewRoundBlockedUntilRetry(t *testing.T) {
 		"local_time": newStart.Format("15:04"),
 	}, store.AuditEntry{Action: "meeting.datetime_changed"}))
 
+	// Точка синхронизации — запись об ошибке завершения действия, а не
+	// состояние раунда: раунд переходит в stopped раньше, чем планировщик
+	// обрабатывает действие закрытия, и ожидание состояния гоняется с
+	// RunScheduler (флейк в CI).
 	runSchedulerUntil(t, service, func() bool {
-		stored, err := st.RSVPRound(ctx, oldRound.ID)
-		return err == nil && stored.State == "stopped"
+		entries, err := st.ErrorEntries(ctx, 10)
+		return err == nil && errorOperations(entries)["rsvp.finish_close_action"]
 	})
+
+	stored, err := st.RSVPRound(ctx, oldRound.ID)
+	require.NoError(t, err)
+	require.Equal(t, "stopped", stored.State, "StopPoll прошёл")
 
 	// StopPoll прошёл, но завершение действия не сохранилось: новый раунд
 	// остаётся заблокированным до успешного повтора, а действие — в очереди.
