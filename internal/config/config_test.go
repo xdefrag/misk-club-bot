@@ -113,6 +113,32 @@ func TestLoad(t *testing.T) {
 				assert.Equal(t, int64(-1006085585575), cfg.ClubChannelID)
 			},
 		},
+		{
+			name: "bot api ids are kept as is",
+			env: map[string]string{
+				"MISK_ENV":           "test",
+				"TELEGRAM_BOT_TOKEN": "token",
+				"CLUB_CHAT_ID":       "-1005727124138",
+				"CLUB_CHANNEL_ID":    "-1006085585575",
+			},
+			check: func(t *testing.T, cfg *Config) {
+				assert.Equal(t, int64(-1005727124138), cfg.ClubChatID)
+				assert.Equal(t, int64(-1006085585575), cfg.ClubChannelID)
+			},
+		},
+		{
+			name: "client ids with spaces are trimmed",
+			env: map[string]string{
+				"MISK_ENV":           "test",
+				"TELEGRAM_BOT_TOKEN": "token",
+				"CLUB_CHAT_ID":       " 5727124138 ",
+				"CLUB_CHANNEL_ID":    " -1006085585575 ",
+			},
+			check: func(t *testing.T, cfg *Config) {
+				assert.Equal(t, int64(-1005727124138), cfg.ClubChatID)
+				assert.Equal(t, int64(-1006085585575), cfg.ClubChannelID)
+			},
+		},
 	}
 
 	for _, tt := range tests {
