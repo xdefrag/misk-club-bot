@@ -61,6 +61,41 @@ sudo docker run --rm -v misk_prod-data:/data -v /var/backups/misk:/backup \
 sudo docker compose -f /opt/misk/docker-compose.yml --profile prod start misk-prod
 ```
 
+## Наполнение архива встречами
+
+Архив лежит в `deploy/archive` (`meetings.json` + `posters/`); афиши в git не
+попадают, их нужно передать отдельно. Импорт идемпотентен: запись
+сопоставляется по дате, повторный прогон обновляет существующие и добавляет
+новые.
+
+```sh
+tar czf /tmp/misk-archive.tgz -C deploy archive
+scp /tmp/misk-archive.tgz deploy@misk.club:/tmp/
+```
+
+На хосте:
+
+```sh
+sudo bash -c '
+  set -eu
+  rm -rf /tmp/misk-archive && mkdir -p /tmp/misk-archive
+  tar xzf /tmp/misk-archive.tgz -C /tmp/misk-archive
+  cd /opt/misk
+  docker compose stop misk-staging
+  docker run --rm --user 65532:65532 \
+    -e MISK_DATA_DIR=/data \
+    -v misk_staging-data:/data \
+    -v /tmp/misk-archive/archive:/archive:ro \
+    ghcr.io/xdefrag/misk-club-bot:staging archive import /archive
+  docker compose start misk-staging
+  /opt/misk/wait-healthy.sh misk-staging 90
+'
+```
+
+Для прода — то же с `misk-prod`, томом `misk_prod-data` и образом из
+`/opt/misk/.env`. Приложение на время импорта останавливается, чтобы не
+конкурировать за файл базы.
+
 ## Firewall и SSH
 
 Правила — только в таблице `inet misk`, перезагрузка `nft -f /etc/misk/firewall.nft`
