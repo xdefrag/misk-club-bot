@@ -19,6 +19,19 @@ type Config struct {
 	ListenAddr      string
 	PublicURL       string
 	LogLevel        string
+	TelegramMode    string
+	WebhookSecret   string
+}
+
+// WebhookPath — путь, на который Telegram присылает обновления.
+const WebhookPath = "/telegram/webhook"
+
+// WebhookURL возвращает публичный адрес приёма обновлений.
+func (c *Config) WebhookURL() string {
+	if c.PublicURL == "" {
+		return ""
+	}
+	return c.PublicURL + WebhookPath
 }
 
 // Load читает конфигурацию из переменных окружения.
@@ -42,7 +55,25 @@ func load(getenv func(string) string) (*Config, error) {
 		ListenAddr:      strings.TrimSpace(getenv("MISK_LISTEN_ADDR")),
 		PublicURL:       strings.TrimRight(strings.TrimSpace(getenv("MISK_PUBLIC_URL")), "/"),
 		LogLevel:        strings.ToLower(strings.TrimSpace(getenv("MISK_LOG_LEVEL"))),
+		TelegramMode:    strings.ToLower(strings.TrimSpace(getenv("MISK_TELEGRAM_MODE"))),
+		WebhookSecret:   strings.TrimSpace(getenv("MISK_WEBHOOK_SECRET")),
 		AllowProduction: strings.TrimSpace(getenv("MISK_ALLOW_PRODUCTION")) == "yes",
+	}
+	if cfg.TelegramMode == "" {
+		cfg.TelegramMode = "polling"
+	}
+	switch cfg.TelegramMode {
+	case "polling", "webhook":
+	default:
+		return nil, fmt.Errorf("MISK_TELEGRAM_MODE must be polling or webhook")
+	}
+	if cfg.TelegramMode == "webhook" {
+		if cfg.PublicURL == "" {
+			return nil, fmt.Errorf("MISK_TELEGRAM_MODE=webhook requires MISK_PUBLIC_URL")
+		}
+		if !validWebhookSecret(cfg.WebhookSecret) {
+			return nil, fmt.Errorf("MISK_WEBHOOK_SECRET must be 1-256 characters of A-Z, a-z, 0-9, _ or -")
+		}
 	}
 	if cfg.DataDir == "" {
 		cfg.DataDir = "./data"
@@ -86,8 +117,26 @@ func load(getenv func(string) string) (*Config, error) {
 	return cfg, nil
 }
 
-// parseClubID принимает идентификатор в том виде, как его показывает клиент
-// Telegram. Для супергрупп и каналов клиент часто показывает положительный
+// validWebhookSecret проверяет требования Telegram к secret_token:
+// 1–256 символов A-Z, a-z, 0-9, _ и -.
+func validWebhookSecret(secret string) bool {
+	if len(secret) == 0 || len(secret) > 256 {
+		return false
+	}
+	for _, r := range secret {
+		switch {
+		case r >= 'a' && r <= 'z':
+		case r >= 'A' && r <= 'Z':
+		case r >= '0' && r <= '9':
+		case r == '_' || r == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// parseClubID принимает идентификатор в том виде, как его показывает клиент// Telegram. Для супергрупп и каналов клиент часто показывает положительный
 // внутренний ID, а Bot API требует отрицательный ID с префиксом -100.
 func parseClubID(raw string) (int64, error) {
 	raw = strings.TrimSpace(raw)

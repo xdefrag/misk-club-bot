@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -94,7 +95,7 @@ func runServe(ctx context.Context, _ *cli.Command) error {
 		return err
 	}
 
-	tg, err := telegram.New(cfg.BotToken, cfg.ClubChatID, cfg.ClubChannelID, func(ctx context.Context, chatID int64, operation string) {
+	tg, err := telegram.New(cfg.BotToken, cfg.ClubChatID, cfg.ClubChannelID, cfg.WebhookSecret, func(ctx context.Context, chatID int64, operation string) {
 		logx.Fail(ctx, st, "environment.guard_rejected", fmt.Errorf("send to chat %d is not allowed", chatID), "chat_id", chatID, "operation", operation)
 	})
 	if err != nil {
@@ -129,9 +130,20 @@ func runServe(ctx context.Context, _ *cli.Command) error {
 		return err
 	}
 
+	handler := siteServer.Handler()
+	if cfg.TelegramMode == "webhook" {
+		// Telegram posts updates to the public URL; the secret token is
+		// checked before the library parses the body.
+		webhook := tg.WebhookHandler()
+		mux := http.NewServeMux()
+		mux.Handle(config.WebhookPath, guardWebhook(cfg.WebhookSecret, webhook))
+		mux.Handle("/", handler)
+		handler = mux
+	}
+
 	httpServer := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           siteServer.Handler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -140,11 +152,28 @@ func runServe(ctx context.Context, _ *cli.Command) error {
 	}
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		tg.Start(ctx)
-	}()
+	if cfg.TelegramMode == "webhook" {
+		webhookURL := cfg.WebhookURL()
+		if err := tg.SetWebhook(ctx, webhookURL); err != nil {
+			logx.Fail(ctx, st, "telegram.request_failed", err, "request_id", "app", "operation", "set_webhook")
+			return err
+		}
+		logx.From(ctx).Info("telegram.webhook_registered", "request_id", "app", "url", webhookURL)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tg.StartWebhook(ctx)
+		}()
+	} else {
+		if err := tg.DeleteWebhook(ctx); err != nil {
+			logx.From(ctx).Debug("telegram.webhook_already_clear", "request_id", "app", "error", err.Error())
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tg.Start(ctx)
+		}()
+	}
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -186,6 +215,24 @@ func runServe(ctx context.Context, _ *cli.Command) error {
 		"listen_addr", cfg.ListenAddr,
 	)
 	return nil
+}
+
+// guardWebhook проверяет метод и secret_token до разбора тела запроса:
+// эндпоинт публичный, всё, что пришло без правильного заголовка, отбивается.
+func guardWebhook(secret string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Telegram-Bot-Api-Secret-Token")), []byte(secret)) != 1 {
+			http.Error(w, "forbidden", http.StatusUnauthorized)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		next(w, r)
+	}
 }
 
 func runBackup(ctx context.Context, cmd *cli.Command) error {

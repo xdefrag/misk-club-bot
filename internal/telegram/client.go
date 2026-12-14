@@ -79,6 +79,7 @@ type Client struct {
 	token         string
 	clubChatID    int64
 	clubChannelID int64
+	webhookSecret string
 	guardReporter func(ctx context.Context, chatID int64, operation string)
 
 	errorHandler   func(error)
@@ -86,9 +87,21 @@ type Client struct {
 	defaultHandler func(ctx context.Context, update *models.Update)
 }
 
+// allowedUpdateTypes — типы обновлений, на которые подписан бот.
+var allowedUpdateTypes = []string{
+	string(models.AllowedUpdateMessage),
+	string(models.AllowedUpdateCallbackQuery),
+	string(models.AllowedUpdateChatMember),
+	string(models.AllowedUpdateMyChatMember),
+	string(models.AllowedUpdatePoll),
+	string(models.AllowedUpdatePollAnswer),
+}
+
 // New создаёт клиента с подпиской на обновления этапов 4–5.
-func New(token string, clubChatID, clubChannelID int64, guardReporter func(ctx context.Context, chatID int64, operation string)) (*Client, error) {
-	c := &Client{token: token, clubChatID: clubChatID, clubChannelID: clubChannelID, guardReporter: guardReporter}
+// webhookSecret задаёт secret_token для приёма обновлений по webhook;
+// при long polling он не используется.
+func New(token string, clubChatID, clubChannelID int64, webhookSecret string, guardReporter func(ctx context.Context, chatID int64, operation string)) (*Client, error) {
+	c := &Client{token: token, clubChatID: clubChatID, clubChannelID: clubChannelID, webhookSecret: webhookSecret, guardReporter: guardReporter}
 	opts := []tgbot.Option{
 		tgbot.WithAllowedUpdates(tgbot.AllowedUpdates{
 			models.AllowedUpdateMessage,
@@ -98,6 +111,7 @@ func New(token string, clubChatID, clubChannelID int64, guardReporter func(ctx c
 			models.AllowedUpdatePoll,
 			models.AllowedUpdatePollAnswer,
 		}),
+		tgbot.WithWebhookSecretToken(webhookSecret),
 		tgbot.WithNotAsyncHandlers(),
 		tgbot.WithWorkers(1),
 		tgbot.WithDebug(),
@@ -160,6 +174,32 @@ func (c *Client) RegisterHandlerMatchFunc(match func(*models.Update) bool, h fun
 // Start запускает long polling.
 func (c *Client) Start(ctx context.Context) {
 	c.api.Start(ctx)
+}
+
+// StartWebhook запускает обработку обновлений, принятых по webhook.
+func (c *Client) StartWebhook(ctx context.Context) {
+	c.api.StartWebhook(ctx)
+}
+
+// WebhookHandler отдаёт HTTP-обработчик обновлений Telegram.
+func (c *Client) WebhookHandler() http.HandlerFunc {
+	return c.api.WebhookHandler()
+}
+
+// SetWebhook регистрирует публичный адрес приёма обновлений.
+func (c *Client) SetWebhook(ctx context.Context, url string) error {
+	_, err := c.api.SetWebhook(ctx, &tgbot.SetWebhookParams{
+		URL:            url,
+		SecretToken:    c.webhookSecret,
+		AllowedUpdates: allowedUpdateTypes,
+	})
+	return c.redact(err)
+}
+
+// DeleteWebhook снимает webhook, чтобы long polling не получал конфликт.
+func (c *Client) DeleteWebhook(ctx context.Context) error {
+	_, err := c.api.DeleteWebhook(ctx, &tgbot.DeleteWebhookParams{})
+	return c.redact(err)
 }
 
 // GetMe возвращает имя бота.

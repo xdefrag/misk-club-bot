@@ -127,6 +127,71 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name: "webhook mode requires public url",
+			env: map[string]string{
+				"MISK_ENV":            "test",
+				"TELEGRAM_BOT_TOKEN":  "token",
+				"MISK_TELEGRAM_MODE":  "webhook",
+				"MISK_WEBHOOK_SECRET": "secret_1",
+			},
+			wantErr: "MISK_PUBLIC_URL",
+		},
+		{
+			name: "webhook mode requires secret",
+			env: map[string]string{
+				"MISK_ENV":           "test",
+				"TELEGRAM_BOT_TOKEN": "token",
+				"MISK_PUBLIC_URL":    "https://misk.club",
+				"MISK_TELEGRAM_MODE": "webhook",
+			},
+			wantErr: "MISK_WEBHOOK_SECRET",
+		},
+		{
+			name: "webhook mode rejects invalid secret",
+			env: map[string]string{
+				"MISK_ENV":            "test",
+				"TELEGRAM_BOT_TOKEN":  "token",
+				"MISK_PUBLIC_URL":     "https://misk.club",
+				"MISK_TELEGRAM_MODE":  "webhook",
+				"MISK_WEBHOOK_SECRET": "not allowed!",
+			},
+			wantErr: "MISK_WEBHOOK_SECRET",
+		},
+		{
+			name: "webhook mode builds the callback url",
+			env: map[string]string{
+				"MISK_ENV":            "test",
+				"TELEGRAM_BOT_TOKEN":  "token",
+				"MISK_PUBLIC_URL":     "https://misk.club/",
+				"MISK_TELEGRAM_MODE":  "webhook",
+				"MISK_WEBHOOK_SECRET": "secret_1",
+			},
+			check: func(t *testing.T, cfg *Config) {
+				assert.Equal(t, "webhook", cfg.TelegramMode)
+				assert.Equal(t, "https://misk.club/telegram/webhook", cfg.WebhookURL())
+			},
+		},
+		{
+			name: "polling is the default mode",
+			env: map[string]string{
+				"MISK_ENV":           "test",
+				"TELEGRAM_BOT_TOKEN": "token",
+			},
+			check: func(t *testing.T, cfg *Config) {
+				assert.Equal(t, "polling", cfg.TelegramMode)
+				assert.Empty(t, cfg.WebhookURL())
+			},
+		},
+		{
+			name: "unknown telegram mode is rejected",
+			env: map[string]string{
+				"MISK_ENV":           "test",
+				"TELEGRAM_BOT_TOKEN": "token",
+				"MISK_TELEGRAM_MODE": "carrier-pigeon",
+			},
+			wantErr: "MISK_TELEGRAM_MODE",
+		},
+		{
 			name: "client ids with spaces are trimmed",
 			env: map[string]string{
 				"MISK_ENV":           "test",
