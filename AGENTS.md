@@ -64,5 +64,4 @@ docker build -t misk-club-bot:local .
 
 - `docs/host-runbook.md` — актуальная эксплуатация хоста: деплой, webhook, бэкапы, восстановление, архив.
 - `docs/design-site.md` — макет и токены сайта.
-- `docs/plan-stage-*.md`, `docs/review-*.md` — исторические планы и ревью; могут отставать от кода.
 - Раздел README «Production» и раздел «Что выключено» в `infra/README.md` устарели: прод запущен, Cloudflare-прокси включён, бот работает через webhook.
