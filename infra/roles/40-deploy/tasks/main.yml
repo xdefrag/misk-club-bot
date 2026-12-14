@@ -14,6 +14,7 @@
     owner: root
     group: root
     mode: "0644"
+  notify: apply compose
 
 - name: Render the Caddyfile
   ansible.builtin.template:
@@ -22,6 +23,7 @@
     owner: root
     group: root
     mode: "0644"
+  notify: apply compose
 
 - name: Install templated deploy scripts
   ansible.builtin.template:
@@ -52,6 +54,7 @@
   vars:
     misk_env_vars: "{{ misk_staging_env }}"
   no_log: true
+  notify: apply compose
 
 - name: Render the production environment file
   ansible.builtin.template:
@@ -64,3 +67,4 @@
     misk_env_vars: "{{ misk_prod_env }}"
   no_log: true
   when: misk_prod_enabled | bool
+  notify: apply compose

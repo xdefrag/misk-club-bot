@@ -22,8 +22,8 @@ misk_prod_enabled: false
 
 # Plain HTTP on the VPS IP while there is no DNS for staging.
 # Switch to https://staging.misk.club together with the Caddyfile change.
-misk_staging_public_url: "http://{{ misk_host }}"
-misk_tls_enabled: false
+misk_staging_public_url: "https://{{ misk_staging_domain }}"
+misk_tls_enabled: true
 
 # SSH keys. Public keys are not secret.
 misk_admin_public_key: "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBAEgYRamzVgdlmYN4wxdfFrKKgL6QcJK2SvDhjOrcRN/2jq2W2/x0TdOuUvPpfVoN3mvBig35QioxGOXD+OB5N4= xdefrag@very-good-computer"

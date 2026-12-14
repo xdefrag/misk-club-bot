@@ -1,0 +1,11 @@
+---
+# The Caddyfile is a bind mount, so compose recreates nothing when only its
+# content changes; the container has to be restarted to pick the config up.
+- name: apply compose
+  ansible.builtin.shell: |
+    set -eu
+    cd {{ misk_root }}
+    docker compose pull misk-staging caddy
+    docker compose up -d --remove-orphans
+    docker compose restart caddy
+  changed_when: true

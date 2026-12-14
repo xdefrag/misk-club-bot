@@ -2,11 +2,24 @@
 {{ misk_staging_domain }} {
 	encode gzip
 	reverse_proxy 127.0.0.1:8081
+	handle_errors {
+		respond "Staging is restarting, try again in a minute." 503
+	}
 }
 {% if misk_prod_enabled %}
 {{ misk_domain }} {
 	encode gzip
 	reverse_proxy 127.0.0.1:8082
+	handle_errors {
+		respond "Сайт обновляется, скоро вернёмся." 503
+	}
+}
+{% else %}
+# Prod is not configured yet: keep the domain on a valid certificate and an
+# honest "temporarily unavailable" page instead of a TLS/proxy error.
+{{ misk_domain }} {
+	encode gzip
+	respond "Сайт обновляется, скоро вернёмся." 503
 }
 {% endif %}
 {% else %}

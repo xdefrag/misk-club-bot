@@ -79,9 +79,11 @@ systemctl stop misk-rollback.timer
 
 ## Отложено
 
-- **Cloudflare** (этап 3): зона не добавлена, NS домена на Porkbun,
-  `misk.club` смотрит на GitHub Pages. После переезда: `--check` с
-  `cloudflare_enabled: true`, затем `misk_tls_enabled: true`.
+- **Cloudflare** (этап 3): зона добавлена, NS на `lia/oswald.ns.cloudflare.com`,
+  записи `misk.club` и `staging.misk.club` созданы серыми. Caddy получил
+  сертификаты, `misk.club` отдаёт заглушку 503, `staging.misk.club` — staging.
+  Осталось: SSL mode Full (strict), Always Use HTTPS, переключение записей на
+  прокси, затем origin-lock на диапазоны Cloudflare.
 - **Прод** (этап 4): нужен боевой токен бота и `CLUB_CHAT_ID` /
   `CLUB_CHANNEL_ID` в vault, затем `misk_prod_enabled: true`.
 - **Выгрузка копий в R2** (этап 5): нужны ключи R2 и пароль rclone crypt.
