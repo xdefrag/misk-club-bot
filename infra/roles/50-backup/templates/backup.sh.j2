@@ -36,6 +36,7 @@ docker run --rm --user 65532:65532 \
 [ -s "$TMP" ] || { echo "backup file missing or empty: $TMP" >&2; exit 1; }
 [ "$(head -c 15 "$TMP")" = "SQLite format 3" ] || { echo "not a SQLite file: $TMP" >&2; rm -f "$TMP"; exit 1; }
 chown 65532:65532 "$TMP"
+chmod 0600 "$TMP"
 mv "$TMP" "$OUT"
 
 # Weekly copy on Sundays (ISO week), kept separately from the dailies.
@@ -43,9 +44,11 @@ if [ "$(date -u +%u)" = "7" ]; then
   cp -p "$OUT" "$DIR/misk-$ENV-weekly-$(date -u +%G-W%V).db"
 fi
 
-# Rotation: 7 daily + 4 weekly.
-ls -1t "$DIR"/misk-"$ENV"-20*.db 2>/dev/null | tail -n +8 | xargs -r rm -f
-ls -1t "$DIR"/misk-"$ENV"-weekly-*.db 2>/dev/null | tail -n +5 | xargs -r rm -f
+# Rotation: 7 daily + 4 weekly. `find` exits 0 on no matches, unlike `ls`.
+find "$DIR" -maxdepth 1 -type f -name "misk-$ENV-20*.db" -printf '%T@ %p\n' \
+  | sort -rn | tail -n +8 | cut -d' ' -f2- | xargs -r rm -f
+find "$DIR" -maxdepth 1 -type f -name "misk-$ENV-weekly-*.db" -printf '%T@ %p\n' \
+  | sort -rn | tail -n +5 | cut -d' ' -f2- | xargs -r rm -f
 
 echo "backup ok: $OUT ($(du -h "$OUT" | cut -f1))"
 
