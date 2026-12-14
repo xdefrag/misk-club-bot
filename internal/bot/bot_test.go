@@ -331,6 +331,54 @@ func TestAdminRights(t *testing.T) {
 	assert.Contains(t, adminButtons, "Заявки")
 }
 
+func TestNonAdminCannotRunAdminActions(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	meeting := createMeeting(t, st, fake, service)
+
+	// Текстовое меню администратора посетителю недоступно.
+	fake.send(service, 999, "/start")
+	assert.Contains(t, fake.lastText().text, "бот клуба")
+	fake.send(service, 999, "Новая встреча")
+	state, err := st.Dialog(ctx, 999)
+	require.NoError(t, err)
+	assert.Empty(t, state.Flow, "посетитель не должен попасть в сценарий создания встречи")
+	assert.Contains(t, fake.lastText().text, "бот клуба")
+
+	// Кнопки администратора отклоняются, встреча и заявка не меняются.
+	fake.callback(service, 999, fmt.Sprintf("mtg:open:%d", meeting.ID))
+	assert.Contains(t, fake.lastText().text, "предназначен для администраторов клуба")
+
+	fake.callback(service, 999, fmt.Sprintf("mtg:cancelyes:%d", meeting.ID))
+	unchanged, err := st.Meeting(ctx, meeting.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "scheduled", unchanged.Status)
+
+	require.NoError(t, st.SaveUser(ctx, store.ClubUser{TGID: 998, FirstName: "Заявитель"}))
+	app, err := st.SubmitApplication(ctx, store.Application{UserTGID: 998, Message: "Хочу вступить"}, time.Now().Unix(), store.AuditEntry{})
+	require.NoError(t, err)
+	fake.callback(service, 999, fmt.Sprintf("app:approve:%d", app.ID))
+	assert.Contains(t, fake.lastText().text, "предназначен для администраторов клуба")
+	pending, err := st.LatestApplication(ctx, 998)
+	require.NoError(t, err)
+	assert.Equal(t, "pending", pending.Status)
+
+	fake.callback(service, 999, "srv:list")
+	assert.Contains(t, fake.lastText().text, "предназначен для администраторов клуба")
+
+	fake.callback(service, 999, "rsvp:rmyes:1:1")
+	assert.Contains(t, fake.lastText().text, "предназначен для администраторов клуба")
+
+	// Администратор те же действия выполняет.
+	fake.callback(service, 100, fmt.Sprintf("app:approve:%d", app.ID))
+	approved, err := st.LatestApplication(ctx, 998)
+	require.NoError(t, err)
+	assert.Equal(t, "approved_waiting", approved.Status)
+
+	fake.callback(service, 100, fmt.Sprintf("mtg:open:%d", meeting.ID))
+	assert.NotContains(t, fake.lastText().text, "предназначен для администраторов клуба")
+}
+
 func TestDialogStatePersistsAndInvalidDatesAreRejected(t *testing.T) {
 	st, fake, service := newService(t)
 	ctx := context.Background()
