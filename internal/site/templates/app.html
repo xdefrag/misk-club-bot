@@ -43,7 +43,7 @@
 <p class="app-meeting__date">{{.Next.Weekday}}, {{.Next.Date}}</p>
 <p class="app-meeting__meta"><span>{{.TimeHeading}}: {{.Next.Time}}</span>{{if .Next.Place}}<span>{{.PlaceHeading}}: {{.Next.Place}}</span>{{end}}</p>
 {{if .Next.DescriptionHTML}}<p class="app-meeting__text">{{.Next.DescriptionHTML}}</p>{{end}}
-{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
+{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link data-apply hidden target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
 {{if .Next.Topics}}<section class="app-section" aria-labelledby="app-topics-heading">
 <h2 class="app-section__heading" id="app-topics-heading">{{.TopicsHeading}}</h2>
 <ul class="app-topics">{{range .Next.Topics}}<li>{{.}}</li>{{end}}</ul>
@@ -53,7 +53,7 @@
 {{else}}
 <section class="app-empty">
 <p class="app-empty__line">{{.WaitingText}}</p>
-{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
+{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link data-apply hidden target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
 </section>
 {{end}}
 {{template "app_nav" .}}{{end}}
@@ -85,7 +85,7 @@
 <p class="app-meeting__date">{{.Meeting.Weekday}}, {{.Meeting.Date}}</p>
 <p class="app-meeting__meta"><span>{{.TimeHeading}}: {{.Meeting.Time}}</span>{{if .Meeting.Place}}<span>{{.PlaceHeading}}: {{.Meeting.Place}}</span>{{end}}</p>
 {{if .Meeting.DescriptionHTML}}<p class="app-meeting__text">{{.Meeting.DescriptionHTML}}</p>{{end}}
-{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
+{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link data-apply hidden target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
 {{if .Meeting.Topics}}<section class="app-section" aria-labelledby="app-topics-heading">
 <h2 class="app-section__heading" id="app-topics-heading">{{.TopicsHeading}}</h2>
 <ul class="app-topics">{{range .Meeting.Topics}}<li>{{.}}</li>{{end}}</ul>
@@ -102,11 +102,11 @@
 <p class="app-muted" data-state="checking" hidden>{{.CheckingText}}</p>
 <section class="app-card" data-state="guest">
 <p>{{.GuestText}}</p>
-{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
+{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link data-apply target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
 </section>
 <section class="app-card" data-state="telegram-required" hidden>
 <p>{{.TelegramText}}</p>
-{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
+{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link data-apply target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
 </section>
 <section class="app-card" data-state="expired" hidden>
 <p>{{.ExpiredText}}</p>
@@ -116,7 +116,7 @@
 </section>
 <section class="app-card" data-state="nonmember" hidden>
 <p>{{.NonMemberText}}</p>
-{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
+{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link data-apply target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
 </section>
 <section class="app-member" data-state="member" hidden>
 <p class="app-member__status">{{.MemberText}}</p>
@@ -160,7 +160,7 @@
 <p class="app-muted" data-survey-status="checking">{{.SurveyChecking}}</p>
 <section class="app-card" data-survey-status="telegram" hidden>
 <p>{{.SurveyTelegram}}</p>
-{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
+{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link data-apply target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
 </section>
 <section class="app-card" data-survey-status="expired" hidden><p>{{.SurveyExpired}}</p></section>
 <section class="app-card" data-survey-status="member-required" hidden><p>{{.SurveyMemberRequired}}</p></section>

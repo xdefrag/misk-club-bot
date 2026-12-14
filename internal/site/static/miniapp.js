@@ -68,11 +68,50 @@
     var meRoot = document.querySelector("[data-miniapp-me]");
     if (meRoot) {
         initMe(meRoot);
+    } else {
+        initApplyVisibility();
     }
 
     var surveyRoot = document.querySelector("[data-miniapp-survey]");
     if (surveyRoot) {
         initSurvey(surveyRoot);
+    }
+
+    // Кнопка «Подать заявку» нужна только тем, кого ещё нет в чате или канале.
+    // Статус берём из уже существующего /api/miniapp/me; гостю без Telegram
+    // кнопка показывается сразу.
+    function initApplyVisibility() {
+        var buttons = document.querySelectorAll("a[data-apply]");
+        if (!buttons.length) {
+            return;
+        }
+        function setVisible(visible) {
+            for (var index = 0; index < buttons.length; index += 1) {
+                buttons[index].hidden = !visible;
+            }
+        }
+        if (!webApp || !webApp.initData) {
+            setVisible(true);
+            return;
+        }
+        fetch("/api/miniapp/me", {
+            method: "GET",
+            headers: {"X-Telegram-Init-Data": webApp.initData},
+            cache: "no-store",
+            credentials: "same-origin"
+        })
+            .then(function (response) {
+                if (!response.ok) {
+                    return null;
+                }
+                return response.json();
+            })
+            .then(function (data) {
+                setVisible(!(data && data.status === "member"));
+            })
+            .catch(function () {
+                setVisible(true);
+            });
     }
 
     function initMe(root) {
