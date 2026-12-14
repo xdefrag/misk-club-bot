@@ -1,0 +1,23 @@
+name: PkgVisibility
+on: workflow_dispatch
+permissions:
+  contents: read
+  packages: write
+jobs:
+  set:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Who am I
+        run: |
+          curl -sS -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" https://api.github.com/user | head -c 200; echo
+      - name: Try user package visibility
+        run: |
+          curl -sS -X PATCH -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/user/packages/container/misk-club-bot \
+            -d '{"visibility":"public"}'; echo
+      - name: Try repo-linked packages
+        run: |
+          curl -sS -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/xdefrag/misk-club-bot 2>&1 | head -c 100; echo
