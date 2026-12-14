@@ -1,0 +1,66 @@
+# Non-secret host settings. Secrets live in vault.yml (ansible-vault, not in git).
+
+misk_host: misk.club
+misk_deploy_user: deploy
+misk_domain: misk.club
+misk_staging_domain: staging.misk.club
+
+misk_root: /opt/misk
+misk_image: ghcr.io/xdefrag/misk-club-bot
+misk_backup_dir: /var/backups/misk
+
+# Stage 3: Cloudflare proxy for misk.club / staging.misk.club.
+# Disabled until the zone is added to Cloudflare and NS are moved at Porkbun.
+cloudflare_enabled: false
+cloudflare_proxy_enabled: false
+cloudflare_zone: misk.club
+cloudflare_ttl: 300
+
+# Production environment. Enabled once the prod bot token and club IDs are
+# in the vault; until then only staging runs on the host.
+misk_prod_enabled: false
+
+# Plain HTTP on the VPS IP while there is no DNS for staging.
+# Switch to https://staging.misk.club together with the Caddyfile change.
+misk_staging_public_url: "http://{{ misk_host }}"
+misk_tls_enabled: false
+
+# SSH keys. Public keys are not secret.
+misk_admin_public_key: "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBAEgYRamzVgdlmYN4wxdfFrKKgL6QcJK2SvDhjOrcRN/2jq2W2/x0TdOuUvPpfVoN3mvBig35QioxGOXD+OB5N4= xdefrag@very-good-computer"
+misk_ci_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINm4TbFXEV4j3Wk8AzT5gK09LFT1Z3V930Trl3PurzJa github-actions@misk-club-bot"
+
+# Swapping and journal size (stage 2).
+misk_swap_size: 2G
+misk_journal_max_use: 200M
+
+# Container limits (stage 2/4).
+misk_prod_mem_limit: 512m
+misk_staging_mem_limit: 256m
+misk_caddy_mem_limit: 128m
+
+# nftables input policy (stage 0).
+misk_ssh_rate: "15/minute"
+misk_ssh_burst: 30
+misk_syn_rate: "30/second"
+
+misk_staging_env:
+  MISK_ENV: test
+  MISK_ALLOW_PRODUCTION: "no"
+  TELEGRAM_BOT_TOKEN: "{{ vault_staging_bot_token }}"
+  CLUB_CHAT_ID: "{{ vault_staging_club_chat_id | default('') }}"
+  CLUB_CHANNEL_ID: "{{ vault_staging_club_channel_id | default('') }}"
+  MISK_DATA_DIR: /data
+  MISK_LISTEN_ADDR: ":8080"
+  MISK_PUBLIC_URL: "{{ misk_staging_public_url }}"
+  MISK_LOG_LEVEL: info
+
+misk_prod_env:
+  MISK_ENV: production
+  MISK_ALLOW_PRODUCTION: "yes"
+  TELEGRAM_BOT_TOKEN: "{{ vault_prod_bot_token | default('') }}"
+  CLUB_CHAT_ID: "{{ vault_prod_club_chat_id | default('') }}"
+  CLUB_CHANNEL_ID: "{{ vault_prod_club_channel_id | default('') }}"
+  MISK_DATA_DIR: /data
+  MISK_LISTEN_ADDR: ":8080"
+  MISK_PUBLIC_URL: "https://{{ misk_domain }}"
+  MISK_LOG_LEVEL: info

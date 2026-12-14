@@ -1,0 +1,28 @@
+# Structure of the vault. Copy to vault.yml, fill values, then:
+#   ansible-vault encrypt group_vars/all/vault.yml
+# vault.yml is git-ignored and must never be committed.
+
+# sudo password for the deploy user (interactive sudo) and its SHA-512 hash
+# for the user account (openssl passwd -6).
+vault_deploy_password: ""
+vault_deploy_password_hash: ""
+
+# Telegram bots: one token per bot, long polling is exclusive.
+vault_staging_bot_token: ""
+vault_staging_club_chat_id: ""
+vault_staging_club_channel_id: ""
+
+vault_prod_bot_token: ""
+vault_prod_club_chat_id: ""
+vault_prod_club_channel_id: ""
+
+# Cloudflare: API token scoped to DNS of the misk.club zone only.
+vault_cloudflare_api_token: ""
+
+# Off-host backup: Cloudflare R2 (S3) + rclone crypt password.
+vault_r2_access_key_id: ""
+vault_r2_secret_access_key: ""
+vault_rclone_crypt_password: ""
+
+# healthchecks.io (or similar) ping URL for the backup job.
+vault_backup_ping_url: ""

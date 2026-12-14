@@ -1,0 +1,14 @@
+[Unit]
+Description=misk host firewall (table inet misk)
+Documentation=file:///etc/misk/firewall.nft
+After=local-fs.target
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/misk/firewall.nft
+ExecReload=/usr/sbin/nft -f /etc/misk/firewall.nft
+
+[Install]
+WantedBy=multi-user.target

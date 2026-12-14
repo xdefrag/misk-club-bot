@@ -1,0 +1,13 @@
+# misk host hardening (stage 1).
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+AllowUsers {{ misk_deploy_user }}
+AllowTcpForwarding no
+X11Forwarding no
+LoginGraceTime 60
+MaxAuthTries 3
+ClientAliveInterval 60
+ClientAliveCountMax 2
+MaxStartups 3:30:60

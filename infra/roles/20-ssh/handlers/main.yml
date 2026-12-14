@@ -1,0 +1,16 @@
+---
+# The handler installs a 5-minute rollback fuse before reloading sshd; the
+# role disarms it after a fresh SSH connection succeeds.
+- name: reload sshd
+  ansible.builtin.shell: |
+    set -eu
+    sshd -t
+    systemd-run --on-active=5min --unit=misk-rollback-ssh --collect /bin/sh -c \
+      'rm -f /etc/ssh/sshd_config.d/99-hardening.conf; systemctl reload ssh'
+    systemctl reload ssh
+  changed_when: true
+
+- name: restart fail2ban
+  ansible.builtin.systemd:
+    name: fail2ban
+    state: restarted

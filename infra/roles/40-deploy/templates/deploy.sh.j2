@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Деплой misk. Вызывается только из ci-deploy.sh (SSH) или вручную root.
+#   deploy.sh staging
+#   deploy.sh prod v1.2.3
+set -euo pipefail
+ENV="${1:-}"
+TAG="${2:-}"
+cd {{ misk_root }}
+
+case "$ENV" in
+  staging)
+    [ -z "$TAG" ] || [ "$TAG" = staging ] || { echo "staging takes no tag" >&2; exit 2; }
+    docker compose pull misk-staging
+    docker compose up -d --no-deps misk-staging
+    {{ misk_root }}/wait-healthy.sh misk-staging 90
+    ;;
+  prod)
+    [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "prod requires vX.Y.Z" >&2; exit 2; }
+    [ -f {{ misk_root }}/.env ] || { echo "prod is not configured (missing {{ misk_root }}/.env)" >&2; exit 3; }
+    [ -f {{ misk_root }}/.env.prod ] || { echo "prod is not configured (missing {{ misk_root }}/.env.prod)" >&2; exit 3; }
+    OLD_TAG="$(sed -n 's/^IMAGE_TAG=//p' {{ misk_root }}/.env)"
+    [ -n "$OLD_TAG" ] && {{ misk_root }}/backup.sh prod
+    IMAGE_TAG="$TAG" docker compose --profile prod pull misk-prod
+    IMAGE_TAG="$TAG" docker compose --profile prod up -d --no-deps misk-prod
+    if {{ misk_root }}/wait-healthy.sh misk-prod 90; then
+      printf 'IMAGE_TAG=%s\n' "$TAG" > {{ misk_root }}/.env
+      chmod 0600 {{ misk_root }}/.env
+      echo "prod deployed $TAG"
+    else
+      echo "prod healthcheck failed, rolling back to $OLD_TAG" >&2
+      IMAGE_TAG="$OLD_TAG" docker compose --profile prod up -d --no-deps misk-prod || true
+      exit 1
+    fi
+    ;;
+  *)
+    echo "usage: $0 staging | prod vX.Y.Z" >&2
+    exit 2
+    ;;
+esac

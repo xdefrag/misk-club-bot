@@ -1,0 +1,77 @@
+---
+- name: Create /etc/misk
+  ansible.builtin.file:
+    path: /etc/misk
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install firewall systemd unit
+  ansible.builtin.copy:
+    src: misk-firewall.service
+    dest: /etc/systemd/system/misk-firewall.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload firewall unit
+
+- name: Render firewall ruleset
+  ansible.builtin.template:
+    src: firewall.nft.j2
+    dest: /etc/misk/firewall.nft
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload misk firewall
+
+- name: Keep the stock nftables config from flushing all tables
+  ansible.builtin.copy:
+    dest: /etc/nftables.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      #!/usr/sbin/nft -f
+      # Do not use `flush ruleset`: it erases Docker's tables and cuts
+      # container egress. The host firewall lives in table `inet misk`.
+      include "/etc/misk/firewall.nft"
+
+- name: Enable the firewall at boot
+  ansible.builtin.systemd:
+    name: misk-firewall.service
+    enabled: true
+    state: started
+
+- name: Kernel hardening
+  ansible.builtin.copy:
+    src: 99-hardening.conf
+    dest: /etc/sysctl.d/99-hardening.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: apply network sysctl
+
+# The handlers install a 5-minute rollback fuse before touching the live
+# firewall/sshd; these tasks close it after a fresh SSH connection works.
+- name: Apply pending firewall changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify the host is still reachable over SSH
+  ansible.builtin.command:
+    cmd: >-
+      ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new
+      {{ misk_deploy_user }}@{{ misk_host }} true
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  register: misk_ssh_probe
+  until: misk_ssh_probe.rc == 0
+  retries: 3
+  delay: 3
+
+- name: Disarm the firewall rollback fuse
+  ansible.builtin.command:
+    cmd: systemctl stop misk-rollback-fw.timer
+  changed_when: false
+  failed_when: false

@@ -1,0 +1,107 @@
+---
+- name: Ensure the deploy user exists
+  ansible.builtin.user:
+    name: "{{ misk_deploy_user }}"
+    shell: /bin/bash
+    groups: sudo
+    append: true
+    password: "{{ vault_deploy_password_hash }}"
+    create_home: true
+    state: present
+
+- name: Ensure the deploy .ssh directory
+  ansible.builtin.file:
+    path: "/home/{{ misk_deploy_user }}/.ssh"
+    state: directory
+    owner: "{{ misk_deploy_user }}"
+    group: "{{ misk_deploy_user }}"
+    mode: "0700"
+
+- name: Authorize the admin key
+  ansible.posix.authorized_key:
+    user: "{{ misk_deploy_user }}"
+    key: "{{ misk_admin_public_key }}"
+    state: present
+
+- name: Authorize the restricted CI key
+  ansible.posix.authorized_key:
+    user: "{{ misk_deploy_user }}"
+    key: "{{ misk_ci_public_key }}"
+    key_options: 'restrict,command="{{ misk_root }}/ci-deploy.sh"'
+    state: present
+
+- name: Install the sshd hardening drop-in
+  ansible.builtin.template:
+    src: 99-hardening.conf.j2
+    dest: /etc/ssh/sshd_config.d/99-hardening.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload sshd
+
+- name: Allow deploy to run only the deploy script via sudo
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/90-misk-deploy
+    mode: "0440"
+    validate: "visudo -cf %s"
+    content: |
+      {{ misk_deploy_user }} ALL=(root) NOPASSWD: {{ misk_root }}/deploy.sh
+
+- name: Install fail2ban
+  ansible.builtin.apt:
+    name: fail2ban
+    state: present
+
+- name: Configure the sshd jail
+  ansible.builtin.copy:
+    dest: /etc/fail2ban/jail.d/misk.local
+    mode: "0644"
+    content: |
+      [DEFAULT]
+      backend = systemd
+      bantime = 1h
+      findtime = 10m
+      maxretry = 5
+
+      [sshd]
+      enabled = true
+  notify: restart fail2ban
+
+- name: Enable fail2ban
+  ansible.builtin.systemd:
+    name: fail2ban
+    enabled: true
+    state: started
+
+- name: Apply pending sshd changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify SSH still accepts the deploy key
+  ansible.builtin.command:
+    cmd: >-
+      ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new
+      {{ misk_deploy_user }}@{{ misk_host }} true
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  register: misk_ssh_after_hardening
+  until: misk_ssh_after_hardening.rc == 0
+  retries: 3
+  delay: 3
+
+- name: Verify root login is refused
+  ansible.builtin.command:
+    cmd: >-
+      ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new
+      -o PubkeyAuthentication=no root@{{ misk_host }} true
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  failed_when: misk_root_probe.rc == 0
+  register: misk_root_probe
+
+- name: Disarm the sshd rollback fuse
+  ansible.builtin.command:
+    cmd: systemctl stop misk-rollback-ssh.timer
+  changed_when: false
+  failed_when: false

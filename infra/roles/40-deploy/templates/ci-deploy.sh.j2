@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# entrypoint for the restricted CI key: only `deploy staging` / `deploy prod vX.Y.Z`
+set -euo pipefail
+CMD="${SSH_ORIGINAL_COMMAND:-}"
+action="" env="" tag=""
+read -r action env tag <<<"$CMD" || true
+if [ "$action" != "deploy" ]; then
+  echo "denied" >&2
+  exit 2
+fi
+case "$env" in
+  staging)
+    [ -z "$tag" ] || { echo "denied" >&2; exit 2; }
+    exec sudo -n {{ misk_root }}/deploy.sh staging
+    ;;
+  prod)
+    [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "denied" >&2; exit 2; }
+    exec sudo -n {{ misk_root }}/deploy.sh prod "$tag"
+    ;;
+  *)
+    echo "denied" >&2
+    exit 2
+    ;;
+esac

@@ -1,0 +1,68 @@
+---
+- name: Create the backup directory
+  ansible.builtin.file:
+    path: "{{ misk_backup_dir }}"
+    state: directory
+    owner: "65532"
+    group: "65532"
+    mode: "0700"
+
+- name: Install the backup script
+  ansible.builtin.template:
+    src: backup.sh.j2
+    dest: "{{ misk_root }}/backup.sh"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the backup unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/misk-backup.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=misk production database backup
+      ConditionPathExists={{ misk_root }}/.env.prod
+      After=docker.service
+      Requires=docker.service
+
+      [Service]
+      Type=oneshot
+      ExecStart={{ misk_root }}/backup.sh prod
+      Nice=10
+      IOSchedulingClass=idle
+
+- name: Install the backup timer
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/misk-backup.timer
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Daily misk database backup
+
+      [Timer]
+      OnCalendar=*-*-* 03:30:00 UTC
+      RandomizedDelaySec=15m
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
+
+- name: Enable the daily backup
+  ansible.builtin.systemd:
+    name: misk-backup.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# Off-host copies (stage 5, deferred until R2 keys are in the vault).
+- name: Install the rclone config for R2
+  ansible.builtin.copy:
+    dest: /root/.config/rclone/rclone.conf
+    owner: root
+    group: root
+    mode: "0600"
+    content: "{{ vault_rclone_conf }}"
+  when:
+    - vault_rclone_conf is defined
+    - vault_rclone_conf | length > 0

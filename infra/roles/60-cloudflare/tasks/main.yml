@@ -1,0 +1,18 @@
+---
+# Stage 3 is deferred until the zone is added to Cloudflare and the NS are
+# moved at Porkbun. Both records are created WITHOUT the proxy first so Caddy
+# can obtain the origin certificate, then switched to proxied.
+- name: Point the domains at this host
+  community.general.cloudflare_dns:
+    zone: "{{ cloudflare_zone }}"
+    record: "{{ item }}"
+    type: A
+    value: "{{ misk_host }}"
+    ttl: "{{ cloudflare_ttl }}"
+    proxied: "{{ cloudflare_proxy_enabled | bool }}"
+    api_token: "{{ vault_cloudflare_api_token }}"
+    state: present
+  loop:
+    - "{{ misk_domain }}"
+    - "{{ misk_staging_domain }}"
+  when: cloudflare_enabled | bool

@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# backup.sh [prod|staging] — consistent SQLite snapshot via `misk backup` (VACUUM INTO).
+# Runs the SAME image that serves the environment: another version would apply
+# migrations to the live database.
+set -euo pipefail
+ENV="${1:-prod}"
+case "$ENV" in
+  prod|staging) ;;
+  *) echo "usage: $0 [prod|staging]" >&2; exit 2 ;;
+esac
+
+cd {{ misk_root }}
+if [ "$ENV" = "prod" ]; then
+  IMAGE_TAG="$(sed -n 's/^IMAGE_TAG=//p' {{ misk_root }}/.env 2>/dev/null || true)"
+else
+  IMAGE_TAG=staging
+fi
+[ -n "${IMAGE_TAG:-}" ] || { echo "no IMAGE_TAG for $ENV" >&2; exit 1; }
+IMAGE="{{ misk_image }}:$IMAGE_TAG"
+VOLUME="misk_${ENV}-data"
+DIR={{ misk_backup_dir }}
+
+install -d -m 0700 -o 65532 -g 65532 "$DIR"
+
+STAMP="$(date -u +%F)"
+OUT="$DIR/misk-$ENV-$STAMP.db"
+TMP="$OUT.tmp"
+rm -f "$TMP"
+
+docker run --rm --user 65532:65532 \
+  -e MISK_DATA_DIR=/data \
+  -v "$VOLUME":/data \
+  -v "$DIR":/backup \
+  "$IMAGE" backup "/backup/$(basename "$TMP")"
+
+[ -s "$TMP" ] || { echo "backup file missing or empty: $TMP" >&2; exit 1; }
+[ "$(head -c 15 "$TMP")" = "SQLite format 3" ] || { echo "not a SQLite file: $TMP" >&2; rm -f "$TMP"; exit 1; }
+chown 65532:65532 "$TMP"
+mv "$TMP" "$OUT"
+
+# Weekly copy on Sundays (ISO week), kept separately from the dailies.
+if [ "$(date -u +%u)" = "7" ]; then
+  cp -p "$OUT" "$DIR/misk-$ENV-weekly-$(date -u +%G-W%V).db"
+fi
+
+# Rotation: 7 daily + 4 weekly.
+ls -1t "$DIR"/misk-"$ENV"-20*.db 2>/dev/null | tail -n +8 | xargs -r rm -f
+ls -1t "$DIR"/misk-"$ENV"-weekly-*.db 2>/dev/null | tail -n +5 | xargs -r rm -f
+
+echo "backup ok: $OUT ($(du -h "$OUT" | cut -f1))"
+
+# Off-host copy (stage 5, deferred until R2 keys are in the vault):
+#   rclone copy "$OUT" r2:misk-backups/prod --config /root/.config/rclone/rclone.conf
+# and ping vault_backup_ping_url so a missing run is noticed.

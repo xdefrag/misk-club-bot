@@ -1,0 +1,57 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible (infra/roles/10-network). Do not edit on the host.
+#
+# Manages ONLY table `inet misk`: Docker owns its own tables and a global
+# `flush ruleset` would erase them (and cut container egress).
+
+table inet misk
+delete table inet misk
+
+table inet misk {
+    # Cloudflare edge ranges, refreshed by misk-cloudflare-ips.timer.
+    set cloudflare4 {
+        type ipv4_addr
+        flags interval
+        auto-merge
+    }
+    set cloudflare6 {
+        type ipv6_addr
+        flags interval
+        auto-merge
+    }
+
+    # SYN flood guard: per-source rate of connection-initiating SYNs.
+    chain syn_flood {
+        type filter hook input priority filter - 1; policy accept;
+        tcp flags & (fin|syn|rst|ack) == syn meta nfproto ipv4 \
+            meter syn4 { ip saddr limit rate over {{ misk_syn_rate }} } counter drop
+        tcp flags & (fin|syn|rst|ack) == syn meta nfproto ipv6 \
+            meter syn6 { ip6 saddr limit rate over {{ misk_syn_rate }} } counter drop
+    }
+
+    chain input {
+        type filter hook input priority filter; policy drop;
+
+        ct state established,related accept
+        ct state invalid counter drop
+        iifname "lo" accept
+
+        # ICMPv4: echo + essential error messages.
+        ip protocol icmp icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } accept
+
+        # ICMPv6 entirely: neighbour discovery, PMTU, router advertisement.
+        meta nfproto ipv6 meta l4proto icmpv6 accept
+
+        # SSH: rate-limited new connections.
+        tcp dport 22 ct state new limit rate {{ misk_ssh_rate }} burst {{ misk_ssh_burst }} packets accept
+        tcp dport 22 ct state new counter drop
+
+{% if cloudflare_proxy_enabled %}
+        # Origin accepts 80/443 only from Cloudflare.
+        ip saddr @cloudflare4 tcp dport { 80, 443 } ct state new accept
+        ip6 saddr @cloudflare6 tcp dport { 80, 443 } ct state new accept
+{% else %}
+        tcp dport { 80, 443 } ct state new accept
+{% endif %}
+    }
+}

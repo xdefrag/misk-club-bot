@@ -1,0 +1,28 @@
+{% if misk_tls_enabled %}
+{{ misk_staging_domain }} {
+	encode gzip
+	reverse_proxy 127.0.0.1:8081
+}
+{% if misk_prod_enabled %}
+{{ misk_domain }} {
+	encode gzip
+	reverse_proxy 127.0.0.1:8082
+}
+{% endif %}
+{% else %}
+# No DNS for the domains yet: serve staging over plain HTTP on the VPS IP.
+# With misk_tls_enabled=true this block is replaced by real vhosts above.
+{
+	auto_https off
+	admin off
+}
+
+:80 {
+	encode gzip
+	log {
+		output stdout
+		format console
+	}
+	reverse_proxy 127.0.0.1:8081
+}
+{% endif %}

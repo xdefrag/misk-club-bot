@@ -1,0 +1,66 @@
+---
+- name: Create the deploy directory
+  ansible.builtin.file:
+    path: "{{ misk_root }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Render docker-compose.yml
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ misk_root }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Render the Caddyfile
+  ansible.builtin.template:
+    src: Caddyfile.j2
+    dest: "{{ misk_root }}/Caddyfile"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install templated deploy scripts
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ misk_root }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - deploy.sh
+    - ci-deploy.sh
+
+- name: Install the healthcheck helper
+  ansible.builtin.copy:
+    src: wait-healthy.sh
+    dest: "{{ misk_root }}/wait-healthy.sh"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Render the staging environment file
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ misk_root }}/.env.staging"
+    owner: root
+    group: root
+    mode: "0600"
+  vars:
+    misk_env_vars: "{{ misk_staging_env }}"
+  no_log: true
+
+- name: Render the production environment file
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ misk_root }}/.env.prod"
+    owner: root
+    group: root
+    mode: "0600"
+  vars:
+    misk_env_vars: "{{ misk_prod_env }}"
+  no_log: true
+  when: misk_prod_enabled | bool

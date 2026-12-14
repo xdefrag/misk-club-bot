@@ -1,0 +1,90 @@
+# Хост misk.club: эксплуатация
+
+**Хост:** `misk.club` (`misk`), Debian 13, 1 vCPU / 1.2 ГБ / 15 ГБ.
+**Доступ:** `ssh deploy@misk.club` по ключу; root-вход запрещён.
+Пароль `sudo` для `deploy` — в связке ключей macOS:
+`security find-generic-password -s misk-deploy-sudo -a deploy -w`.
+
+VPS используется как staging; прод-окружение выключено, пока нет боевого бота
+и клубных ID (`misk_prod_enabled: false` в `infra/group_vars/all/main.yml`).
+
+## Что где лежит
+
+| Путь | Назначение |
+|---|---|
+| `/opt/misk/docker-compose.yml` | сервисы: `misk-staging`, `caddy` (прод — под профилем `prod`) |
+| `/opt/misk/.env.staging` | окружение staging, `0600 root` |
+| `/opt/misk/.env` | закреплённый тэг образа прода (`IMAGE_TAG`), появляется вместе с продом |
+| `/opt/misk/deploy.sh` | деплой staging/прода, вызывается из `ci-deploy.sh` или root |
+| `/opt/misk/ci-deploy.sh` | единственная команда CI-ключа (`deploy staging`, `deploy prod vX.Y.Z`) |
+| `/opt/misk/backup.sh` | снимок БД (`misk backup`, `VACUUM INTO`) + ротация |
+| `/etc/misk/firewall.nft` | таблица `inet misk` (nftables), только она и управляется |
+| `/var/backups/misk` | локальные копии БД, `0700 65532:65532` |
+| `infra/` | Ansible: воспроизводит этапы 0–6 |
+
+## Деплой
+
+Автоматически: push/merge в `master` → тесты → образ `:staging` в GHCR →
+`ssh deploy@host "deploy staging"` → healthcheck. Тег `vX.Y.Z` собирает образ
+без деплоя; прод — ручной запуск `Deploy` с входом `tag`.
+
+Вручную на хосте:
+
+```sh
+sudo /opt/misk/deploy.sh staging
+sudo /opt/misk/deploy.sh prod v1.2.3   # только когда включён прод
+```
+
+`deploy.sh prod` снимает копию БД текущим образом, поднимает новый тег и
+записывает `IMAGE_TAG` в `.env` только после успешного healthcheck.
+
+## Бэкап и восстановление
+
+Ежедневно в 03:30 UTC systemd-таймер `misk-backup.timer` запускает
+`backup.sh prod`; без `/opt/misk/.env.prod` юнит пропускается
+(`ConditionPathExists`). Хранится 7 дневных и 4 недельных копии.
+
+Проверка вручную:
+
+```sh
+sudo /opt/misk/backup.sh staging   # учебный прогон на staging
+ls -la /var/backups/misk
+```
+
+Восстановление прода:
+
+```sh
+sudo docker compose -f /opt/misk/docker-compose.yml stop misk-prod
+# заменить file в томе misk_prod-data на копию, владелец 65532:65532
+sudo docker run --rm -v misk_prod-data:/data -v /var/backups/misk:/backup \
+  alpine sh -c 'rm -f /data/misk.db-wal /data/misk.db-shm && cp /backup/misk-prod-YYYY-MM-DD.db /data/misk.db'
+sudo docker compose -f /opt/misk/docker-compose.yml --profile prod start misk-prod
+```
+
+## Firewall и SSH
+
+Правила — только в таблице `inet misk`, перезагрузка `nft -f /etc/misk/firewall.nft`
+её пересоздаёт. Docker-таблицы не трогаются; `flush ruleset` на хосте не
+использовать.
+
+Любое изменение правил или sshd — под предохранителем:
+
+```sh
+systemd-run --on-active=5min --unit=misk-rollback /bin/sh -c '<команда отката>'
+# применить, проверить вход из НОВОЙ сессии
+systemctl stop misk-rollback.timer
+```
+
+Плейбук делает это сам и проверяет новый SSH-вход после применения.
+
+## Отложено
+
+- **Cloudflare** (этап 3): зона не добавлена, NS домена на Porkbun,
+  `misk.club` смотрит на GitHub Pages. После переезда: `--check` с
+  `cloudflare_enabled: true`, затем `misk_tls_enabled: true`.
+- **Прод** (этап 4): нужен боевой токен бота и `CLUB_CHAT_ID` /
+  `CLUB_CHANNEL_ID` в vault, затем `misk_prod_enabled: true`.
+- **Выгрузка копий в R2** (этап 5): нужны ключи R2 и пароль rclone crypt.
+- **Внешние оповещения**: uptime `https://misk.club/healthz` и пинг
+  backup-таймера (healthchecks.io).
+- В панели TornadoVPS проверить наличие внешнего L3/L4-фильтра.

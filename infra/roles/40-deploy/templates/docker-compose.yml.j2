@@ -1,0 +1,73 @@
+name: misk
+
+services:
+  misk-staging:
+    image: {{ misk_image }}:staging
+    container_name: misk-staging
+    env_file:
+      - .env.staging
+    ports:
+      - "127.0.0.1:8081:8080"
+    volumes:
+      - staging-data:/data
+    mem_limit: {{ misk_staging_mem_limit }}
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/misk", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+{% if misk_prod_enabled %}
+
+  # Prod is pinned to an explicit tag: without /opt/misk/.env no compose
+  # command works, so a staging image can never leak into prod.
+  misk-prod:
+    image: {{ misk_image }}:${IMAGE_TAG:?IMAGE_TAG is missing from {{ misk_root }}/.env}
+    container_name: misk-prod
+    env_file:
+      - .env.prod
+    ports:
+      - "127.0.0.1:8082:8080"
+    volumes:
+      - prod-data:/data
+    mem_limit: {{ misk_prod_mem_limit }}
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    profiles: ["prod"]
+    healthcheck:
+      test: ["CMD", "/misk", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+{% endif %}
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: caddy
+    network_mode: host
+    mem_limit: {{ misk_caddy_mem_limit }}
+    restart: unless-stopped
+    depends_on:
+      misk-staging:
+        condition: service_healthy
+{% if misk_prod_enabled %}
+      misk-prod:
+        condition: service_healthy
+{% endif %}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  staging-data:
+{% if misk_prod_enabled %}
+  prod-data:
+{% endif %}
+  caddy-data:
+  caddy-config:

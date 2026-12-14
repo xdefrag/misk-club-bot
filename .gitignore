@@ -12,5 +12,10 @@ deploy/.env.prod
 # macOS
 .DS_Store
 
+# Ansible secrets: only the structure is committed.
+/infra/group_vars/all/vault.yml
+/infra/*.retry
+/infra/.ansible/
+
 # Афиши архива: не коммитятся, используются только при импорте.
 /deploy/archive/posters/

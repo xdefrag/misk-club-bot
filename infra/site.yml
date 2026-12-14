@@ -1,0 +1,12 @@
+---
+- name: Provision the misk host (staging + prod on one VPS)
+  hosts: misk
+  become: true
+  roles:
+    - 00-base
+    - 10-network
+    - 20-ssh
+    - 30-system
+    - 40-deploy
+    - 50-backup
+    - 60-cloudflare
