@@ -309,7 +309,7 @@ a:focus-visible {
 
 .meeting__when {
     color: var(--color-accent);
-    font-size: 0.9em;
+    font-size: 0.75em;
     overflow-wrap: anywhere;
 }
 
