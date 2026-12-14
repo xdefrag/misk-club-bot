@@ -1,77 +1,122 @@
-# Хост misk.club: эксплуатация
+# Эксплуатация
 
-**Хост:** `misk.club` (`misk`), Debian 13, 1 vCPU / 1.2 ГБ / 15 ГБ.
-**Доступ:** `ssh deploy@misk.club` по ключу; root-вход запрещён.
-Пароль `sudo` для `deploy` — в связке ключей macOS:
-`security find-generic-password -s misk-deploy-sudo -a deploy -w`.
+## Тестовая среда
 
-VPS используется как staging; прод-окружение выключено, пока нет боевого бота
-и клубных ID (`misk_prod_enabled: false` в `infra/group_vars/all/main.yml`).
+Как поднять тестовый контейнер, описано в [README](../README.md).
 
-## Что где лежит
+### Mini App в клиенте Telegram
+
+Для проверки Mini App в Telegram нужен HTTPS-адрес, доступный из интернета.
+
+1. Поднимите временный туннель к локальному порту `8080`:
+
+   ```sh
+   cloudflared tunnel --url http://127.0.0.1:8080
+   # или: ngrok http 8080
+   ```
+
+2. Укажите полученный адрес без завершающего слеша в `MISK_PUBLIC_URL` файла `deploy/.env` и пересоберите контейнер:
+
+   ```sh
+   docker compose -f deploy/docker-compose.test.yml up -d --build
+   ```
+
+3. В `@BotFather` для тестового бота выполните `/setmenubutton`, укажите адрес `https://<адрес>/app` и текст кнопки, например «Афиша».
+4. Там же включите Main Mini App: `Bot Settings → Configure Mini App → Enable Mini App`, адрес `https://<адрес>/app`. Без Main Mini App кнопка анкеты в клубном чате не откроет форму.
+5. Откройте Mini App из меню бота и проверьте афишу, архив, карточку встречи, раздел «Моё» и кнопку «Подать заявку».
+6. После проверки отключите туннель и очистите `MISK_PUBLIC_URL`.
+
+### Резервная копия тестовой базы
+
+```sh
+docker compose -f deploy/docker-compose.test.yml exec misk /misk backup /data/backup.db
+```
+
+Восстановление:
+
+1. Остановите контейнер:
+
+   ```sh
+   docker compose -f deploy/docker-compose.test.yml down
+   ```
+
+2. Замените файл `misk.db` в томе `misk-test-data` копией и удалите рядом файлы `misk.db-wal` и `misk.db-shm`.
+3. Запустите контейнер снова и проверьте сайт.
+
+## Хост
+
+**Хост:** `misk.club` (`misk`), Debian 13.
+**Доступ:** `ssh deploy@misk.club` по ключу; вход под root запрещён. Пароль `sudo` для `deploy` лежит в связке ключей macOS:
+
+```sh
+security find-generic-password -s misk-deploy-sudo -a deploy -w
+```
+
+На хосте работают staging (`staging.misk.club`) и прод (`misk.club`). Конфигурацию хоста задаёт Ansible в `infra/`. Файлы `deploy/docker-compose.prod.yml`, `deploy/.env.prod.example` и `deploy/Caddyfile.example` — локальные примеры, прод они не настраивают.
+
+### Что где лежит
 
 | Путь | Назначение |
 |---|---|
-| `/opt/misk/docker-compose.yml` | сервисы: `misk-staging`, `caddy` (прод — под профилем `prod`) |
-| `/opt/misk/.env.staging` | окружение staging, `0600 root` |
-| `/opt/misk/.env` | закреплённый тэг образа прода (`IMAGE_TAG`), появляется вместе с продом |
-| `/opt/misk/deploy.sh` | деплой staging/прода, вызывается из `ci-deploy.sh` или root |
-| `/opt/misk/ci-deploy.sh` | единственная команда CI-ключа (`deploy staging`, `deploy prod vX.Y.Z`) |
-| `/opt/misk/backup.sh` | снимок БД (`misk backup`, `VACUUM INTO`) + ротация |
-| `/etc/misk/firewall.nft` | таблица `inet misk` (nftables), только она и управляется |
-| `/var/backups/misk` | локальные копии БД, `0700 65532:65532` |
-| `infra/` | Ansible: воспроизводит этапы 0–6 |
+| `/opt/misk/docker-compose.yml` | сервисы `misk-staging`, `misk-prod` и `caddy` |
+| `/opt/misk/.env.staging` | окружение staging |
+| `/opt/misk/.env.prod` | окружение прода |
+| `/opt/misk/.env` | закреплённый тег образа прода (`IMAGE_TAG`) |
+| `/opt/misk/deploy.sh` | деплой staging или прода |
+| `/opt/misk/ci-deploy.sh` | единственная команда, доступная ключу CI |
+| `/opt/misk/backup.sh` | снимок базы и ротация копий |
+| `/opt/misk/sync-staging.sh` | замена базы staging снимком прода |
+| `/opt/misk/wait-healthy.sh` | ожидание исправного состояния контейнера |
+| `/etc/misk/firewall.nft` | правила nftables, таблица `inet misk` |
+| `/etc/misk/cloudflare-sets.nft` | диапазоны адресов Cloudflare |
+| `/var/backups/misk` | копии базы |
 
-## Деплой
+### Деплой
 
-Автоматически: push/merge в `master` → тесты → образ `:staging` в GHCR →
-`ssh deploy@host "deploy staging"` → healthcheck. Тег `vX.Y.Z` собирает образ
-без деплоя; прод — ручной запуск `Deploy` с входом `tag`.
+- Push в `master` запускает проверки, собирает образ с тегом `staging`, публикует его в GHCR и деплоит staging.
+- Тег `vX.Y.Z` собирает образ с этим тегом и ничего не деплоит.
+- Прод деплоится только вручную.
 
-Вручную на хосте:
+Ручной деплой прода:
+
+```sh
+gh workflow run deploy.yml --ref master -f tag=vX.Y.Z   # с компьютера
+sudo /opt/misk/deploy.sh prod vX.Y.Z                    # на хосте
+```
+
+При деплое прода `deploy.sh` сначала снимает копию базы образом, который сейчас работает в проде, затем поднимает новый тег и ждёт исправного состояния 90 секунд. Если проверка не пройдена, возвращается прежний тег. Тег нового образа записывается в `/opt/misk/.env` только после успешной проверки.
+
+Деплой staging вручную:
 
 ```sh
 sudo /opt/misk/deploy.sh staging
-sudo /opt/misk/deploy.sh prod v1.2.3   # только когда включён прод
 ```
 
-`deploy.sh prod` снимает копию БД текущим образом, поднимает новый тег и
-записывает `IMAGE_TAG` в `.env` только после успешного healthcheck.
+### Приём обновлений Telegram
 
-## Telegram: приём обновлений
+В окружении staging и прода задано `MISK_TELEGRAM_MODE=webhook`.
 
-Бот получает обновления по webhook (решение владельца; план изначально
-предполагал long polling).
+- При старте приложение регистрирует webhook на адресе `MISK_PUBLIC_URL/telegram/webhook`. Секрет берётся из `MISK_WEBHOOK_SECRET`; у каждого бота свой секрет, оба лежат в Ansible vault.
+- Эндпоинт принимает только `POST`, проверяет заголовок `X-Telegram-Bot-Api-Secret-Token` и ограничивает тело 1 МиБ.
+- Пока webhook зарегистрирован, `getUpdates` отвечает ошибкой 409. Чтобы вернуться к опросу сервера, установите `MISK_TELEGRAM_MODE=polling`: при старте приложение снимет webhook.
+- Проверка: `curl "https://api.telegram.org/bot<token>/getWebhookInfo"` должен показать адрес, `pending_update_count: 0` и пустой `last_error_message`.
 
-- `MISK_TELEGRAM_MODE=webhook` в `.env.staging` и `.env.prod`. При старте
-  приложение вызывает `setWebhook` на `MISK_PUBLIC_URL/telegram/webhook`
-  с `secret_token` из `MISK_WEBHOOK_SECRET` (секрет в vault, у каждого бота
-  свой).
-- Эндпоинт `/telegram/webhook` принимает только `POST` и проверяет заголовок
-  `X-Telegram-Bot-Api-Secret-Token`; без него — 401, тело ограничено 1 МиБ.
-- Пока webhook установлен, `getUpdates` отвечает 409 — long polling не
-  запускается. Вернуться на polling: `MISK_TELEGRAM_MODE=polling` (при старте
-  вызывается `deleteWebhook`).
-- Проверка: `curl "https://api.telegram.org/bot<token>/getWebhookInfo"` —
-  `url`, `pending_update_count: 0`, пустой `last_error_message`.
-- Кнопка меню в чате с ботом — web app «Хаб»: у прода на
-  `https://misk.club/app`, у staging на `https://staging.misk.club/app`.
-  Ставится через `setChatMenuButton` (разово, в коде не зашита).
+Кнопка меню в чате с ботом открывает Mini App «Хаб»: у прода `https://misk.club/app`, у staging `https://staging.misk.club/app`. Кнопка задаётся через `setChatMenuButton`, в коде она не зашита.
 
-## Бэкап и восстановление
+### Резервные копии
 
-Ежедневно в 03:30 UTC systemd-таймер `misk-backup.timer` запускает
-`backup.sh prod`; без `/opt/misk/.env.prod` юнит пропускается
-(`ConditionPathExists`). Хранится 7 дневных и 4 недельных копии.
+Таймер `misk-backup.timer` ежедневно в 03:30 UTC запускает `backup.sh prod`. Хранятся 7 дневных и 4 недельных копии. Снимок делает тот же образ, который работает в проде: образ другой версии применил бы к базе новые миграции.
 
-Проверка вручную:
+Копии лежат только на хосте: `backup.sh` не отправляет их наружу.
+
+Учебный прогон и просмотр копий:
 
 ```sh
-sudo /opt/misk/backup.sh staging   # учебный прогон на staging
+sudo /opt/misk/backup.sh staging
 ls -la /var/backups/misk
 ```
 
-Восстановление прода:
+Восстановление прода из копии:
 
 ```sh
 sudo docker compose -f /opt/misk/docker-compose.yml --profile prod stop misk-prod
@@ -82,82 +127,93 @@ sudo docker compose -f /opt/misk/docker-compose.yml --profile prod start misk-pr
 
 ### Синхронизация прода в staging
 
-Каждую ночь в 04:30 UTC `misk-sync-staging.timer` заменяет базу staging
-снимком прода (`sync-staging.sh`): снимок снимается через `misk backup`, прод
-при этом работает, staging на время подмены файла останавливается и
-поднимается обратно.
+Таймер `misk-sync-staging.timer` ежедневно в 04:30 UTC запускает `sync-staging.sh`. Скрипт снимает копию базы прода через `misk backup`, не останавливая прод, затем останавливает staging, заменяет его базу этой копией и запускает staging снова.
 
-- Staging одноразовый: любые правки в его базе пропадут при следующей
-  синхронизации.
-- В staging попадают реальные персональные данные клуба (заявки, анкеты,
-  отметки). Домен закрыт `noindex`, но не авторизацией — при расширении круга
-  тестировщиков стоит закрыть staging через Cloudflare Access.
-- Запустить вручную: `sudo /opt/misk/sync-staging.sh`.
+- Staging одноразовый: любые правки в его базе пропадут при следующей синхронизации.
+- В базе staging находятся реальные персональные данные клуба: заявки, анкеты, отметки. Домен закрыт от индексации, но не защищён паролем.
 
-## Наполнение архива встречами
-
-Архив лежит в `deploy/archive` (`meetings.json` + `posters/`); афиши в git не
-попадают, их нужно передать отдельно. Импорт идемпотентен: запись
-сопоставляется по дате, повторный прогон обновляет существующие и добавляет
-новые.
+Ручной запуск:
 
 ```sh
-tar czf /tmp/misk-archive.tgz -C deploy archive
-scp /tmp/misk-archive.tgz deploy@misk.club:/tmp/
+sudo /opt/misk/sync-staging.sh
 ```
 
-На хосте:
+### Наполнение архива встречами
+
+Архив лежит в каталоге `deploy/archive`: файл `meetings.json` и афиши в подкаталоге `posters`. Афиши в git не попадают, их передают отдельно.
+
+Формат `meetings.json`:
+
+```json
+{
+  "meetings": [
+    {
+      "date": "2025-07-22",
+      "time": "19:00",
+      "place": "Чайный Чел, Белград",
+      "title": "Первое собрание института Мискатоник",
+      "description": "Пьем чай, обсуждаем необсуждаемое, описываем неописуемое.",
+      "topics": ["«Говард Лавкрафт и его противоречивые взгляды»"],
+      "poster": "22072025.jpg"
+    }
+  ]
+}
+```
+
+- `date` — дата встречи `ГГГГ-ММ-ДД`, `time` — время `ЧЧ:ММ`, `place` обязательно.
+- `poster` — имя файла в подкаталоге `posters`. Поле можно не указывать, а флаг `--skip-posters` отключает загрузку афиш.
+- Неизвестное поле и две встречи с одной датой — ошибка.
+
+Команда импорта:
 
 ```sh
-sudo bash -c '
-  set -eu
-  rm -rf /tmp/misk-archive && mkdir -p /tmp/misk-archive
-  tar xzf /tmp/misk-archive.tgz -C /tmp/misk-archive
-  cd /opt/misk
-  docker compose stop misk-staging
-  docker run --rm --user 65532:65532 \
-    -e MISK_DATA_DIR=/data \
-    -v misk_staging-data:/data \
-    -v /tmp/misk-archive/archive:/archive:ro \
-    ghcr.io/xdefrag/misk-club-bot:staging archive import /archive
-  docker compose start misk-staging
-  /opt/misk/wait-healthy.sh misk-staging 90
-'
+misk archive import deploy/archive
 ```
 
-Для прода — то же с `misk-prod`, томом `misk_prod-data` и образом из
-`/opt/misk/.env`. Приложение на время импорта останавливается, чтобы не
-конкурировать за файл базы.
+Импорт идемпотентен по дате встречи: повторный запуск обновляет существующую запись. Встречу с той же датой, созданную ботом, команда не перезаписывает и завершается ошибкой. Архивная встреча видна на сайте без публикации в канале.
 
-## Firewall и SSH
+Импорт на хосте:
 
-Правила — только в таблице `inet misk`, перезагрузка `nft -f /etc/misk/firewall.nft`
-её пересоздаёт. Docker-таблицы не трогаются; `flush ruleset` на хосте не
-использовать.
+1. Передайте архив на хост:
 
-Веб принимается только с диапазонов Cloudflare: наборы `cloudflare4` /
-`cloudflare6` лежат отдельным файлом `/etc/misk/cloudflare-sets.nft` (его
-подключает `firewall.nft`), а `misk-cloudflare-ips.timer` раз в сутки сверяет
-их с `www.cloudflare.com/ips-v4|ips-v6`. Скрипт отбрасывает список без
-известного префикса Cloudflare и применяет изменения одной транзакцией `nft`
-под таймером отката, поэтому пустой набор не отрежет сайт.
+   ```sh
+   tar czf /tmp/misk-archive.tgz -C deploy archive
+   scp /tmp/misk-archive.tgz deploy@misk.club:/tmp/
+   ```
 
-Любое изменение правил или sshd — под предохранителем:
+2. На хосте остановите приложение на время импорта, чтобы два процесса не работали с базой одновременно:
+
+   ```sh
+   sudo bash -c '
+     set -eu
+     rm -rf /tmp/misk-archive && mkdir -p /tmp/misk-archive
+     tar xzf /tmp/misk-archive.tgz -C /tmp/misk-archive
+     cd /opt/misk
+     docker compose stop misk-staging
+     docker run --rm --user 65532:65532 \
+       -e MISK_DATA_DIR=/data \
+       -v misk_staging-data:/data \
+       -v /tmp/misk-archive/archive:/archive:ro \
+       ghcr.io/xdefrag/misk-club-bot:staging archive import /archive
+     docker compose start misk-staging
+     /opt/misk/wait-healthy.sh misk-staging 90
+   '
+   ```
+
+Для прода используйте сервис `misk-prod`, том `misk_prod-data` и образ с тегом из `/opt/misk/.env`.
+
+### Firewall и SSH
+
+- Правила nftables лежат только в таблице `inet misk`. Перечитать их: `nft -f /etc/misk/firewall.nft`. Команда `flush ruleset` на хосте запрещена: она удалит таблицы Docker.
+- Порты 80 и 443 принимают соединения только с диапазонов Cloudflare. Диапазоны лежат в `/etc/misk/cloudflare-sets.nft`; таймер `misk-cloudflare-ips.timer` сверяет их с Cloudflare раз в сутки.
+- Подключения по SSH ограничены по частоте.
+
+Любое изменение правил firewall или sshd выполняйте под таймером отката:
 
 ```sh
 systemd-run --on-active=5min --unit=misk-rollback /bin/sh -c '<команда отката>'
-# применить, проверить вход из НОВОЙ сессии
+# применить изменение и проверить вход из НОВОЙ сессии
 systemctl stop misk-rollback.timer
 ```
 
-Плейбук делает это сам и проверяет новый SSH-вход после применения.
-
-## Отложено
-
-- Заполнение `application.notification_recipients` и
-  `errors.notification_recipients` (Telegram user ID администраторов).
-- Main Mini App и кнопка меню в BotFather на `https://misk.club/app`.
-- **Выгрузка копий в R2** (этап 5): нужны ключи R2 и пароль rclone crypt.
-- **Внешние оповещения**: uptime `https://misk.club/healthz` и пинг
-  backup-таймера (healthchecks.io).
-- В панели TornadoVPS проверить наличие внешнего L3/L4-фильтра.
+Ansible-плейбук ставит такой таймер сам и проверяет вход по SSH после применения.
