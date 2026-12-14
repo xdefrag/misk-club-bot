@@ -33,7 +33,7 @@ func TestSeedSettingsAndTemplates(t *testing.T) {
 
 	templates, err := st.ActiveTemplates(ctx)
 	require.NoError(t, err)
-	assert.Len(t, templates, 194)
+	assert.Len(t, templates, 195)
 
 	version, err := st.ActiveTemplate(ctx, "announcement")
 	require.NoError(t, err)

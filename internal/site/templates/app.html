@@ -11,7 +11,7 @@
 <style>{{.AppCSS}}</style>
 </head>
 <body data-section="{{.Active}}">
-<div class="app">
+<div class="app" data-app-content>
 <header class="app-header">
 <a class="app-logo" href="/app" aria-label="{{.FooterText}}"><img src="/static/logo.png" alt="" width="36" height="36"></a>
 <a class="app-title" href="/app">{{.FooterText}}</a>
@@ -26,6 +26,11 @@
 <a class="app-nav__link" href="/app/archive"{{if eq .Active "archive"}} aria-current="page"{{end}}>{{.NavArchive}}</a>
 <a class="app-nav__link" href="/app/me"{{if eq .Active "me"}} aria-current="page"{{end}}>{{.NavMe}}</a>
 </nav>
+</div>
+<div class="app" data-unauthorized hidden>
+<main class="app-main">
+<section class="app-card"><p>{{.UnauthorizedText}}</p></section>
+</main>
 </div>
 <script src="{{.AppJS}}" defer></script>
 </body>

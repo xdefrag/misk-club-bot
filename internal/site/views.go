@@ -92,32 +92,33 @@ type simplePage struct {
 
 // appTexts — подписи Mini App, загруженные из версионируемых шаблонов.
 type appTexts struct {
-	NavLabel       string
-	NavAfisha      string
-	NavArchive     string
-	NavMe          string
-	FooterText     string
-	ArchiveHeading string
-	NoTopics       string
-	TimeHeading    string
-	PlaceHeading   string
-	TopicsHeading  string
-	BackText       string
-	ApplyText      string
-	WaitingText    string
-	ArchiveEmpty   string
-	MeHeading      string
-	GuestText      string
-	CheckingText   string
-	TelegramText   string
-	ExpiredText    string
-	AuthErrorText  string
-	MemberText     string
-	NonMemberText  string
-	RsvpTitle      string
-	RsvpEmpty      string
-	ResultsTitle   string
-	ResultsEmpty   string
+	NavLabel         string
+	NavAfisha        string
+	NavArchive       string
+	NavMe            string
+	FooterText       string
+	ArchiveHeading   string
+	NoTopics         string
+	TimeHeading      string
+	PlaceHeading     string
+	TopicsHeading    string
+	BackText         string
+	ApplyText        string
+	WaitingText      string
+	ArchiveEmpty     string
+	MeHeading        string
+	GuestText        string
+	CheckingText     string
+	TelegramText     string
+	ExpiredText      string
+	AuthErrorText    string
+	MemberText       string
+	NonMemberText    string
+	RsvpTitle        string
+	RsvpEmpty        string
+	ResultsTitle     string
+	ResultsEmpty     string
+	UnauthorizedText string
 
 	RsvpStateYes       string
 	RsvpStateNo        string
@@ -186,6 +187,7 @@ func (s *Server) loadAppTexts(ctx context.Context) (appTexts, error) {
 		{"site.topics_heading", &texts.TopicsHeading},
 		{"site.back_archive_text", &texts.BackText},
 		{"site.miniapp.apply", &texts.ApplyText},
+		{"site.miniapp.unauthorized", &texts.UnauthorizedText},
 		{"site.waiting_link_text", &texts.WaitingText},
 		{"site.archive.empty", &texts.ArchiveEmpty},
 		{"site.miniapp.me.heading", &texts.MeHeading},

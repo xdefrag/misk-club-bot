@@ -23,6 +23,17 @@
         });
     }
 
+    // Вне Telegram Mini App (нет initData) страницы /app не показывают содержимое.
+    if (!webApp || typeof webApp.initData !== "string" || webApp.initData === "") {
+        var appContent = document.querySelector("[data-app-content]");
+        var unauthorized = document.querySelector("[data-unauthorized]");
+        if (appContent && unauthorized) {
+            appContent.hidden = true;
+            unauthorized.hidden = false;
+            return;
+        }
+    }
+
     function startParam() {
         // Telegram передаёт startapp и в поле start_param, и в GET-параметре.
         // Используем только URL, чтобы повторный переход на /app не возвращал
