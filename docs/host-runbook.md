@@ -54,6 +54,9 @@ sudo /opt/misk/deploy.sh prod v1.2.3   # только когда включён 
   вызывается `deleteWebhook`).
 - Проверка: `curl "https://api.telegram.org/bot<token>/getWebhookInfo"` —
   `url`, `pending_update_count: 0`, пустой `last_error_message`.
+- Кнопка меню в чате с ботом — web app «Хаб»: у прода на
+  `https://misk.club/app`, у staging на `https://staging.misk.club/app`.
+  Ставится через `setChatMenuButton` (разово, в коде не зашита).
 
 ## Бэкап и восстановление
 
