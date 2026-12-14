@@ -5,11 +5,11 @@
 {{if .Next.HasPoster}}<div class="meeting__poster"><img src="/media/posters/{{.Next.PosterID}}" alt="Афиша встречи {{.Next.Date}}" width="1080" height="1080"></div>{{else}}<div class="meeting__poster meeting__poster--empty" role="img" aria-label="Афиша встречи {{.Next.Date}}"></div>{{end}}
 <div class="meeting__desc">
 <p class="visually-hidden">Встреча {{.Next.Weekday}}, {{.Next.Date}}, {{.Next.Time}}{{if .Next.Place}}, {{.Next.Place}}{{end}}</p>
+<section class="meeting__intro">
 <p class="meeting__when">{{.Next.WhenWhere}}</p>
-{{if or .Next.Title .Next.DescriptionHTML}}<section class="meeting__intro">
 {{if .Next.Title}}<h2 class="meeting__title">{{.Next.Title}}</h2>{{end}}
 {{if .Next.DescriptionHTML}}<p class="meeting__text">{{.Next.DescriptionHTML}}</p>{{end}}
-</section>{{end}}
+</section>
 {{if .Next.Topics}}<section class="topics" aria-labelledby="topics-heading">
 <h2 class="bar" id="topics-heading">{{.TopicsHeading}}</h2>
 <ul class="topics__list">{{range .Next.Topics}}<li>{{.}}</li>{{end}}</ul>

@@ -308,8 +308,8 @@ a:focus-visible {
 /* Строка «когда и где». */
 
 .meeting__when {
-    padding: var(--space-3);
-    border-bottom: var(--border);
+    color: var(--color-accent);
+    font-size: 0.9em;
     overflow-wrap: anywhere;
 }
 
