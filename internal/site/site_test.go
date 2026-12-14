@@ -413,6 +413,7 @@ func TestMiniAppPublicPages(t *testing.T) {
 	assert.Contains(t, body, "https://t.me/misk_bot?start=apply")
 	assert.Contains(t, body, "data-telegram-link")
 	assert.Contains(t, body, "data-apply")
+	assert.Contains(t, body, "/static/miniapp.js?v=")
 	assert.Contains(t, body, "Афиша встречи "+texts.Date(nextStart))
 	assert.NotContains(t, body, `rel="canonical"`)
 	assert.NotContains(t, body, "Архивная тема")

@@ -157,6 +157,7 @@ type appPage struct {
 	Title        string
 	Active       string
 	AppCSS       template.CSS
+	AppJS        string
 	ApplyURL     string
 	PosterAlt    string
 	FallbackName string
@@ -248,6 +249,7 @@ func (s *Server) appPageBase(ctx context.Context, active string) (appPage, error
 		appTexts: texts,
 		Active:   active,
 		AppCSS:   s.appStyles,
+		AppJS:    s.appJS,
 		ApplyURL: s.applyURL(),
 	}, nil
 }

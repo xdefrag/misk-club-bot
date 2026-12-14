@@ -3,7 +3,9 @@ package site
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -40,6 +42,7 @@ type Server struct {
 	tmpl      *template.Template
 	styles    template.CSS
 	appStyles template.CSS
+	appJS     string
 	static    http.Handler
 	miniapp   MiniAppDependencies
 }
@@ -58,6 +61,11 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 	if err != nil {
 		return nil, err
 	}
+	appJS, err := assets.ReadFile("static/miniapp.js")
+	if err != nil {
+		return nil, err
+	}
+	appJSSum := sha256.Sum256(appJS)
 	staticFS, err := fs.Sub(assets, "static")
 	if err != nil {
 		return nil, err
@@ -69,6 +77,7 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 		tmpl:      tmpl,
 		styles:    template.CSS(css),
 		appStyles: template.CSS(appCSS),
+		appJS:     "/static/miniapp.js?v=" + hex.EncodeToString(appJSSum[:4]),
 		static:    http.FileServer(http.FS(staticFS)),
 		miniapp:   miniapp,
 	}, nil

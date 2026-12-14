@@ -27,7 +27,7 @@
 <a class="app-nav__link" href="/app/me"{{if eq .Active "me"}} aria-current="page"{{end}}>{{.NavMe}}</a>
 </nav>
 </div>
-<script src="/static/miniapp.js" defer></script>
+<script src="{{.AppJS}}" defer></script>
 </body>
 </html>
 {{end}}
