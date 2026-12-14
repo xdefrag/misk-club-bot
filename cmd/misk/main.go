@@ -189,15 +189,11 @@ func runServe(ctx context.Context, _ *cli.Command) error {
 }
 
 func runBackup(ctx context.Context, cmd *cli.Command) error {
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
 	path := cmd.Args().First()
 	if path == "" {
 		return fmt.Errorf("backup file path is required")
 	}
-	st, err := store.Open(ctx, cfg.DataDir)
+	st, err := store.Open(ctx, config.LoadDataDir())
 	if err != nil {
 		return err
 	}
