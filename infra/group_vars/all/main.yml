@@ -53,6 +53,8 @@ misk_staging_env:
   MISK_LISTEN_ADDR: ":8080"
   MISK_PUBLIC_URL: "{{ misk_staging_public_url }}"
   MISK_LOG_LEVEL: info
+  MISK_TELEGRAM_MODE: webhook
+  MISK_WEBHOOK_SECRET: "{{ vault_staging_webhook_secret }}"
 
 misk_prod_env:
   MISK_ENV: production
@@ -64,3 +66,5 @@ misk_prod_env:
   MISK_LISTEN_ADDR: ":8080"
   MISK_PUBLIC_URL: "https://{{ misk_domain }}"
   MISK_LOG_LEVEL: info
+  MISK_TELEGRAM_MODE: webhook
+  MISK_WEBHOOK_SECRET: "{{ vault_prod_webhook_secret }}"

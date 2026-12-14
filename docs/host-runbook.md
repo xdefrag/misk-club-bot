@@ -38,6 +38,23 @@ sudo /opt/misk/deploy.sh prod v1.2.3   # только когда включён 
 `deploy.sh prod` снимает копию БД текущим образом, поднимает новый тег и
 записывает `IMAGE_TAG` в `.env` только после успешного healthcheck.
 
+## Telegram: приём обновлений
+
+Бот получает обновления по webhook (решение владельца; план изначально
+предполагал long polling).
+
+- `MISK_TELEGRAM_MODE=webhook` в `.env.staging` и `.env.prod`. При старте
+  приложение вызывает `setWebhook` на `MISK_PUBLIC_URL/telegram/webhook`
+  с `secret_token` из `MISK_WEBHOOK_SECRET` (секрет в vault, у каждого бота
+  свой).
+- Эндпоинт `/telegram/webhook` принимает только `POST` и проверяет заголовок
+  `X-Telegram-Bot-Api-Secret-Token`; без него — 401, тело ограничено 1 МиБ.
+- Пока webhook установлен, `getUpdates` отвечает 409 — long polling не
+  запускается. Вернуться на polling: `MISK_TELEGRAM_MODE=polling` (при старте
+  вызывается `deleteWebhook`).
+- Проверка: `curl "https://api.telegram.org/bot<token>/getWebhookInfo"` —
+  `url`, `pending_update_count: 0`, пустой `last_error_message`.
+
 ## Бэкап и восстановление
 
 Ежедневно в 03:30 UTC systemd-таймер `misk-backup.timer` запускает
