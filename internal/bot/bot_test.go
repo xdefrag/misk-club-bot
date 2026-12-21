@@ -588,6 +588,57 @@ func TestPendingUpdateIsProcessedAfterRestart(t *testing.T) {
 	assert.Equal(t, "done", record.Status)
 }
 
+func TestPendingUpdateFailuresAndStaleUpdatesAreNotReprocessed(t *testing.T) {
+	st, fake, service, path := newServiceWithPath(t)
+	ctx := context.Background()
+
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	db, err := sql.Open("sqlite", "file:"+path+"?_foreign_keys=1")
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	// Сбойное обновление остаётся failed и не обрабатывается повторно.
+	failed := fake.messageUpdate(100, "/start")
+	payload, err := json.Marshal(failed)
+	require.NoError(t, err)
+	_, err = st.AcceptUpdate(ctx, failed.ID, "message", payload)
+	require.NoError(t, err)
+	require.NoError(t, st.FinishUpdate(ctx, failed.ID, "failed", 1))
+
+	// Свежее прерванное обновление обрабатывается.
+	fresh := fake.messageUpdate(100, "/start")
+	payload, err = json.Marshal(fresh)
+	require.NoError(t, err)
+	_, err = st.AcceptUpdate(ctx, fresh.ID, "message", payload)
+	require.NoError(t, err)
+
+	// Старое прерванное обновление истекает без вызовов Telegram.
+	stale := fake.messageUpdate(100, "/start")
+	payload, err = json.Marshal(stale)
+	require.NoError(t, err)
+	_, err = st.AcceptUpdate(ctx, stale.ID, "message", payload)
+	require.NoError(t, err)
+	//nolint:forbidigo // Test moves received_at into the past to check the expiry boundary.
+	_, err = db.ExecContext(ctx, "UPDATE inbound_update SET received_at = ? WHERE update_id = ?", now.Add(-11*time.Minute).Unix(), stale.ID)
+	require.NoError(t, err)
+
+	require.NoError(t, service.ProcessPending(ctx))
+	require.Len(t, fake.texts, 1)
+	assert.Contains(t, fake.lastText().text, "Здравствуйте")
+
+	failedRecord, err := st.InboundUpdate(ctx, failed.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "failed", failedRecord.Status)
+	freshRecord, err := st.InboundUpdate(ctx, fresh.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "done", freshRecord.Status)
+	staleRecord, err := st.InboundUpdate(ctx, stale.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "expired", staleRecord.Status)
+}
+
 func TestNonAdminCannotUseCallback(t *testing.T) {
 	st, fake, service := newService(t)
 	m := createMeeting(t, st, fake, service)

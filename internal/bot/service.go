@@ -132,8 +132,19 @@ func (s *Service) HandleUpdate(ctx context.Context, u *models.Update) {
 	s.processStored(ctx, u)
 }
 
+// pendingUpdateMaxAge — после этого срока прерванное обновление при старте
+// не обрабатывается, а помечается expired.
+const pendingUpdateMaxAge = 10 * time.Minute
+
 // ProcessPending повторно обрабатывает обновления, оставшиеся после перезапуска.
 func (s *Service) ProcessPending(ctx context.Context) error {
+	expired, err := s.store.ExpireUpdates(ctx, s.now().Add(-pendingUpdateMaxAge).Unix())
+	if err != nil {
+		return err
+	}
+	if expired > 0 {
+		logx.From(ctx).Info("update.expired", "count", expired)
+	}
 	pending, err := s.store.PendingUpdates(ctx)
 	if err != nil {
 		return err

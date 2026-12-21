@@ -67,9 +67,32 @@ func TestAcceptUpdateIgnoresDuplicates(t *testing.T) {
 	require.NoError(t, st.FinishUpdate(ctx, 42, "failed", 5))
 	pending, err = st.PendingUpdates(ctx)
 	require.NoError(t, err)
-	require.Len(t, pending, 1)
-	assert.Equal(t, "failed", pending[0].Status)
-	assert.Equal(t, int64(1), pending[0].Attempts)
+	assert.Empty(t, pending, "сбойные обновления не повторяются после перезапуска")
+
+	record, err := st.InboundUpdate(ctx, 42)
+	require.NoError(t, err)
+	assert.Equal(t, "failed", record.Status)
+	assert.Equal(t, int64(1), record.Attempts)
+
+	fresh, err = st.AcceptUpdate(ctx, 44, "message", []byte(`{"update_id":44}`))
+	require.NoError(t, err)
+	require.True(t, fresh)
+	expired, err := st.ExpireUpdates(ctx, 100)
+	require.NoError(t, err)
+	assert.Zero(t, expired, "свежее обновление не истекает")
+
+	fresh, err = st.AcceptUpdate(ctx, 43, "message", []byte(`{"update_id":43}`))
+	require.NoError(t, err)
+	require.True(t, fresh)
+	expired, err = st.ExpireUpdates(ctx, 1<<62)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), expired)
+	pending, err = st.PendingUpdates(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, pending)
+	record, err = st.InboundUpdate(ctx, 43)
+	require.NoError(t, err)
+	assert.Equal(t, "expired", record.Status)
 }
 
 func TestCreateMeetingWritesAuditAndTopics(t *testing.T) {

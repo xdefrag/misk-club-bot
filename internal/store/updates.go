@@ -48,14 +48,34 @@ func (s *Store) FinishUpdate(ctx context.Context, updateID int64, status string,
 	return err
 }
 
-// PendingUpdates возвращает необработанные и сбойные обновления.
+// PendingUpdates возвращает обновления, прерванные остановкой процесса.
+// Сбойные и просроченные обновления конечны и после перезапуска не повторяются.
 func (s *Store) PendingUpdates(ctx context.Context) ([]InboundUpdate, error) {
 	var list []InboundUpdate
 	err := selectSelect(ctx, s.db, &list, squirrel.Select(updateColumns...).
 		From("inbound_update").
-		Where("status IN (?, ?)", "new", "failed").
+		Where(squirrel.Eq{"status": "new"}).
 		OrderBy("update_id"))
 	return list, err
+}
+
+// ExpireUpdates переводит необработанные обновления старше порога в конечный
+// статус expired и возвращает число затронутых записей.
+func (s *Store) ExpireUpdates(ctx context.Context, before int64) (int64, error) {
+	query, args, err := squirrel.Update("inbound_update").
+		Set("status", "expired").
+		Where("status = ? AND received_at < ?", "new", before).
+		PlaceholderFormat(squirrel.Question).
+		ToSql()
+	if err != nil {
+		return 0, err
+	}
+	//nolint:forbidigo // inbound_update has no numeric id key; the query itself is built with Squirrel.
+	res, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // SaveDialog сохраняет состояние диалога.
