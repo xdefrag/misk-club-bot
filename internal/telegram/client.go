@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"time"
 
 	tgbot "github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -81,6 +82,7 @@ type Client struct {
 	clubChannelID int64
 	webhookSecret string
 	guardReporter func(ctx context.Context, chatID int64, operation string)
+	httpClient    *http.Client
 
 	errorHandler   func(error)
 	debugHandler   func(method, payload string)
@@ -101,7 +103,7 @@ var allowedUpdateTypes = []string{
 // webhookSecret задаёт secret_token для приёма обновлений по webhook;
 // при long polling он не используется.
 func New(token string, clubChatID, clubChannelID int64, webhookSecret string, guardReporter func(ctx context.Context, chatID int64, operation string)) (*Client, error) {
-	c := &Client{token: token, clubChatID: clubChatID, clubChannelID: clubChannelID, webhookSecret: webhookSecret, guardReporter: guardReporter}
+	c := &Client{token: token, clubChatID: clubChatID, clubChannelID: clubChannelID, webhookSecret: webhookSecret, guardReporter: guardReporter, httpClient: &http.Client{Timeout: downloadTimeout}}
 	opts := []tgbot.Option{
 		tgbot.WithAllowedUpdates(tgbot.AllowedUpdates{
 			models.AllowedUpdateMessage,
@@ -451,27 +453,51 @@ func (c *Client) GetChatAdministrators(ctx context.Context, chatID int64) ([]int
 	return ids, nil
 }
 
+const (
+	// downloadTimeout ограничивает скачивание файла из Telegram.
+	downloadTimeout = 30 * time.Second
+	// maxDownloadSize — лимит Bot API на размер скачиваемого файла (20 МиБ).
+	maxDownloadSize = 20 << 20
+)
+
 // DownloadFile скачивает файл Telegram.
 func (c *Client) DownloadFile(ctx context.Context, fileID string) ([]byte, error) {
 	file, err := c.api.GetFile(ctx, &tgbot.GetFileParams{FileID: fileID})
 	if err != nil {
 		return nil, c.redact(err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.api.FileDownloadLink(file), nil)
+	if file.FileSize > maxDownloadSize {
+		return nil, c.redact(fmt.Errorf("download file: size %d exceeds limit %d", file.FileSize, maxDownloadSize))
+	}
+	return c.downloadURL(ctx, c.api.FileDownloadLink(file))
+}
+
+func (c *Client) downloadURL(ctx context.Context, url string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, c.redact(err)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	client := c.httpClient
+	if client == nil {
+		client = &http.Client{Timeout: downloadTimeout}
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, c.redact(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download file: status %s", resp.Status)
+		return nil, c.redact(fmt.Errorf("download file: status %s", resp.Status))
 	}
-	data, err := io.ReadAll(resp.Body)
+	if resp.ContentLength > maxDownloadSize {
+		return nil, c.redact(fmt.Errorf("download file: size %d exceeds limit %d", resp.ContentLength, maxDownloadSize))
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownloadSize+1))
 	if err != nil {
 		return nil, c.redact(err)
+	}
+	if len(data) > maxDownloadSize {
+		return nil, c.redact(fmt.Errorf("download file: size exceeds limit %d", maxDownloadSize))
 	}
 	return data, nil
 }
