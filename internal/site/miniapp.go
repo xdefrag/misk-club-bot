@@ -15,7 +15,7 @@ import (
 
 // MemberChecker — минимальная проверка членства через Telegram.
 type MemberChecker interface {
-	GetChatMember(ctx context.Context, chatID, userID int64) (telegram.MemberState, error)
+	GetChatMemberRole(ctx context.Context, chatID, userID int64) (telegram.ChatMember, error)
 }
 
 // MiniAppDependencies — закрытые зависимости Mini App. Секрет бота остаётся
@@ -40,6 +40,7 @@ const (
 
 type miniAppMeResponse struct {
 	Status                miniAppMemberStatus `json:"status"`
+	Role                  telegram.MemberRole `json:"role,omitempty"`
 	PersonalDataAvailable bool                `json:"personal_data_available"`
 	RSVP                  *miniAppRSVPState   `json:"rsvp,omitempty"`
 	Survey                *miniAppSurveyState `json:"survey,omitempty"`
@@ -77,13 +78,14 @@ func (s *Server) miniAppMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	status := s.miniAppMember(r.Context(), user.ID)
+	status, role := s.miniAppMembership(r.Context(), user.ID)
 	code := http.StatusOK
 	if status == miniAppUnavailable {
 		code = http.StatusServiceUnavailable
 	}
 	response := miniAppMeResponse{
 		Status:                status,
+		Role:                  role,
 		PersonalDataAvailable: status == miniAppMember,
 	}
 	if status == miniAppMember {
@@ -106,13 +108,26 @@ func (s *Server) writeMiniAppAuthError(w http.ResponseWriter, r *http.Request, e
 // ресурса не отменяет подтверждение другого, но неопределённый статус не
 // превращается в подтверждённое отсутствие членства.
 func (s *Server) miniAppMember(ctx context.Context, userID int64) miniAppMemberStatus {
-	if status, ok := s.membership.get(userID); ok {
-		return status
+	status, _ := s.miniAppMembership(ctx, userID)
+	return status
+}
+
+// roleRank упорядочивает роли: владелец старше администратора, тот — участника.
+var roleRank = map[telegram.MemberRole]int{
+	telegram.MemberRoleMember: 1,
+	telegram.MemberRoleAdmin:  2,
+	telegram.MemberRoleOwner:  3,
+}
+
+// miniAppMembership возвращает членство и старшую роль пользователя по всем ресурсам.
+func (s *Server) miniAppMembership(ctx context.Context, userID int64) (miniAppMemberStatus, telegram.MemberRole) {
+	if entry, ok := s.membership.get(userID); ok {
+		return entry.status, entry.role
 	}
 	if s.miniapp.Membership == nil {
 		logx.Fail(ctx, s.store, "mini_app.membership_not_configured",
 			errors.New("telegram membership client is not configured"), "user_id", userID)
-		return miniAppUnavailable
+		return miniAppUnavailable, ""
 	}
 	type resource struct {
 		id   int64
@@ -128,13 +143,15 @@ func (s *Server) miniAppMember(ctx context.Context, userID int64) miniAppMemberS
 	if len(resources) == 0 {
 		logx.Fail(ctx, s.store, "mini_app.membership_not_configured",
 			errors.New("CLUB_CHAT_ID and CLUB_CHANNEL_ID are empty"), "user_id", userID)
-		return miniAppUnavailable
+		return miniAppUnavailable, ""
 	}
 
+	var role telegram.MemberRole
 	confirmed := false
 	failed := false
 	for _, current := range resources {
-		state, err := s.miniapp.Membership.GetChatMember(ctx, current.id, userID)
+		member, err := s.miniapp.Membership.GetChatMemberRole(ctx, current.id, userID)
+		state := member.State
 		if err != nil {
 			logx.Fail(ctx, s.store, "mini_app.membership_lookup_failed", err,
 				"resource", current.name, "user_id", userID)
@@ -157,6 +174,9 @@ func (s *Server) miniAppMember(ctx context.Context, userID int64) miniAppMemberS
 		}
 		if state == telegram.MemberStateMember {
 			confirmed = true
+			if roleRank[member.Role] > roleRank[role] {
+				role = member.Role
+			}
 		}
 	}
 	var status miniAppMemberStatus
@@ -168,8 +188,11 @@ func (s *Server) miniAppMember(ctx context.Context, userID int64) miniAppMemberS
 	default:
 		status = miniAppNonMember
 	}
-	s.membership.set(userID, status)
-	return status
+	if status != miniAppMember {
+		role = ""
+	}
+	s.membership.set(userID, status, role)
+	return status, role
 }
 
 // membershipCache кэширует окончательное членство пользователя Mini App.
@@ -182,6 +205,7 @@ type membershipCache struct {
 
 type membershipCacheEntry struct {
 	status  miniAppMemberStatus
+	role    telegram.MemberRole
 	expires time.Time
 }
 
@@ -199,17 +223,17 @@ func newMembershipCache(ttl time.Duration, now func() time.Time) *membershipCach
 	return &membershipCache{ttl: ttl, now: now, entries: map[int64]membershipCacheEntry{}}
 }
 
-func (c *membershipCache) get(userID int64) (miniAppMemberStatus, bool) {
+func (c *membershipCache) get(userID int64) (membershipCacheEntry, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	entry, ok := c.entries[userID]
 	if !ok || !c.now().Before(entry.expires) {
-		return "", false
+		return membershipCacheEntry{}, false
 	}
-	return entry.status, true
+	return entry, true
 }
 
-func (c *membershipCache) set(userID int64, status miniAppMemberStatus) {
+func (c *membershipCache) set(userID int64, status miniAppMemberStatus, role telegram.MemberRole) {
 	if status != miniAppMember && status != miniAppNonMember {
 		return
 	}
@@ -218,7 +242,7 @@ func (c *membershipCache) set(userID int64, status miniAppMemberStatus) {
 	if len(c.entries) >= membershipCacheMaxEntries {
 		clear(c.entries)
 	}
-	c.entries[userID] = membershipCacheEntry{status: status, expires: c.now().Add(c.ttl)}
+	c.entries[userID] = membershipCacheEntry{status: status, role: role, expires: c.now().Add(c.ttl)}
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

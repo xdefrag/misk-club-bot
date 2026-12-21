@@ -39,6 +39,9 @@ type meetingView struct {
 	YearBreak bool
 }
 
+// homeArchivePreview — сколько прошедших встреч показывает главная.
+const homeArchivePreview = 3
+
 type homePage struct {
 	Title           string
 	Description     string
@@ -52,9 +55,13 @@ type homePage struct {
 	BotURL          string
 	ArchiveLinkText string
 	WaitingText     string
+	ArchiveHeading  string
+	NoTopics        string
 	Next            *meetingView
-	OGImage         string
-	JSONLD          template.JS
+	// Recent — превью архива: последние прошедшие встречи.
+	Recent  []meetingView
+	OGImage string
+	JSONLD  template.JS
 }
 
 type archivePage struct {
@@ -121,11 +128,11 @@ type appTexts struct {
 	ExpiredText      string
 	AuthErrorText    string
 	MemberText       string
+	OwnerText        string
+	AdminText        string
 	NonMemberText    string
 	RsvpTitle        string
-	RsvpEmpty        string
 	ResultsTitle     string
-	ResultsEmpty     string
 	UnauthorizedText string
 
 	RsvpStateYes       string
@@ -205,11 +212,11 @@ func (s *Server) loadAppTexts(ctx context.Context) (appTexts, error) {
 		{"site.miniapp.me.auth_expired", &texts.ExpiredText},
 		{"site.miniapp.me.auth_error", &texts.AuthErrorText},
 		{"site.miniapp.me.member", &texts.MemberText},
+		{"site.miniapp.me.owner", &texts.OwnerText},
+		{"site.miniapp.me.admin", &texts.AdminText},
 		{"site.miniapp.me.nonmember", &texts.NonMemberText},
 		{"site.miniapp.me.rsvp_title", &texts.RsvpTitle},
-		{"site.miniapp.me.rsvp_empty", &texts.RsvpEmpty},
 		{"site.miniapp.me.results_title", &texts.ResultsTitle},
-		{"site.miniapp.me.results_empty", &texts.ResultsEmpty},
 		{"site.miniapp.me.rsvp_state_yes", &texts.RsvpStateYes},
 		{"site.miniapp.me.rsvp_state_no", &texts.RsvpStateNo},
 		{"site.miniapp.me.rsvp_state_none", &texts.RsvpStateNone},
@@ -284,7 +291,7 @@ func (s *Server) applyURL() string {
 	return "https://t.me/" + s.opts.BotUsername + "?start=apply"
 }
 
-func (s *Server) homeData(ctx context.Context, now time.Time, next store.Meeting) (homePage, error) {
+func (s *Server) homeData(ctx context.Context, now time.Time, next store.Meeting, visible []store.Meeting) (homePage, error) {
 	loaded, err := s.loadTexts(ctx,
 		textSpec{key: "site.meta.home.title"},
 		textSpec{key: "site.meta.home.description"},
@@ -294,6 +301,8 @@ func (s *Server) homeData(ctx context.Context, now time.Time, next store.Meeting
 		textSpec{key: "site.join_link_text"},
 		textSpec{key: "site.archive_link_text"},
 		textSpec{key: "site.waiting_link_text"},
+		textSpec{key: "site.archive_heading"},
+		textSpec{key: "site.archive.no_topics"},
 	)
 	if err != nil {
 		return homePage{}, err
@@ -311,7 +320,14 @@ func (s *Server) homeData(ctx context.Context, now time.Time, next store.Meeting
 		BotURL:          s.botURL(),
 		ArchiveLinkText: loaded["site.archive_link_text"],
 		WaitingText:     loaded["site.waiting_link_text"],
+		ArchiveHeading:  loaded["site.archive_heading"],
+		NoTopics:        loaded["site.archive.no_topics"],
 	}
+	recent, err := s.pastViews(ctx, now, visible, homeArchivePreview, func(v meetingView) string { return v.URL })
+	if err != nil {
+		return homePage{}, err
+	}
+	page.Recent = recent
 	if next.ID != 0 {
 		view, err := s.meetingView(ctx, next, now)
 		if err != nil {
@@ -348,28 +364,39 @@ func (s *Server) archiveData(ctx context.Context, now time.Time, meetings []stor
 		NoTopics:    loaded["site.archive.no_topics"],
 		FooterText:  loaded["site.footer_text"],
 	}
-	for _, m := range meetings {
-		if m.StartsAt >= now.Unix() {
-			continue
-		}
-		view, err := s.meetingView(ctx, m, now)
-		if err != nil {
-			return archivePage{}, err
-		}
-		view.Link = view.URL
-		page.Meetings = append(page.Meetings, view)
+	page.Meetings, err = s.pastViews(ctx, now, meetings, 0, func(v meetingView) string { return v.URL })
+	if err != nil {
+		return archivePage{}, err
 	}
-	numberArchive(page.Meetings)
 	return page, nil
 }
 
-// numberArchive нумерует встречи архива (список идёт от новых к старым)
-// и отмечает начало каждого года.
-func numberArchive(views []meetingView) {
-	for i := range views {
-		views[i].Number = len(views) - i
-		views[i].YearBreak = i == 0 || views[i].Year != views[i-1].Year
+// pastViews собирает строки архива из прошедших встреч (список идёт от новых
+// к старым): нумерует их с самой ранней и отмечает начало каждого года.
+// limit > 0 ограничивает число строк, нумерация при этом остаётся сквозной.
+func (s *Server) pastViews(ctx context.Context, now time.Time, meetings []store.Meeting, limit int, link func(meetingView) string) ([]meetingView, error) {
+	past := make([]store.Meeting, 0, len(meetings))
+	for _, m := range meetings {
+		if m.StartsAt < now.Unix() {
+			past = append(past, m)
+		}
 	}
+	shown := past
+	if limit > 0 && len(shown) > limit {
+		shown = shown[:limit]
+	}
+	views := make([]meetingView, 0, len(shown))
+	for i, m := range shown {
+		view, err := s.meetingView(ctx, m, now)
+		if err != nil {
+			return nil, err
+		}
+		view.Link = link(view)
+		view.Number = len(past) - i
+		view.YearBreak = i == 0 || view.Year != views[i-1].Year
+		views = append(views, view)
+	}
+	return views, nil
 }
 
 func (s *Server) meetingView(ctx context.Context, m store.Meeting, now time.Time) (meetingView, error) {

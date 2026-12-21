@@ -131,9 +131,10 @@ func TestHomePageShowsNextMeeting(t *testing.T) {
 	assert.Contains(t, body, "Архив встреч →")
 	assert.Contains(t, body, `application/ld+json`)
 	assert.Contains(t, body, `https://misk.club/archive/`+m.Slug)
-	// Главная самодостаточна: прошлых встреч и ссылок на страницы встреч в ней нет.
-	assert.NotContains(t, body, "Архивная тема")
-	assert.NotContains(t, body, past.Slug)
+	// Превью архива: последние прошедшие встречи со ссылками на их страницы.
+	assert.Contains(t, body, `id="home-archive-heading"`)
+	assert.Contains(t, body, "Архивная тема")
+	assert.Contains(t, body, `https://misk.club/archive/`+past.Slug)
 
 	asset, err := st.CurrentPoster(context.Background(), m.ID)
 	require.NoError(t, err)
@@ -544,7 +545,10 @@ func TestMiniAppEmptyStatesAndGuestSection(t *testing.T) {
 	assert.Contains(t, meBody, `data-state="guest"`)
 	assert.Contains(t, meBody, `data-state="telegram-required"`)
 	assert.Equal(t, 3, strings.Count(meBody, `href="https://t.me/misk_bot?start=apply"`))
-	assert.Contains(t, meBody, "Данные появятся после запуска опросов.")
+	// Блоки без данных не выводятся текстом-заглушкой.
+	assert.NotContains(t, meBody, "Данные появятся после запуска опросов.")
+	assert.Contains(t, meBody, `data-role-label="owner"`)
+	assert.Contains(t, meBody, `data-role-label="admin"`)
 	assert.NotContains(t, meBody, `rel="canonical"`)
 }
 
@@ -572,19 +576,25 @@ type membershipCall struct {
 
 type fakeMembership struct {
 	states map[int64]map[int64]telegram.MemberState
+	roles  map[int64]map[int64]telegram.MemberRole
 	errs   map[int64]error
 	calls  []membershipCall
 }
 
-func (f *fakeMembership) GetChatMember(_ context.Context, chatID, userID int64) (telegram.MemberState, error) {
+func (f *fakeMembership) GetChatMemberRole(_ context.Context, chatID, userID int64) (telegram.ChatMember, error) {
 	f.calls = append(f.calls, membershipCall{chatID: chatID, userID: userID})
 	if err := f.errs[chatID]; err != nil {
-		return "", err
+		return telegram.ChatMember{}, err
 	}
-	if state, ok := f.states[chatID][userID]; ok {
-		return state, nil
+	state, ok := f.states[chatID][userID]
+	if !ok || state != telegram.MemberStateMember {
+		return telegram.ChatMember{State: telegram.MemberStateLeft}, nil
 	}
-	return telegram.MemberStateLeft, nil
+	role := telegram.MemberRoleMember
+	if r, ok := f.roles[chatID][userID]; ok {
+		role = r
+	}
+	return telegram.ChatMember{State: state, Role: role}, nil
 }
 
 func miniAppDeps(checker site.MemberChecker, chatID, channelID int64) site.MiniAppDependencies {
@@ -711,6 +721,40 @@ func TestMiniAppMeMembershipRules(t *testing.T) {
 		assert.Equal(t, "member", status)
 	})
 
+	t.Run("highest role across chat and channel wins", func(t *testing.T) {
+		checker := &fakeMembership{
+			states: map[int64]map[int64]telegram.MemberState{
+				-100: {42: telegram.MemberStateMember},
+				-200: {42: telegram.MemberStateMember},
+			},
+			roles: map[int64]map[int64]telegram.MemberRole{
+				-100: {42: telegram.MemberRoleAdmin},
+				-200: {42: telegram.MemberRoleOwner},
+			},
+		}
+		_, _, handler := newSiteWithMiniApp(t, "test", "misk_bot", miniAppDeps(checker, -100, -200))
+		rec := miniAppMeRequest(t, handler, "/api/miniapp/me", validInitData(t))
+		require.Equal(t, http.StatusOK, rec.Code)
+		var body struct {
+			Status string `json:"status"`
+			Role   string `json:"role"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+		assert.Equal(t, "member", body.Status)
+		assert.Equal(t, "owner", body.Role)
+
+		cached := miniAppMeRequest(t, handler, "/api/miniapp/me", validInitData(t))
+		require.NoError(t, json.Unmarshal(cached.Body.Bytes(), &body))
+		assert.Equal(t, "owner", body.Role, "роль хранится в кэше членства")
+	})
+
+	t.Run("nonmember has no role", func(t *testing.T) {
+		checker := &fakeMembership{}
+		_, _, handler := newSiteWithMiniApp(t, "test", "misk_bot", miniAppDeps(checker, -100, -200))
+		rec := miniAppMeRequest(t, handler, "/api/miniapp/me", validInitData(t))
+		assert.NotContains(t, rec.Body.String(), `"role"`)
+	})
+
 	t.Run("one resource error does not close access", func(t *testing.T) {
 		checker := &fakeMembership{
 			states: map[int64]map[int64]telegram.MemberState{-200: {42: telegram.MemberStateMember}},
@@ -834,4 +878,24 @@ func TestMiniAppMeMembershipRules(t *testing.T) {
 		require.NotEmpty(t, checker.calls)
 		assert.Equal(t, int64(42), checker.calls[0].userID)
 	})
+}
+
+func TestHomeArchivePreviewShowsLatestThree(t *testing.T) {
+	st, tx, handler := newSite(t, "test")
+	loc := texts.Location()
+	base := time.Now().In(loc).Truncate(time.Minute)
+	slugs := []string{"2025-01-01", "2025-02-01", "2025-03-01", "2025-04-01"}
+	for i, slug := range slugs {
+		seedMeeting(t, st, tx, slug, base.AddDate(0, -(len(slugs) - i), 0), "manual", false, []string{"Тема " + slug})
+	}
+
+	rec := request(t, handler, http.MethodGet, "/")
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+	assert.Equal(t, 3, strings.Count(body, `class="archive__item"`))
+	assert.Contains(t, body, "№004")
+	assert.Contains(t, body, "№002")
+	assert.NotContains(t, body, "№001")
+	assert.NotContains(t, body, "/archive/"+slugs[0])
+	assert.Contains(t, body, `href="/archive"`)
 }

@@ -86,7 +86,7 @@ body {
     max-width: var(--app-max-width);
     padding-bottom: var(--safe-bottom);
     background: var(--color-bg);
-    border-top: var(--border);
+    border: var(--border);
     transform: translateX(-50%);
 }
 

@@ -103,11 +103,14 @@
 {{if .ApplyURL}}<a class="bar bar--link app-cta" href="{{.ApplyURL}}" data-telegram-link data-apply target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
 </section>
 <section class="app-member" data-state="member" hidden>
-<p class="app-member__status">{{.MemberText}}</p>
-<section class="app-card">
+<p class="app-member__status" data-member-status>{{.MemberText}}</p>
+<div hidden>
+<span data-role-label="member">{{.MemberText}}</span>
+<span data-role-label="admin">{{.AdminText}}</span>
+<span data-role-label="owner">{{.OwnerText}}</span>
+</div>
+<section class="app-card" data-rsvp hidden>
 <h2 class="app-label">{{.RsvpTitle}}</h2>
-<p class="app-muted" data-rsvp-empty>{{.RsvpEmpty}}</p>
-<div data-rsvp hidden>
 <p class="app-muted" data-rsvp-meeting></p>
 <p data-rsvp-state></p>
 <div hidden>
@@ -117,12 +120,9 @@
 <span data-rsvp-state-label="withdrawn">{{.RsvpStateWithdrawn}}</span>
 <span data-rsvp-state-label="removed_by_admin">{{.RsvpStateRemoved}}</span>
 </div>
-</div>
 </section>
-<section class="app-card">
+<section class="app-card" data-survey hidden>
 <h2 class="app-label">{{.ResultsTitle}}</h2>
-<p class="app-muted" data-survey-empty>{{.ResultsEmpty}}</p>
-<div data-survey hidden>
 <p class="app-muted" data-survey-open hidden>{{.SurveyOpen}}</p>
 <p><a class="app-link" data-survey-link href="#" hidden>{{.SurveyLink}}</a></p>
 <p class="app-muted" data-summary-available hidden>{{.SummaryAvailable}}</p>
@@ -131,7 +131,6 @@
 <h3 class="app-label">{{.SurveySummaryTopics}}</h3>
 <ol class="topics__list app-summary" data-summary-topics></ol>
 <p data-summary-rating></p>
-</div>
 </div>
 </section>
 </section>

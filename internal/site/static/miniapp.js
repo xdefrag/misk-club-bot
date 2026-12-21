@@ -259,13 +259,15 @@
     }
 
     function renderMember(root, data) {
+        // Статус по старшей роли в чате или канале: владелец, администратор, участник.
+        var roleLabel = root.querySelector("[data-role-label='" + (data.role || "member") + "']");
+        if (roleLabel) {
+            setText("[data-member-status]", roleLabel.textContent, root);
+        }
         var rsvp = data.rsvp;
         if (rsvp && rsvp.available) {
-            var empty = root.querySelector("[data-rsvp-empty]");
+            // Блоки без данных не показываются.
             var block = root.querySelector("[data-rsvp]");
-            if (empty) {
-                empty.hidden = true;
-            }
             if (block) {
                 block.hidden = false;
             }
@@ -278,11 +280,7 @@
         if (!survey || !survey.available) {
             return;
         }
-        var surveyEmpty = root.querySelector("[data-survey-empty]");
         var surveyBlock = root.querySelector("[data-survey]");
-        if (surveyEmpty) {
-            surveyEmpty.hidden = true;
-        }
         if (surveyBlock) {
             surveyBlock.hidden = false;
         }

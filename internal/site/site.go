@@ -250,7 +250,12 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data, err := s.homeData(r.Context(), now, next)
+	visible, err := s.store.VisibleMeetings(r.Context())
+	if err != nil {
+		s.fail(w, r, "database.request_failed", err)
+		return
+	}
+	data, err := s.homeData(r.Context(), now, next, visible)
 	if err != nil {
 		s.fail(w, r, errorCode(err), err)
 		return
@@ -385,19 +390,13 @@ func (s *Server) appArchive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page.Title = loaded["site.meta.archive.title"]
-	for _, m := range visible {
-		if m.StartsAt >= now.Unix() {
-			continue
-		}
-		view, err := s.meetingView(r.Context(), m, now)
-		if err != nil {
-			s.fail(w, r, errorCode(err), err)
-			return
-		}
-		view.Link = "/app/meetings/" + view.Slug
-		page.Meetings = append(page.Meetings, view)
+	page.Meetings, err = s.pastViews(r.Context(), now, visible, 0, func(v meetingView) string {
+		return "/app/meetings/" + v.Slug
+	})
+	if err != nil {
+		s.fail(w, r, errorCode(err), err)
+		return
 	}
-	numberArchive(page.Meetings)
 	s.render(r.Context(), w, "app_archive", page)
 }
 

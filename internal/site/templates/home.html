@@ -23,7 +23,11 @@
 <p class="empty__line empty__line--caret">{{if .BotURL}}<a href="{{.BotURL}}" target="_blank" rel="noopener">{{.WaitingText}}</a>{{else}}{{.WaitingText}}{{end}}</p>
 </section>
 {{end}}
-<nav class="site-nav"><a class="nav-link" href="/archive">{{.ArchiveLinkText}}</a></nav>
+<section class="home-archive" aria-labelledby="home-archive-heading">
+<h2 class="home-archive__head" id="home-archive-heading">{{.ArchiveHeading}}</h2>
+{{if .Recent}}{{template "archive_list" (dict "Meetings" .Recent "NoTopics" .NoTopics)}}{{end}}
+<a class="home-archive__all" href="/archive">{{.ArchiveLinkText}}</a>
+</section>
 <div class="site-spacer"></div>
 {{template "footer" .}}{{template "foot" .}}{{end}}
 

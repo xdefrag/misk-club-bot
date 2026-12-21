@@ -7,7 +7,6 @@
     --logo-width: 110px;
     --logo-height: 111px;
     --bar-min-height: 72px;
-    --nav-min-height: 102px;
     --empty-min-height: 480px;
 }
 
@@ -41,29 +40,46 @@
     background: var(--color-accent);
 }
 
-/* Ссылка-полоса на тёмном фоне. */
+/* Превью архива на главной: служебная подпись, последние встречи, ссылка. */
 
-.site-nav {
+.home-archive {
     border-top: var(--border);
 }
 
-.nav-link {
+.home-archive__head {
+    padding: var(--space-1) var(--space-3);
+    color: var(--color-accent);
+    border-bottom: var(--border);
+    font-size: var(--font-size-meta);
+    letter-spacing: var(--tracking-meta);
+    text-transform: uppercase;
+}
+
+.home-archive__head::before {
+    content: "// ";
+}
+
+/* Год в превью не нужен: дата в строке полная. */
+.home-archive .archive__year {
+    display: none;
+}
+
+.home-archive__all {
     display: flex;
     align-items: center;
-    justify-content: center;
-    min-height: var(--nav-min-height);
-    padding: var(--space-3);
+    justify-content: flex-end;
+    min-height: var(--bar-min-height);
+    padding: var(--space-2) var(--space-3);
+    border-top: var(--border);
     color: var(--color-accent);
-    font-size: var(--font-size-display);
-    line-height: var(--line-height-display);
-    letter-spacing: var(--tracking-caps);
-    text-align: center;
+    font-size: var(--font-size-meta);
+    letter-spacing: var(--tracking-meta);
     text-decoration: none;
     text-transform: uppercase;
 }
 
-.nav-link:hover,
-.nav-link:active {
+.home-archive__all:hover,
+.home-archive__all:active {
     background: var(--color-accent);
     color: var(--color-ink);
 }
@@ -238,6 +254,15 @@
     margin-bottom: -0.22em;
 }
 
+/* В превью темы — не больше двух строк; полный список в архиве. */
+.home-archive .archive__topics {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+}
+
 /* Мобильная версия: одна колонка. */
 
 @media (max-width: 900px) {
@@ -246,7 +271,6 @@
         --logo-width: 72px;
         --logo-height: 73px;
         --bar-min-height: 56px;
-        --nav-min-height: 76px;
         --empty-min-height: 320px;
         --space-3: 20px;
         --space-4: 32px;

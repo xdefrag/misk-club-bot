@@ -413,24 +413,52 @@ func (c *Client) AnswerCallbackQuery(ctx context.Context, callbackID string) err
 	return c.redact(err)
 }
 
+// MemberRole — роль пользователя в клубном чате или канале.
+type MemberRole string
+
+const (
+	// MemberRoleOwner — создатель ресурса.
+	MemberRoleOwner MemberRole = "owner"
+	// MemberRoleAdmin — администратор ресурса.
+	MemberRoleAdmin MemberRole = "admin"
+	// MemberRoleMember — обычный участник, в том числе с ограничениями.
+	MemberRoleMember MemberRole = "member"
+)
+
+// ChatMember — членство и роль пользователя; у вышедших роль пустая.
+type ChatMember struct {
+	State MemberState
+	Role  MemberRole
+}
+
 // GetChatMember проверяет членство пользователя в клубном чате или канале.
 // Любое состояние кроме left/banned считается членством по правилам проекта.
 func (c *Client) GetChatMember(ctx context.Context, chatID, userID int64) (MemberState, error) {
+	member, err := c.GetChatMemberRole(ctx, chatID, userID)
+	return member.State, err
+}
+
+// GetChatMemberRole возвращает членство и роль пользователя в клубном чате или канале.
+func (c *Client) GetChatMemberRole(ctx context.Context, chatID, userID int64) (ChatMember, error) {
 	if chatID != c.clubChatID && chatID != c.clubChannelID {
 		if c.guardReporter != nil {
 			c.guardReporter(ctx, chatID, "get_chat_member")
 		}
-		return "", &GuardError{ChatID: chatID, Operation: "get_chat_member"}
+		return ChatMember{}, &GuardError{ChatID: chatID, Operation: "get_chat_member"}
 	}
 	member, err := c.api.GetChatMember(ctx, &tgbot.GetChatMemberParams{ChatID: chatID, UserID: userID})
 	if err != nil {
-		return "", c.redact(err)
+		return ChatMember{}, c.redact(err)
 	}
 	switch member.Type {
 	case models.ChatMemberTypeLeft, models.ChatMemberTypeBanned:
-		return MemberStateLeft, nil
+		return ChatMember{State: MemberStateLeft}, nil
+	case models.ChatMemberTypeOwner:
+		return ChatMember{State: MemberStateMember, Role: MemberRoleOwner}, nil
+	case models.ChatMemberTypeAdministrator:
+		return ChatMember{State: MemberStateMember, Role: MemberRoleAdmin}, nil
 	default:
-		return MemberStateMember, nil
+		return ChatMember{State: MemberStateMember, Role: MemberRoleMember}, nil
 	}
 }
 
