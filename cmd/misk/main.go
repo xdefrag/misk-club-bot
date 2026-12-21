@@ -89,6 +89,16 @@ func runServe(ctx context.Context, _ *cli.Command) error {
 	}
 	defer func() { _ = st.Close() }()
 
+	recipients, err := st.ErrorNotificationRecipients(ctx)
+	if err != nil {
+		logx.Fail(ctx, st, "database.request_failed", err, "request_id", "app", "operation", "load_error_recipients")
+	} else if len(recipients) == 0 {
+		logx.From(ctx).Info("app.error_recipients_missing",
+			"request_id", "app",
+			"setting", "errors.notification_recipients",
+		)
+	}
+
 	textsService := texts.New(st)
 	if err := textsService.ValidateAll(ctx); err != nil {
 		logx.Fail(ctx, st, "template.render_failed", err, "request_id", "app", "template_key", "startup")
