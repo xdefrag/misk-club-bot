@@ -677,7 +677,7 @@ func (s *Service) syncPublication(ctx context.Context, m store.Meeting, who acto
 			Filename: filenameFor(asset),
 			FileID:   asset.TGFileID,
 		}, caption.Text); err != nil && !telegram.IsMessageNotModified(err) {
-			if telegram.IsMessageGone(err) {
+			if telegram.IsMessageGone(err) || telegram.IsGuardError(err) {
 				s.republishMissing(ctx, m, asset, caption, who, auditAction)
 				return
 			}
@@ -689,7 +689,7 @@ func (s *Service) syncPublication(ctx context.Context, m store.Meeting, who acto
 		// Принудительное обновление проверяет наличие сообщения в канале:
 		// если его удалили, edit вернёт «message to edit not found».
 		if err := s.tg.EditMessageCaption(ctx, publication.TGChatID, publication.TGMessageID, caption.Text); err != nil && !telegram.IsMessageNotModified(err) {
-			if telegram.IsMessageGone(err) {
+			if telegram.IsMessageGone(err) || telegram.IsGuardError(err) {
 				s.republishMissing(ctx, m, asset, caption, who, auditAction)
 				return
 			}
@@ -718,7 +718,7 @@ func (s *Service) syncPublication(ctx context.Context, m store.Meeting, who acto
 }
 
 // republishMissing публикует анонс заново, если сохранённое сообщение канала
-// уже удалено.
+// уже удалено или недоступно в текущей среде.
 func (s *Service) republishMissing(ctx context.Context, m store.Meeting, asset store.PosterAsset, caption texts.Rendered, who actor, auditAction string) {
 	action := auditAction
 	if action == "" {
