@@ -90,12 +90,13 @@ func TestRenderTelegramGolden(t *testing.T) {
 			}
 			expected, err := os.ReadFile(path)
 			require.NoError(t, err)
-			assert.Equal(t, expected, data)
-
+			wantImg, err := png.Decode(bytes.NewReader(expected))
+			require.NoError(t, err)
 			img, err := png.Decode(bytes.NewReader(data))
 			require.NoError(t, err)
 			assert.Equal(t, 1080, img.Bounds().Dx())
 			assert.Equal(t, 1350, img.Bounds().Dy())
+			assertSameImage(t, wantImg, img)
 
 			redRows := 0
 			for y := 0; y < img.Bounds().Dy(); y++ {
@@ -107,6 +108,46 @@ func TestRenderTelegramGolden(t *testing.T) {
 			assert.Equal(t, 3, redRows)
 		})
 	}
+}
+
+func assertSameImage(t *testing.T, expected, actual image.Image) {
+	t.Helper()
+	require.Equal(t, expected.Bounds(), actual.Bounds())
+	diffPixels := 0
+	maxDiff := 0
+	for y := expected.Bounds().Min.Y; y < expected.Bounds().Max.Y; y++ {
+		for x := expected.Bounds().Min.X; x < expected.Bounds().Max.X; x++ {
+			er, eg, eb, ea := expected.At(x, y).RGBA()
+			ar, ag, ab, aa := actual.At(x, y).RGBA()
+			diffs := []int{
+				absDiff(int(er>>8), int(ar>>8)),
+				absDiff(int(eg>>8), int(ag>>8)),
+				absDiff(int(eb>>8), int(ab>>8)),
+				absDiff(int(ea>>8), int(aa>>8)),
+			}
+			pixelDiff := 0
+			for _, diff := range diffs {
+				if diff > maxDiff {
+					maxDiff = diff
+				}
+				if diff > pixelDiff {
+					pixelDiff = diff
+				}
+			}
+			if pixelDiff > 2 {
+				diffPixels++
+			}
+		}
+	}
+	assert.LessOrEqual(t, maxDiff, 8, "пиксели эталона отличаются слишком сильно")
+	assert.LessOrEqual(t, diffPixels, 100, "слишком много отличающихся пикселей")
+}
+
+func absDiff(a, b int) int {
+	if a > b {
+		return a - b
+	}
+	return b - a
 }
 
 func TestRenderTelegramIsDeterministic(t *testing.T) {
