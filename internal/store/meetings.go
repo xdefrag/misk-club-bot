@@ -1,13 +1,18 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"time"
 
 	"github.com/Masterminds/squirrel"
 	"github.com/jmoiron/sqlx"
+	_ "golang.org/x/image/webp"
 )
 
 const visibleCondition = `(EXISTS (SELECT 1 FROM channel_publication p WHERE p.meeting_id = m.id AND p.state = 'active') OR m.source = 'manual')`
@@ -53,19 +58,12 @@ func (s *Store) CreateMeeting(ctx context.Context, m Meeting, topics []string, p
 		}
 
 		poster.MeetingID = m.ID
+		poster.Role = PosterRoleTelegram
 		if poster.CreatedAt == 0 {
 			poster.CreatedAt = now
 		}
 		poster.IsCurrent = 1
-		posterID, err := insertRow(ctx, tx, "poster_asset", map[string]any{
-			"meeting_id": m.ID,
-			"source":     poster.Source,
-			"mime_type":  poster.MimeType,
-			"data":       poster.Data,
-			"tg_file_id": poster.TGFileID,
-			"is_current": 1,
-			"created_at": poster.CreatedAt,
-		})
+		posterID, err := insertRow(ctx, tx, "poster_asset", posterRow(poster))
 		if err != nil {
 			return err
 		}
@@ -243,13 +241,31 @@ func (s *Store) DeleteTopic(ctx context.Context, topicID int64, audit AuditEntry
 	})
 }
 
-// CurrentPoster возвращает текущую афишу встречи.
-func (s *Store) CurrentPoster(ctx context.Context, meetingID int64) (PosterAsset, error) {
+// SitePoster возвращает текущую афишу для сайта: роль site, иначе both.
+func (s *Store) SitePoster(ctx context.Context, meetingID int64) (PosterAsset, error) {
+	return s.posterByRole(ctx, meetingID, PosterRoleSite)
+}
+
+// TelegramPoster возвращает текущую афишу для Telegram: роль telegram, иначе both.
+func (s *Store) TelegramPoster(ctx context.Context, meetingID int64) (PosterAsset, error) {
+	return s.posterByRole(ctx, meetingID, PosterRoleTelegram)
+}
+
+func (s *Store) posterByRole(ctx context.Context, meetingID int64, role string) (PosterAsset, error) {
 	var p PosterAsset
 	err := getSelect(ctx, s.db, &p, squirrel.Select(posterColumns...).
 		From("poster_asset").
-		Where(squirrel.Eq{"meeting_id": meetingID, "is_current": 1}))
-	return p, err
+		Where(squirrel.Eq{"meeting_id": meetingID, "role": role, "is_current": 1}))
+	if err != nil && ErrNoRows(err) && role != PosterRoleBoth {
+		err = getSelect(ctx, s.db, &p, squirrel.Select(posterColumns...).
+			From("poster_asset").
+			Where(squirrel.Eq{"meeting_id": meetingID, "role": PosterRoleBoth, "is_current": 1}))
+	}
+	if err != nil {
+		return PosterAsset{}, err
+	}
+	fillPosterSize(&p)
+	return p, nil
 }
 
 // SetPosterFileID сохраняет идентификатор файла Telegram для афиши.
@@ -263,7 +279,11 @@ func (s *Store) Poster(ctx context.Context, id int64) (PosterAsset, error) {
 	err := getSelect(ctx, s.db, &p, squirrel.Select(posterColumns...).
 		From("poster_asset").
 		Where(squirrel.Eq{"id": id}))
-	return p, err
+	if err != nil {
+		return PosterAsset{}, err
+	}
+	fillPosterSize(&p)
+	return p, nil
 }
 
 // VisiblePoster возвращает афишу только видимой встречи.
@@ -274,16 +294,23 @@ func (s *Store) VisiblePoster(ctx context.Context, id int64) (PosterAsset, error
 		Join("meeting m ON m.id = p.meeting_id").
 		Where(squirrel.Eq{"p.id": id}).
 		Where(visibleCondition))
-	return p, err
+	if err != nil {
+		return PosterAsset{}, err
+	}
+	fillPosterSize(&p)
+	return p, nil
 }
 
-// ReplacePoster сохраняет новую текущую афишу и пишет журнал.
+// ReplacePoster сохраняет новую текущую афишу роли и пишет журнал.
 func (s *Store) ReplacePoster(ctx context.Context, meetingID int64, poster PosterAsset, audit AuditEntry) (PosterAsset, error) {
+	if poster.Role == "" {
+		poster.Role = PosterRoleBoth
+	}
 	err := s.inTx(ctx, func(tx *sqlx.Tx) error {
 		var currentID int64
 		err := getSelect(ctx, tx, &currentID, squirrel.Select("id").
 			From("poster_asset").
-			Where(squirrel.Eq{"meeting_id": meetingID, "is_current": 1}))
+			Where(squirrel.Eq{"meeting_id": meetingID, "role": poster.Role, "is_current": 1}))
 		if err != nil && !ErrNoRows(err) {
 			return err
 		}
@@ -293,23 +320,15 @@ func (s *Store) ReplacePoster(ctx context.Context, meetingID int64, poster Poste
 			}
 		}
 
-		now := time.Now().Unix()
 		poster.MeetingID = meetingID
 		poster.IsCurrent = 1
-		poster.CreatedAt = now
-		id, err := insertRow(ctx, tx, "poster_asset", map[string]any{
-			"meeting_id": meetingID,
-			"source":     poster.Source,
-			"mime_type":  poster.MimeType,
-			"data":       poster.Data,
-			"tg_file_id": poster.TGFileID,
-			"is_current": 1,
-			"created_at": now,
-		})
+		poster.CreatedAt = time.Now().Unix()
+		id, err := insertRow(ctx, tx, "poster_asset", posterRow(poster))
 		if err != nil {
 			return err
 		}
 		poster.ID = id
+		fillPosterSize(&poster)
 		audit.EntityType = "poster"
 		audit.EntityID = id
 		audit.Details = mergeDetails(audit.Details, map[string]any{"meeting_id": meetingID})
@@ -319,6 +338,80 @@ func (s *Store) ReplacePoster(ctx context.Context, meetingID int64, poster Poste
 		return PosterAsset{}, err
 	}
 	return poster, nil
+}
+
+// RemoveCurrentPoster снимает is_current у текущей афиши указанной роли.
+func (s *Store) RemoveCurrentPoster(ctx context.Context, meetingID int64, role string, audit AuditEntry) error {
+	return s.inTx(ctx, func(tx *sqlx.Tx) error {
+		var currentID int64
+		err := getSelect(ctx, tx, &currentID, squirrel.Select("id").
+			From("poster_asset").
+			Where(squirrel.Eq{"meeting_id": meetingID, "role": role, "is_current": 1}))
+		if err != nil {
+			if ErrNoRows(err) {
+				return nil
+			}
+			return err
+		}
+		if err := updateRow(ctx, tx, "poster_asset", currentID, map[string]any{"is_current": 0}); err != nil {
+			return err
+		}
+		audit.EntityType = "poster"
+		audit.EntityID = currentID
+		audit.Details = mergeDetails(audit.Details, map[string]any{"meeting_id": meetingID, "role": role})
+		return addAudit(ctx, tx, audit)
+	})
+}
+
+// PruneAutoPosters удаляет неактуальные автоматически собранные афиши встречи,
+// на которые не ссылается публикация.
+func (s *Store) PruneAutoPosters(ctx context.Context, meetingID int64) (int64, error) {
+	res, err := execSQL(ctx, s.db, squirrel.Delete("poster_asset").
+		Where(squirrel.Eq{"meeting_id": meetingID, "is_current": 0}).
+		Where("render_key <> ''").
+		Where("NOT EXISTS (SELECT 1 FROM channel_publication p WHERE p.poster_id = poster_asset.id)"))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func posterRow(poster PosterAsset) map[string]any {
+	if poster.Width == 0 || poster.Height == 0 {
+		if width, height, ok := decodePosterSize(poster.Data); ok {
+			poster.Width, poster.Height = width, height
+		}
+	}
+	return map[string]any{
+		"meeting_id": poster.MeetingID,
+		"role":       poster.Role,
+		"source":     poster.Source,
+		"mime_type":  poster.MimeType,
+		"data":       poster.Data,
+		"width":      poster.Width,
+		"height":     poster.Height,
+		"render_key": poster.RenderKey,
+		"tg_file_id": poster.TGFileID,
+		"is_current": poster.IsCurrent,
+		"created_at": poster.CreatedAt,
+	}
+}
+
+func fillPosterSize(poster *PosterAsset) {
+	if poster.Width != 0 && poster.Height != 0 {
+		return
+	}
+	if width, height, ok := decodePosterSize(poster.Data); ok {
+		poster.Width, poster.Height = width, height
+	}
+}
+
+func decodePosterSize(data []byte) (int64, int64, bool) {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return 0, 0, false
+	}
+	return int64(cfg.Width), int64(cfg.Height), true
 }
 
 // Publication возвращает публикацию встречи.

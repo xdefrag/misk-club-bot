@@ -53,6 +53,40 @@ func TestApplicationsMigrationAppliesOverStage4Schema(t *testing.T) {
 
 // TestStage8MigrationAppliesOverStage7Schema проверяет миграцию 00013 поверх
 // базы этапов 4–7 с сохранением существующих встреч, тем и пользователей.
+// TestPosterRolesMigration проверяет миграцию 00025: заглушки получают роль
+// telegram, загруженные афиши остаются both.
+func TestPosterRolesMigration(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "posters.db")
+	db, err := sql.Open("sqlite", "file:"+path+"?_foreign_keys=1&_txlock=immediate")
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	sub, err := fs.Sub(migrationsFS, "migrations")
+	require.NoError(t, err)
+	provider, err := goose.NewProvider(goose.DialectSQLite3, db, sub)
+	require.NoError(t, err)
+	_, err = provider.UpTo(ctx, 24)
+	require.NoError(t, err)
+
+	_, err = db.Exec(`INSERT INTO meeting (id, slug, starts_at, local_date, local_time, tz, place, status, source, created_at, updated_at)
+		VALUES (1, 'placeholder-meeting', 1800000000, '2027-01-15', '19:00', 'Europe/Belgrade', '', 'scheduled', 'created', 1, 1),
+		       (2, 'uploaded-meeting', 1800000000, '2027-01-15', '19:00', 'Europe/Belgrade', '', 'scheduled', 'manual', 1, 1)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO poster_asset (meeting_id, source, mime_type, data, is_current, created_at)
+		VALUES (1, 'placeholder', 'image/png', X'00', 1, 1),
+		       (2, 'uploaded', 'image/jpeg', X'00', 1, 1)`)
+	require.NoError(t, err)
+
+	require.NoError(t, Migrate(ctx, db))
+
+	var placeholderRole, uploadedRole string
+	require.NoError(t, db.QueryRow(`SELECT role FROM poster_asset WHERE meeting_id = 1`).Scan(&placeholderRole))
+	require.NoError(t, db.QueryRow(`SELECT role FROM poster_asset WHERE meeting_id = 2`).Scan(&uploadedRole))
+	assert.Equal(t, PosterRoleTelegram, placeholderRole)
+	assert.Equal(t, PosterRoleBoth, uploadedRole)
+}
+
 func TestStage8MigrationAppliesOverStage7Schema(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "stage7.db")

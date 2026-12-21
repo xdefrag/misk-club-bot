@@ -48,13 +48,24 @@ type MeetingTopic struct {
 	DeletedAt sql.NullInt64 `db:"deleted_at"`
 }
 
+// Роли афиш встречи.
+const (
+	PosterRoleBoth     = "both"
+	PosterRoleSite     = "site"
+	PosterRoleTelegram = "telegram"
+)
+
 // PosterAsset — афиша встречи.
 type PosterAsset struct {
 	ID        int64  `db:"id"`
 	MeetingID int64  `db:"meeting_id"`
+	Role      string `db:"role"`
 	Source    string `db:"source"`
 	MimeType  string `db:"mime_type"`
 	Data      []byte `db:"data"`
+	Width     int64  `db:"width"`
+	Height    int64  `db:"height"`
+	RenderKey string `db:"render_key"`
 	TGFileID  string `db:"tg_file_id"`
 	IsCurrent int64  `db:"is_current"`
 	CreatedAt int64  `db:"created_at"`
@@ -306,8 +317,14 @@ var (
 		"m.place", "m.title", "m.description", "m.status", "m.source", "m.created_at", "m.updated_at", "m.origin_update_id",
 	}
 	topicColumns          = []string{"id", "meeting_id", "position", "text", "deleted_at"}
-	posterColumns         = []string{"id", "meeting_id", "source", "mime_type", "data", "tg_file_id", "is_current", "created_at"}
-	posterColumnsPrefixed = []string{"p.id", "p.meeting_id", "p.source", "p.mime_type", "p.data", "p.tg_file_id", "p.is_current", "p.created_at"}
+	posterColumns = []string{
+		"id", "meeting_id", "role", "source", "mime_type", "data", "width", "height",
+		"render_key", "tg_file_id", "is_current", "created_at",
+	}
+	posterColumnsPrefixed = []string{
+		"p.id", "p.meeting_id", "p.role", "p.source", "p.mime_type", "p.data", "p.width",
+		"p.height", "p.render_key", "p.tg_file_id", "p.is_current", "p.created_at",
+	}
 	publicationColumns    = []string{"id", "meeting_id", "tg_chat_id", "tg_message_id", "state", "template_key", "template_version_id", "caption", "poster_id", "published_at", "updated_at", "deleted_at"}
 	templateColumns       = []string{"id", "template_key", "version", "text", "author", "created_at", "is_active"}
 	auditColumns          = []string{"id", "at", "action", "entity_type", "entity_id", "actor_type", "actor_tg_id", "actor_name", "details"}

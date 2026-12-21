@@ -229,8 +229,9 @@ func TestCreateMeetingWritesAuditAndTopics(t *testing.T) {
 	assert.Equal(t, m.ID, audit[0].EntityID)
 	assert.Equal(t, "Админ", audit[0].ActorName)
 
-	poster, err := st.CurrentPoster(ctx, m.ID)
+	poster, err := st.TelegramPoster(ctx, m.ID)
 	require.NoError(t, err)
+	assert.Equal(t, store.PosterRoleTelegram, poster.Role)
 	assert.Equal(t, int64(1), poster.IsCurrent)
 }
 
@@ -356,7 +357,7 @@ func TestMeetingByOriginUpdateAndVisiblePoster(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, m.ID, found.ID)
 
-	poster, err := st.CurrentPoster(ctx, m.ID)
+	poster, err := st.TelegramPoster(ctx, m.ID)
 	require.NoError(t, err)
 	_, err = st.VisiblePoster(ctx, poster.ID)
 	assert.True(t, store.ErrNoRows(err))
@@ -400,7 +401,7 @@ func TestImportArchiveMeetingIsIdempotent(t *testing.T) {
 	require.Len(t, topics, 1)
 	assert.Equal(t, "Первая тема", topics[0].Text)
 
-	current, err := st.CurrentPoster(ctx, found.ID)
+	current, err := st.SitePoster(ctx, found.ID)
 	require.NoError(t, err)
 	assert.Equal(t, []byte("jpeg"), current.Data)
 

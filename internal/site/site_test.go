@@ -71,7 +71,7 @@ func seedMeeting(t *testing.T, st *store.Store, tx *texts.Texts, slug string, st
 	if !publish {
 		return m
 	}
-	asset, err := st.CurrentPoster(ctx, m.ID)
+	asset, err := st.TelegramPoster(ctx, m.ID)
 	require.NoError(t, err)
 	version, err := st.ActiveTemplate(ctx, "announcement")
 	require.NoError(t, err)
@@ -138,7 +138,7 @@ func TestHomePageShowsNextMeeting(t *testing.T) {
 	assert.Contains(t, body, "Архивная тема")
 	assert.Contains(t, body, `https://misk.club/archive/`+past.Slug)
 
-	asset, err := st.CurrentPoster(context.Background(), m.ID)
+	asset, err := st.TelegramPoster(context.Background(), m.ID)
 	require.NoError(t, err)
 	posterRec := request(t, handler, http.MethodGet, fmt.Sprintf("/media/posters/%d", asset.ID))
 	require.Equal(t, http.StatusOK, posterRec.Code)
@@ -270,9 +270,10 @@ func TestMeetingPageAndNotFound(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "Тема встречи")
 	assert.Contains(t, rec.Body.String(), "Встреча "+texts.Date(start))
 	assert.Contains(t, rec.Body.String(), "← Архив встреч")
-	asset, err := st.CurrentPoster(context.Background(), m.ID)
+	asset, err := st.TelegramPoster(context.Background(), m.ID)
 	require.NoError(t, err)
-	assert.Contains(t, rec.Body.String(), fmt.Sprintf("/media/posters/%d", asset.ID))
+	assert.NotContains(t, rec.Body.String(), fmt.Sprintf("/media/posters/%d", asset.ID))
+	assert.Contains(t, rec.Body.String(), `class="meeting__poster meeting__poster--empty"`)
 
 	legacy := request(t, handler, http.MethodGet, "/meetings/"+m.Slug)
 	assert.Equal(t, http.StatusMovedPermanently, legacy.Code)
@@ -302,7 +303,7 @@ func TestHiddenMeetingIsNotShown(t *testing.T) {
 	page := request(t, handler, http.MethodGet, "/archive/"+hidden.Slug)
 	assert.Equal(t, http.StatusNotFound, page.Code)
 
-	asset, err := st.CurrentPoster(context.Background(), hidden.ID)
+	asset, err := st.TelegramPoster(context.Background(), hidden.ID)
 	require.NoError(t, err)
 	posterRec := request(t, handler, http.MethodGet, fmt.Sprintf("/media/posters/%d", asset.ID))
 	assert.Equal(t, http.StatusNotFound, posterRec.Code)
@@ -375,7 +376,7 @@ func TestPosterContentTypeWhitelist(t *testing.T) {
 	}, nil, store.PosterAsset{Source: "placeholder", MimeType: "text/html", Data: []byte("<script>")},
 		store.AuditEntry{Action: "meeting.created"})
 	require.NoError(t, err)
-	asset, err := st.CurrentPoster(ctx, m.ID)
+	asset, err := st.TelegramPoster(ctx, m.ID)
 	require.NoError(t, err)
 
 	rec := request(t, handler, http.MethodGet, fmt.Sprintf("/media/posters/%d", asset.ID))

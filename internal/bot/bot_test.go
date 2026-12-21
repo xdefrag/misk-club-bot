@@ -512,13 +512,13 @@ func TestEditMeetingUpdatesPublicationOnce(t *testing.T) {
 	assert.Empty(t, topics)
 	assert.Len(t, fake.captions, 3)
 
-	oldPoster, err := st.CurrentPoster(ctx, m.ID)
+	oldPoster, err := st.TelegramPoster(ctx, m.ID)
 	require.NoError(t, err)
 	fake.callback(service, 100, fmt.Sprintf("mtg:poster:%d", m.ID))
 	service.HandleUpdate(ctx, fake.photoUpdate(100))
 	require.Len(t, fake.medias, 1)
 	assert.Equal(t, "big", fake.medias[0].photo.FileID)
-	newPoster, err := st.CurrentPoster(ctx, m.ID)
+	newPoster, err := st.TelegramPoster(ctx, m.ID)
 	require.NoError(t, err)
 	assert.NotEqual(t, oldPoster.ID, newPoster.ID)
 }
@@ -1001,13 +1001,13 @@ func TestSyncPublicationReuploadsInvalidPosterFileID(t *testing.T) {
 		}
 		return nil
 	}
-	oldPoster, err := st.CurrentPoster(ctx, m.ID)
+	oldPoster, err := st.TelegramPoster(ctx, m.ID)
 	require.NoError(t, err)
 	fake.captionErr = fmt.Errorf("%w, message to edit not found", tgbot.ErrorBadRequest)
 	fake.callback(service, 100, fmt.Sprintf("mtg:sync:%d", m.ID))
 
 	require.Len(t, fake.photos, 2)
-	poster, err := st.CurrentPoster(ctx, m.ID)
+	poster, err := st.TelegramPoster(ctx, m.ID)
 	require.NoError(t, err)
 	assert.NotEqual(t, oldPoster.TGFileID, poster.TGFileID)
 	assert.Equal(t, "", fake.photos[1].photo.FileID)

@@ -98,7 +98,7 @@ func (s *Service) createMeeting(ctx context.Context, user models.User, raw strin
 	}
 	logx.From(ctx).Info("meeting.created", "meeting_id", created.ID, "slug", created.Slug, "admin_id", who.ID)
 
-	posterAsset, err := s.store.CurrentPoster(ctx, created.ID)
+	posterAsset, err := s.store.TelegramPoster(ctx, created.ID)
 	if err != nil {
 		return fmt.Errorf("load current poster: %w", err)
 	}
@@ -418,7 +418,7 @@ func (s *Service) replacePoster(ctx context.Context, user models.User, meetingID
 			largest = size
 		}
 	}
-	current, err := s.store.CurrentPoster(ctx, meetingID)
+	current, err := s.store.TelegramPoster(ctx, meetingID)
 	if err != nil && !store.ErrNoRows(err) {
 		return fmt.Errorf("load current poster: %w", err)
 	}
@@ -433,6 +433,7 @@ func (s *Service) replacePoster(ctx context.Context, user models.User, meetingID
 		return nil
 	}
 	asset, err := s.store.ReplacePoster(ctx, meetingID, store.PosterAsset{
+		Role:     store.PosterRoleTelegram,
 		Source:   "uploaded",
 		MimeType: "image/jpeg",
 		Data:     data,
@@ -548,7 +549,7 @@ func (s *Service) publishAnnouncement(ctx context.Context, user models.User, mee
 	if err != nil {
 		return fmt.Errorf("load topics: %w", err)
 	}
-	asset, err := s.store.CurrentPoster(ctx, meetingID)
+	asset, err := s.store.TelegramPoster(ctx, meetingID)
 	if err != nil {
 		return fmt.Errorf("load current poster: %w", err)
 	}
@@ -606,7 +607,7 @@ func (s *Service) syncPublication(ctx context.Context, m store.Meeting, who acto
 		s.failDB(ctx, "topics", err)
 		return
 	}
-	asset, err := s.store.CurrentPoster(ctx, m.ID)
+	asset, err := s.store.TelegramPoster(ctx, m.ID)
 	if err != nil {
 		s.failDB(ctx, "current_poster", err)
 		return

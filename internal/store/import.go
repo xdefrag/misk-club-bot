@@ -139,7 +139,7 @@ func replaceArchivePoster(ctx context.Context, tx *sqlx.Tx, meetingID int64, pos
 	var current PosterAsset
 	err := getSelect(ctx, tx, &current, squirrel.Select(posterColumns...).
 		From("poster_asset").
-		Where(squirrel.Eq{"meeting_id": meetingID, "is_current": 1}))
+		Where(squirrel.Eq{"meeting_id": meetingID, "role": PosterRoleBoth, "is_current": 1}))
 	if err != nil && !ErrNoRows(err) {
 		return err
 	}
@@ -152,18 +152,12 @@ func replaceArchivePoster(ctx context.Context, tx *sqlx.Tx, meetingID int64, pos
 		}
 	}
 	poster.MeetingID = meetingID
+	poster.Role = PosterRoleBoth
 	poster.Source = "uploaded"
+	poster.RenderKey = ""
 	poster.IsCurrent = 1
 	poster.CreatedAt = now
-	id, err := insertRow(ctx, tx, "poster_asset", map[string]any{
-		"meeting_id": meetingID,
-		"source":     poster.Source,
-		"mime_type":  poster.MimeType,
-		"data":       poster.Data,
-		"tg_file_id": poster.TGFileID,
-		"is_current": 1,
-		"created_at": now,
-	})
+	id, err := insertRow(ctx, tx, "poster_asset", posterRow(*poster))
 	if err != nil {
 		return err
 	}

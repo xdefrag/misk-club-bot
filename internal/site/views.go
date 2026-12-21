@@ -611,7 +611,7 @@ func (s *Server) meetingView(ctx context.Context, m store.Meeting, now time.Time
 	for _, topic := range topics {
 		names = append(names, topic.Text)
 	}
-	poster, err := s.store.CurrentPoster(ctx, m.ID)
+	poster, err := s.store.SitePoster(ctx, m.ID)
 	if err != nil && !store.ErrNoRows(err) {
 		return meetingView{}, err
 	}
