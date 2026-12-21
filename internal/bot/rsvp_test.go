@@ -95,6 +95,30 @@ func TestCreateMeetingSchedulesRSVPRoundAtThreshold(t *testing.T) {
 	assert.True(t, store.ErrNoRows(err))
 }
 
+func TestSchedulerCanceledBeforePassLogsNoErrorsOrTelegramCalls(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	meeting := seedPastMeeting(t, st, now.Add(48*time.Hour), []string{"Тема"})
+	_, err := st.LatestRSVPRound(ctx, meeting.ID)
+	assert.True(t, store.ErrNoRows(err))
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	service.RunSchedulerOnce(canceled)
+
+	errorsList, err := st.ErrorEntries(ctx, 10)
+	require.NoError(t, err)
+	assert.Empty(t, errorsList, "отмена при остановке не создаёт записей об ошибках")
+	assert.Empty(t, fake.texts)
+	assert.Empty(t, fake.polls)
+	assert.Empty(t, fake.stopped)
+	_, err = st.LatestRSVPRound(ctx, meeting.ID)
+	assert.True(t, store.ErrNoRows(err), "проход не должен начинать создание расписания")
+}
+
 func TestSchedulerPublishesLateRecoveryAndPins(t *testing.T) {
 	st, fake, service := newService(t)
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())

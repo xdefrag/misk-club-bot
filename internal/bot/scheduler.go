@@ -49,11 +49,36 @@ func (s *Service) RunScheduler(ctx context.Context) {
 func (s *Service) RunSchedulerOnce(ctx context.Context) {
 	s.telegramGate.Lock()
 	defer s.telegramGate.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	s.reconcileRSVPRounds(ctx)
+	if ctx.Err() != nil {
+		return
+	}
 	s.ensureUpcomingRounds(ctx)
+	if ctx.Err() != nil {
+		return
+	}
 	s.recoverInterruptedActions(ctx)
+	if ctx.Err() != nil {
+		return
+	}
 	s.pruneHistory(ctx)
+	if ctx.Err() != nil {
+		return
+	}
 	s.RunDueActions(ctx)
+}
+
+// failBackground записывает фоновый сбой, не считая отмену контекста при
+// остановке процесса ошибкой.
+func (s *Service) failBackground(ctx context.Context, operation string, err error, attrs ...any) {
+	if canceledDuringShutdown(ctx, err) {
+		logx.From(ctx).Debug("scheduler.suppressed_canceled", "operation", operation)
+		return
+	}
+	logx.Fail(ctx, s.store, operation, err, attrs...)
 }
 
 // pruneHistory удаляет устаревшие обновления и записи журнала ошибок
@@ -68,11 +93,17 @@ func (s *Service) pruneHistory(ctx context.Context) {
 	s.lastPrune = now
 	updates, err := s.store.PruneUpdates(ctx, now.Add(-updateRetention).Unix())
 	if err != nil {
-		logx.Fail(ctx, s.store, "database.cleanup_failed", err, "table", "inbound_update")
+		s.failBackground(ctx, "database.cleanup_failed", err, "table", "inbound_update")
+		if ctx.Err() != nil {
+			return
+		}
 	}
 	errorsCount, err := s.store.PruneErrors(ctx, now.Add(-errorRetention).Unix())
 	if err != nil {
-		logx.Fail(ctx, s.store, "database.cleanup_failed", err, "table", "error_entry")
+		s.failBackground(ctx, "database.cleanup_failed", err, "table", "error_entry")
+		if ctx.Err() != nil {
+			return
+		}
 	}
 	if updates > 0 || errorsCount > 0 {
 		logx.From(ctx).Info("database.pruned", "updates", updates, "errors", errorsCount)
@@ -84,13 +115,19 @@ func (s *Service) pruneHistory(ctx context.Context) {
 func (s *Service) reconcileRSVPRounds(ctx context.Context) {
 	rounds, err := s.store.ActiveRSVPRounds(ctx)
 	if err != nil {
-		logx.Fail(ctx, s.store, "rsvp.reconcile_rounds_failed", err, "attempts", 0, "recovery_state", "next_tick")
+		s.failBackground(ctx, "rsvp.reconcile_rounds_failed", err, "attempts", 0, "recovery_state", "next_tick")
 		return
 	}
 	for _, round := range rounds {
+		if ctx.Err() != nil {
+			return
+		}
 		meeting, err := s.store.Meeting(ctx, round.MeetingID)
 		if err != nil {
-			logx.Fail(ctx, s.store, "rsvp.reconcile_meeting_failed", err, "round_id", round.ID, "attempts", 0, "recovery_state", "next_tick")
+			s.failBackground(ctx, "rsvp.reconcile_meeting_failed", err, "round_id", round.ID, "attempts", 0, "recovery_state", "next_tick")
+			if ctx.Err() != nil {
+				return
+			}
 			continue
 		}
 		reason := ""
@@ -106,6 +143,9 @@ func (s *Service) reconcileRSVPRounds(ctx context.Context) {
 		stopErr := s.stopRSVPForMeeting(ctx, meeting.ID, reason, actor{Name: "system"})
 		if stopErr != nil {
 			s.notifyFailure(ctx, "rsvp.reconcile_stop_round", stopErr, 0, "scheduler_error", "meeting_id", meeting.ID, "round_id", round.ID)
+			if ctx.Err() != nil {
+				return
+			}
 			continue
 		}
 		logx.From(ctx).Info("rsvp.round_reconciled", "meeting_id", meeting.ID, "round_id", round.ID, "reason", reason)
@@ -117,13 +157,19 @@ func (s *Service) reconcileRSVPRounds(ctx context.Context) {
 func (s *Service) ensureUpcomingRounds(ctx context.Context) {
 	meetings, err := s.store.UpcomingScheduled(ctx, s.now().Unix())
 	if err != nil {
-		logx.Fail(ctx, s.store, "rsvp.upcoming_meetings_failed", err)
+		s.failBackground(ctx, "rsvp.upcoming_meetings_failed", err)
 		return
 	}
 	for _, meeting := range meetings {
+		if ctx.Err() != nil {
+			return
+		}
 		round, created, err := s.scheduleRSVPForMeeting(ctx, meeting, actor{Name: "system"})
 		if err != nil {
 			s.notifyFailure(ctx, "rsvp.schedule_round", err, 0, "scheduler_error", "meeting_id", meeting.ID)
+			if ctx.Err() != nil {
+				return
+			}
 			continue
 		}
 		if created {
@@ -137,24 +183,30 @@ func (s *Service) ensureUpcomingRounds(ctx context.Context) {
 func (s *Service) recoverInterruptedActions(ctx context.Context) {
 	actions, err := s.store.InterruptedActions(ctx)
 	if err != nil {
-		logx.Fail(ctx, s.store, "rsvp.recover_actions_failed", err, "attempts", 0, "recovery_state", "startup_retry")
+		s.failBackground(ctx, "rsvp.recover_actions_failed", err, "attempts", 0, "recovery_state", "startup_retry")
 		return
 	}
 	now := s.now().Unix()
 	for _, action := range actions {
+		if ctx.Err() != nil {
+			return
+		}
 		if action.Kind == "rsvp_close" {
 			// Закрытие идемпотентно: повторная остановка уже закрытого опроса
 			// безопасна, поэтому действие возвращается в очередь.
 			if finishErr := s.store.FinishScheduledAction(ctx, action.ID, "scheduled", 0, now); finishErr != nil {
-				logx.Fail(ctx, s.store, "rsvp.finish_action_failed", finishErr, "action_id", action.ID, "attempts", action.Attempts, "recovery_state", "manual_review")
+				s.failBackground(ctx, "rsvp.finish_action_failed", finishErr, "action_id", action.ID, "attempts", action.Attempts, "recovery_state", "manual_review")
 			}
 			continue
 		}
 		errID := s.notifyFailure(ctx, "rsvp.action_interrupted",
 			errors.New("background action was interrupted; verify the Telegram state before retrying"),
 			action.Attempts, "manual_review", "action_id", action.ID, "kind", action.Kind, "round_id", action.RoundID.Int64)
+		if ctx.Err() != nil {
+			return
+		}
 		if finishErr := s.store.FinishScheduledAction(ctx, action.ID, "needs_attention", errID, now); finishErr != nil {
-			logx.Fail(ctx, s.store, "rsvp.finish_action_failed", finishErr, "action_id", action.ID, "attempts", action.Attempts, "recovery_state", "manual_review")
+			s.failBackground(ctx, "rsvp.finish_action_failed", finishErr, "action_id", action.ID, "attempts", action.Attempts, "recovery_state", "manual_review")
 		}
 	}
 }
@@ -163,7 +215,7 @@ func (s *Service) recoverInterruptedActions(ctx context.Context) {
 func (s *Service) RunDueActions(ctx context.Context) {
 	actions, err := s.store.DueScheduledActions(ctx, s.now().Unix(), schedulerBatch)
 	if err != nil {
-		logx.Fail(ctx, s.store, "rsvp.due_actions_failed", err, "attempts", 0, "recovery_state", "next_tick")
+		s.failBackground(ctx, "rsvp.due_actions_failed", err, "attempts", 0, "recovery_state", "next_tick")
 		return
 	}
 	for _, action := range actions {
@@ -173,7 +225,7 @@ func (s *Service) RunDueActions(ctx context.Context) {
 		}
 		runErr := s.runScheduledAction(ctx, action)
 		if runErr != nil {
-			logx.Fail(ctx, s.store, "rsvp.action_failed", runErr, "action_id", action.ID, "kind", action.Kind, "attempts", action.Attempts+1, "recovery_state", "manual_review")
+			s.failBackground(ctx, "rsvp.action_failed", runErr, "action_id", action.ID, "kind", action.Kind, "attempts", action.Attempts+1, "recovery_state", "manual_review")
 		}
 	}
 }

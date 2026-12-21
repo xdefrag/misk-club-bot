@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -9,9 +10,19 @@ import (
 	"misk-club-bot/internal/telegram"
 )
 
+// canceledDuringShutdown отличает ошибку отмены контекста при остановке
+// процесса от реального сбоя, который нужно журналировать и уведомлять.
+func canceledDuringShutdown(ctx context.Context, err error) bool {
+	return ctx.Err() != nil && errors.Is(err, context.Canceled)
+}
+
 // notifyFailure записывает сбой, уведомляет настроенных адресатов и возвращает
 // идентификатор записи error_entry.
 func (s *Service) notifyFailure(ctx context.Context, operation string, err error, attempts int64, recovery string, attrs ...any) int64 {
+	if canceledDuringShutdown(ctx, err) {
+		logx.From(ctx).Debug("notification.suppressed_canceled", "operation", operation)
+		return 0
+	}
 	attrs = append(attrs, "attempts", attempts, "recovery_state", recovery)
 	id := logx.Fail(ctx, s.store, operation, err, attrs...)
 	recipients, recErr := s.store.ErrorNotificationRecipients(ctx)
