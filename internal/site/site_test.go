@@ -336,6 +336,49 @@ func TestStaticAssetsAreServed(t *testing.T) {
 	}
 }
 
+func TestSecurityHeaders(t *testing.T) {
+	_, _, handler := newSite(t, "test")
+
+	home := request(t, handler, http.MethodGet, "/")
+	require.Equal(t, http.StatusOK, home.Code)
+	assert.Equal(t, "nosniff", home.Header().Get("X-Content-Type-Options"))
+	assert.Equal(t, "strict-origin-when-cross-origin", home.Header().Get("Referrer-Policy"))
+	assert.Equal(t, "DENY", home.Header().Get("X-Frame-Options"))
+
+	app := request(t, handler, http.MethodGet, "/app")
+	require.Equal(t, http.StatusOK, app.Code)
+	assert.Equal(t, "nosniff", app.Header().Get("X-Content-Type-Options"))
+	assert.Equal(t, "strict-origin-when-cross-origin", app.Header().Get("Referrer-Policy"))
+	assert.Empty(t, app.Header().Get("X-Frame-Options"), "Mini App открывается во фрейме Telegram")
+
+	archive := request(t, handler, http.MethodGet, "/app/archive")
+	require.Equal(t, http.StatusOK, archive.Code)
+	assert.Empty(t, archive.Header().Get("X-Frame-Options"))
+}
+
+func TestPosterContentTypeWhitelist(t *testing.T) {
+	st, _, handler := newSite(t, "test")
+	ctx := context.Background()
+	start := time.Now().In(texts.Location()).AddDate(0, 0, 2).Truncate(time.Minute)
+	m, err := st.CreateMeeting(ctx, store.Meeting{
+		Slug:      "poster-mime",
+		StartsAt:  start.Unix(),
+		LocalDate: start.Format("2006-01-02"),
+		LocalTime: start.Format("15:04"),
+		TZ:        "Europe/Belgrade",
+		Status:    "scheduled",
+		Source:    "manual",
+	}, nil, store.PosterAsset{Source: "placeholder", MimeType: "text/html", Data: []byte("<script>")},
+		store.AuditEntry{Action: "meeting.created"})
+	require.NoError(t, err)
+	asset, err := st.CurrentPoster(ctx, m.ID)
+	require.NoError(t, err)
+
+	rec := request(t, handler, http.MethodGet, fmt.Sprintf("/media/posters/%d", asset.ID))
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "application/octet-stream", rec.Header().Get("Content-Type"))
+}
+
 func TestEmptyArchive(t *testing.T) {
 	_, _, handler := newSite(t, "test")
 	rec := request(t, handler, http.MethodGet, "/archive")

@@ -91,6 +91,7 @@ func (s *Server) Handler() http.Handler {
 	r.Use(middleware.RequestID)
 	r.Use(s.withLogger)
 	r.Use(s.recoverer)
+	r.Use(securityHeaders)
 	r.Get("/", s.home)
 	r.Get("/archive", s.archive)
 	r.Get("/archive/{slug}", s.meeting)
@@ -129,6 +130,19 @@ func (s *Server) staticFiles() http.Handler {
 func noindexNofollow(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// securityHeaders задаёт общие защитные заголовки. Страницы /app* открываются
+// во фрейме web.telegram.org, поэтому X-Frame-Options на них не ставится.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		if r.URL.Path != "/app" && !strings.HasPrefix(r.URL.Path, "/app/") {
+			w.Header().Set("X-Frame-Options", "DENY")
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -447,9 +461,19 @@ func (s *Server) poster(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, "site.poster", err)
 		return
 	}
-	w.Header().Set("Content-Type", p.MimeType)
+	w.Header().Set("Content-Type", posterContentType(p.MimeType))
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	_, _ = w.Write(p.Data)
+}
+
+// posterContentType отдаёт только разрешённые типы изображений.
+func posterContentType(mimeType string) string {
+	switch strings.ToLower(strings.TrimSpace(mimeType)) {
+	case "image/png", "image/jpeg", "image/webp":
+		return strings.ToLower(strings.TrimSpace(mimeType))
+	default:
+		return "application/octet-stream"
+	}
 }
 
 func (s *Server) robots(w http.ResponseWriter, r *http.Request) {

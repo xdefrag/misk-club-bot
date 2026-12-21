@@ -122,6 +122,8 @@
 
 Маршруты `/app*` и `/api/miniapp/*` отдают `X-Robots-Tag: noindex, nofollow` в любой среде.
 
+Все ответы содержат `X-Content-Type-Options: nosniff` и `Referrer-Policy: strict-origin-when-cross-origin`. На маршрутах вне `/app*` выставляется `X-Frame-Options: DENY`; на `/app*` его нет, потому что Mini App открывается во фрейме web.telegram.org. Афиши отдаются с `Content-Type` только из белого списка (`image/png`, `image/jpeg`, `image/webp`), иначе `application/octet-stream`.
+
 Mini App — тонкий клиент: `miniapp.js` показывает состояние, полученное от API, и отправляет ответ анкеты. Все проверки выполняет сервер.
 
 Проверка пользователя Mini App (`internal/site/miniapp_auth.go`):
