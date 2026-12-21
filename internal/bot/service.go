@@ -48,9 +48,12 @@ type Service struct {
 	admins        *adminCache
 	now           func() time.Time
 	botUsername   string
-	telegramGate  sync.Mutex
-	pruneMu       sync.Mutex
-	lastPrune     time.Time
+	// telegramGate сериализует обращения к Telegram: processStored держит
+	// блокировку на одно обновление, RunSchedulerOnce — на весь проход.
+	// Вложенные захваты внутри этих путей запрещены.
+	telegramGate sync.Mutex
+	pruneMu      sync.Mutex
+	lastPrune    time.Time
 }
 
 // New создаёт службу бота.

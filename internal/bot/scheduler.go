@@ -39,9 +39,7 @@ func (s *Service) RunScheduler(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			s.reconcileRSVPRounds(ctx)
-			s.ensureUpcomingRounds(ctx)
-			s.RunDueActions(ctx)
+			s.RunSchedulerOnce(ctx)
 		}
 	}
 }
@@ -49,6 +47,8 @@ func (s *Service) RunScheduler(ctx context.Context) {
 // RunSchedulerOnce выполняет один полный проход планировщика: сверку раундов,
 // создание расписаний, очистку журналов и запуск просроченных действий.
 func (s *Service) RunSchedulerOnce(ctx context.Context) {
+	s.telegramGate.Lock()
+	defer s.telegramGate.Unlock()
 	s.reconcileRSVPRounds(ctx)
 	s.ensureUpcomingRounds(ctx)
 	s.recoverInterruptedActions(ctx)
@@ -103,13 +103,9 @@ func (s *Service) reconcileRSVPRounds(ctx context.Context) {
 		if reason == "" {
 			continue
 		}
-		s.telegramGate.Lock()
 		stopErr := s.stopRSVPForMeeting(ctx, meeting.ID, reason, actor{Name: "system"})
-		s.telegramGate.Unlock()
 		if stopErr != nil {
-			s.telegramGate.Lock()
 			s.notifyFailure(ctx, "rsvp.reconcile_stop_round", stopErr, 0, "scheduler_error", "meeting_id", meeting.ID, "round_id", round.ID)
-			s.telegramGate.Unlock()
 			continue
 		}
 		logx.From(ctx).Info("rsvp.round_reconciled", "meeting_id", meeting.ID, "round_id", round.ID, "reason", reason)
@@ -125,13 +121,9 @@ func (s *Service) ensureUpcomingRounds(ctx context.Context) {
 		return
 	}
 	for _, meeting := range meetings {
-		s.telegramGate.Lock()
 		round, created, err := s.scheduleRSVPForMeeting(ctx, meeting, actor{Name: "system"})
-		s.telegramGate.Unlock()
 		if err != nil {
-			s.telegramGate.Lock()
 			s.notifyFailure(ctx, "rsvp.schedule_round", err, 0, "scheduler_error", "meeting_id", meeting.ID)
-			s.telegramGate.Unlock()
 			continue
 		}
 		if created {
@@ -158,11 +150,9 @@ func (s *Service) recoverInterruptedActions(ctx context.Context) {
 			}
 			continue
 		}
-		s.telegramGate.Lock()
 		errID := s.notifyFailure(ctx, "rsvp.action_interrupted",
 			errors.New("background action was interrupted; verify the Telegram state before retrying"),
 			action.Attempts, "manual_review", "action_id", action.ID, "kind", action.Kind, "round_id", action.RoundID.Int64)
-		s.telegramGate.Unlock()
 		if finishErr := s.store.FinishScheduledAction(ctx, action.ID, "needs_attention", errID, now); finishErr != nil {
 			logx.Fail(ctx, s.store, "rsvp.finish_action_failed", finishErr, "action_id", action.ID, "attempts", action.Attempts, "recovery_state", "manual_review")
 		}
@@ -181,9 +171,7 @@ func (s *Service) RunDueActions(ctx context.Context) {
 			// Остановка процесса: не начатые действия остаются scheduled.
 			return
 		}
-		s.telegramGate.Lock()
 		runErr := s.runScheduledAction(ctx, action)
-		s.telegramGate.Unlock()
 		if runErr != nil {
 			logx.Fail(ctx, s.store, "rsvp.action_failed", runErr, "action_id", action.ID, "kind", action.Kind, "attempts", action.Attempts+1, "recovery_state", "manual_review")
 		}
