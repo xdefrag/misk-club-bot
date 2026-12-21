@@ -2,7 +2,7 @@
 <h1 class="visually-hidden">{{.PageHeading}}</h1>
 {{if .Next}}
 <section class="meeting">
-{{if .Next.HasPoster}}<div class="meeting__poster"><img src="/media/posters/{{.Next.PosterID}}" alt="Афиша встречи {{.Next.Date}}" width="1080" height="1080" fetchpriority="high"></div>{{else}}<div class="meeting__poster meeting__poster--empty" role="img" aria-label="Афиша встречи {{.Next.Date}}"></div>{{end}}
+{{if .Next.Poster.ID}}<div class="meeting__poster{{if .Next.Poster.Cover}} meeting__poster--cover{{end}}"><img src="/media/posters/{{.Next.Poster.ID}}" alt="Афиша встречи {{.Next.Date}}" width="{{.Next.Poster.Width}}" height="{{.Next.Poster.Height}}" fetchpriority="high"></div>{{else}}<div class="meeting__poster meeting__poster--empty" role="img" aria-label="Афиша встречи {{.Next.Date}}"></div>{{end}}
 <div class="meeting__desc">
 <p class="visually-hidden">Встреча {{.Next.Weekday}}, {{.Next.Date}}, {{.Next.Time}}{{if .Next.Place}}, {{.Next.Place}}{{end}}</p>
 {{template "meeting_head" .Next}}

@@ -1,6 +1,6 @@
 {{define "meeting"}}{{template "head" .}}{{template "header" .}}
 <article class="meeting">
-{{if .Meeting.HasPoster}}<div class="meeting__poster"><img src="/media/posters/{{.Meeting.PosterID}}" alt="Афиша встречи {{.Meeting.Date}}" width="1080" height="1080" fetchpriority="high"></div>{{else}}<div class="meeting__poster meeting__poster--empty" role="img" aria-label="Афиша встречи {{.Meeting.Date}}"></div>{{end}}
+{{if .Meeting.Poster.ID}}<div class="meeting__poster{{if .Meeting.Poster.Cover}} meeting__poster--cover{{end}}"><img src="/media/posters/{{.Meeting.Poster.ID}}" alt="Афиша встречи {{.Meeting.Date}}" width="{{.Meeting.Poster.Width}}" height="{{.Meeting.Poster.Height}}" fetchpriority="high"></div>{{else}}<div class="meeting__poster meeting__poster--empty" role="img" aria-label="Афиша встречи {{.Meeting.Date}}"></div>{{end}}
 <div class="meeting__desc">
 <p class="visually-hidden">Встреча {{.Meeting.Weekday}}, {{.Meeting.Date}}, {{.Meeting.Time}}{{if .Meeting.Place}}, {{.Meeting.Place}}{{end}}</p>
 {{template "meeting_head" .Meeting}}

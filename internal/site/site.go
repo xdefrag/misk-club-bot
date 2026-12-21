@@ -337,8 +337,10 @@ func (s *Server) meeting(w http.ResponseWriter, r *http.Request) {
 		BackText:      loaded["site.back_archive_text"],
 		FooterText:    loaded["site.footer_text"],
 	}
-	if view.HasPoster {
-		page.OGImage = s.canonical(fmt.Sprintf("/media/posters/%d", view.PosterID))
+	page.OGImage, err = s.ogImage(r.Context(), m.ID)
+	if err != nil {
+		s.fail(w, r, errorCode(err), err)
+		return
 	}
 	if !view.Past && !view.Cancelled {
 		page.JSONLD = s.eventJSONLD(view, now)

@@ -10,6 +10,13 @@ import (
 	"misk-club-bot/internal/texts"
 )
 
+type posterView struct {
+	ID     int64
+	Width  int64
+	Height int64
+	Cover  bool
+}
+
 type meetingView struct {
 	Slug            string
 	Title           string
@@ -25,8 +32,7 @@ type meetingView struct {
 	Place           string
 	Topics          []string
 	TopicsShort     string
-	PosterID        int64
-	HasPoster       bool
+	Poster          posterView
 	Cancelled       bool
 	Past            bool
 	Status          string
@@ -535,8 +541,9 @@ func (s *Server) homeData(ctx context.Context, now time.Time, next store.Meeting
 			return homePage{}, err
 		}
 		page.Next = &view
-		if view.HasPoster {
-			page.OGImage = s.canonical(fmt.Sprintf("/media/posters/%d", view.PosterID))
+		page.OGImage, err = s.ogImage(ctx, next.ID)
+		if err != nil {
+			return homePage{}, err
 		}
 		page.JSONLD = s.eventJSONLD(view, now)
 	}
@@ -600,6 +607,27 @@ func (s *Server) pastViews(ctx context.Context, now time.Time, meetings []store.
 	return views, nil
 }
 
+// ogImage выбирает картинку для og:image: афишу Telegram, если она не
+// заглушка, иначе афишу сайта.
+func (s *Server) ogImage(ctx context.Context, meetingID int64) (string, error) {
+	telegram, err := s.store.TelegramPoster(ctx, meetingID)
+	if err == nil {
+		if telegram.Source != "placeholder" {
+			return s.canonical(fmt.Sprintf("/media/posters/%d", telegram.ID)), nil
+		}
+	} else if !store.ErrNoRows(err) {
+		return "", err
+	}
+	site, err := s.store.SitePoster(ctx, meetingID)
+	if err == nil {
+		return s.canonical(fmt.Sprintf("/media/posters/%d", site.ID)), nil
+	}
+	if !store.ErrNoRows(err) {
+		return "", err
+	}
+	return "", nil
+}
+
 func (s *Server) meetingView(ctx context.Context, m store.Meeting, now time.Time) (meetingView, error) {
 	loc := texts.Location()
 	start := time.Unix(m.StartsAt, 0).In(loc)
@@ -614,6 +642,19 @@ func (s *Server) meetingView(ctx context.Context, m store.Meeting, now time.Time
 	poster, err := s.store.SitePoster(ctx, m.ID)
 	if err != nil && !store.ErrNoRows(err) {
 		return meetingView{}, err
+	}
+	var posterData posterView
+	if poster.ID != 0 {
+		width, height := poster.Width, poster.Height
+		if width == 0 || height == 0 {
+			width, height = 1080, 1080
+		}
+		posterData = posterView{
+			ID:     poster.ID,
+			Width:  width,
+			Height: height,
+			Cover:  poster.Role == store.PosterRoleSite,
+		}
 	}
 	place := m.Place
 	if place == "" {
@@ -634,8 +675,7 @@ func (s *Server) meetingView(ctx context.Context, m store.Meeting, now time.Time
 		Place:           place,
 		Topics:          names,
 		TopicsShort:     texts.TopicsShort(names),
-		HasPoster:       poster.ID != 0,
-		PosterID:        poster.ID,
+		Poster:          posterData,
 		Cancelled:       m.Status == "cancelled",
 		Past:            !start.After(now),
 		URL:             s.canonical("/archive/" + m.Slug),

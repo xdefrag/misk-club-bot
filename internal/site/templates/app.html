@@ -52,7 +52,7 @@
 {{define "app_home"}}{{template "app_head" .}}
 {{if .Next}}
 <article class="app-meeting">
-<a class="app-meeting__poster" href="/app/meetings/{{.Next.Slug}}">{{if .Next.HasPoster}}<img src="/media/posters/{{.Next.PosterID}}" alt="{{.PosterAlt}}" width="1080" height="1080" fetchpriority="high">{{else}}<span class="app-meeting__poster-empty" role="img" aria-label="{{.PosterAlt}}"></span>{{end}}</a>
+<a class="app-meeting__poster{{if .Next.Poster.Cover}} app-meeting__poster--cover{{end}}" href="/app/meetings/{{.Next.Slug}}">{{if .Next.Poster.ID}}<img src="/media/posters/{{.Next.Poster.ID}}" alt="{{.PosterAlt}}" width="{{.Next.Poster.Width}}" height="{{.Next.Poster.Height}}" fetchpriority="high">{{else}}<span class="app-meeting__poster-empty" role="img" aria-label="{{.PosterAlt}}"></span>{{end}}</a>
 {{template "app_meeting_body" (dict "M" .Next "Link" (printf "/app/meetings/%s" .Next.Slug) "FallbackName" .FallbackName "ApplyURL" .ApplyURL "ApplyText" .ApplyText "TopicsHeading" .TopicsHeading)}}
 </article>
 {{else}}
@@ -70,7 +70,7 @@
 
 {{define "app_meeting"}}{{template "app_head" .}}
 <article class="app-meeting">
-<div class="app-meeting__poster">{{if .Meeting.HasPoster}}<img src="/media/posters/{{.Meeting.PosterID}}" alt="{{.PosterAlt}}" width="1080" height="1080" fetchpriority="high">{{else}}<span class="app-meeting__poster-empty" role="img" aria-label="{{.PosterAlt}}"></span>{{end}}</div>
+<div class="app-meeting__poster{{if .Meeting.Poster.Cover}} app-meeting__poster--cover{{end}}">{{if .Meeting.Poster.ID}}<img src="/media/posters/{{.Meeting.Poster.ID}}" alt="{{.PosterAlt}}" width="{{.Meeting.Poster.Width}}" height="{{.Meeting.Poster.Height}}" fetchpriority="high">{{else}}<span class="app-meeting__poster-empty" role="img" aria-label="{{.PosterAlt}}"></span>{{end}}</div>
 {{template "app_meeting_body" (dict "M" .Meeting "Link" "" "FallbackName" .FallbackName "ApplyURL" .ApplyURL "ApplyText" .ApplyText "TopicsHeading" .TopicsHeading)}}
 <a class="bar bar--link app-back" href="/app/archive" data-back-link>{{.BackText}}</a>
 </article>

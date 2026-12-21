@@ -109,6 +109,25 @@
     width: 100%;
 }
 
+/* Иллюстрация для сайта: обложка во всю высоту колонки, без штриховки. */
+.meeting__poster--cover {
+    position: relative;
+    overflow: hidden;
+    background: var(--color-bg);
+}
+
+.meeting__poster--cover img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    aspect-ratio: auto;
+    object-fit: cover;
+    object-position: center;
+    image-rendering: pixelated;
+    border-bottom: 0;
+}
+
 .meeting__desc {
     display: flex;
     flex-direction: column;
@@ -1167,6 +1186,10 @@ body:has(> .site > .tool) {
 
     .meeting__poster img {
         border-bottom: 0;
+    }
+
+    .meeting__poster--cover {
+        aspect-ratio: 4 / 5;
     }
 
     .meeting__desc {

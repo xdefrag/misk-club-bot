@@ -119,6 +119,15 @@ body {
     object-fit: cover;
 }
 
+.app-meeting__poster--cover {
+    aspect-ratio: 4 / 5;
+}
+
+.app-meeting__poster--cover img {
+    object-position: center;
+    image-rendering: pixelated;
+}
+
 .app-meeting__poster-empty {
     display: block;
     width: 100%;
