@@ -184,12 +184,12 @@ func (s *Server) miniAppSurvey(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
 			return
 		}
-		s.failJSON(w, r, "site.survey", err)
+		s.failJSON(w, r, "database.request_failed", err)
 		return
 	}
 	meeting, err := s.store.Meeting(r.Context(), survey.MeetingID)
 	if err != nil {
-		s.failJSON(w, r, "site.survey_meeting", err)
+		s.failJSON(w, r, "database.request_failed", err)
 		return
 	}
 
@@ -202,7 +202,7 @@ func (s *Server) miniAppSurvey(w http.ResponseWriter, r *http.Request) {
 		_ = response
 		form.Answered = true
 	} else if !store.ErrNoRows(err) {
-		s.failJSON(w, r, "site.survey_response", err)
+		s.failJSON(w, r, "database.request_failed", err)
 		return
 	}
 	if summary, err := s.store.SurveySummary(r.Context(), survey.ID); err == nil {
@@ -220,7 +220,7 @@ func (s *Server) miniAppSurvey(w http.ResponseWriter, r *http.Request) {
 	}
 	questions, err := s.store.SurveyQuestions(r.Context(), survey.ID)
 	if err != nil {
-		s.failJSON(w, r, "site.survey_questions", err)
+		s.failJSON(w, r, "database.request_failed", err)
 		return
 	}
 	for _, question := range questions {
@@ -228,7 +228,7 @@ func (s *Server) miniAppSurvey(w http.ResponseWriter, r *http.Request) {
 		case "topics":
 			options, err := s.store.SurveyOptions(r.Context(), question.ID)
 			if err != nil {
-				s.failJSON(w, r, "site.survey_options", err)
+				s.failJSON(w, r, "database.request_failed", err)
 				return
 			}
 			for _, option := range options {
@@ -283,7 +283,7 @@ func (s *Server) miniAppSurveySubmit(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
 			return
 		}
-		s.failJSON(w, r, "site.survey", err)
+		s.failJSON(w, r, "database.request_failed", err)
 		return
 	}
 	response, err := s.store.SaveSurveyResponse(r.Context(), store.SurveyResponse{
@@ -308,7 +308,7 @@ func (s *Server) miniAppSurveySubmit(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, store.ErrSurveyRatingInvalid):
 			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "invalid_rating"})
 		default:
-			s.failJSON(w, r, "site.survey_submit", err)
+			s.failJSON(w, r, "database.request_failed", err)
 		}
 		return
 	}
@@ -325,20 +325,21 @@ func (s *Server) appSurvey(w http.ResponseWriter, r *http.Request) {
 	}
 	page, err := s.appPageBase(r.Context(), "")
 	if err != nil {
-		s.fail(w, r, "site.app_survey_render", err)
+		s.fail(w, r, errorCode(err), err)
 		return
 	}
-	page.Title, err = s.text(r.Context(), "site.miniapp.survey.title", nil)
+	loaded, err := s.loadTexts(r.Context(), textSpec{key: "site.miniapp.survey.title"})
 	if err != nil {
-		s.fail(w, r, "site.survey_title", err)
+		s.fail(w, r, errorCode(err), err)
 		return
 	}
+	page.Title = loaded["site.miniapp.survey.title"]
 	page.SurveyID = surveyID
 	s.render(r.Context(), w, "app_survey", page)
 }
 
-func (s *Server) failJSON(w http.ResponseWriter, r *http.Request, operation string, err error) {
-	logx.Fail(r.Context(), s.store, "database.request_failed", err, "operation", operation)
+func (s *Server) failJSON(w http.ResponseWriter, r *http.Request, code string, err error) {
+	logx.Fail(r.Context(), s.store, code, err)
 	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 }
 

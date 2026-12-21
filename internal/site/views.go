@@ -258,15 +258,15 @@ func (s *Server) appPageBase(ctx context.Context, active string) (appPage, error
 }
 
 func (s *Server) appMeetingLabels(ctx context.Context, date string) (string, string, error) {
-	posterAlt, err := s.text(ctx, "site.miniapp.poster_alt", map[string]any{"Date": date})
+	vars := map[string]any{"Date": date}
+	loaded, err := s.loadTexts(ctx,
+		textSpec{key: "site.miniapp.poster_alt", vars: vars},
+		textSpec{key: "site.miniapp.meeting_title", vars: vars},
+	)
 	if err != nil {
 		return "", "", err
 	}
-	fallbackName, err := s.text(ctx, "site.miniapp.meeting_title", map[string]any{"Date": date})
-	if err != nil {
-		return "", "", err
-	}
-	return posterAlt, fallbackName, nil
+	return loaded["site.miniapp.poster_alt"], loaded["site.miniapp.meeting_title"], nil
 }
 
 // applyURL ведёт в личный чат бота и запускает существующий сценарий заявки.
@@ -278,52 +278,32 @@ func (s *Server) applyURL() string {
 }
 
 func (s *Server) homeData(ctx context.Context, now time.Time, next store.Meeting) (homePage, error) {
-	title, err := s.text(ctx, "site.meta.home.title", nil)
+	loaded, err := s.loadTexts(ctx,
+		textSpec{key: "site.meta.home.title"},
+		textSpec{key: "site.meta.home.description"},
+		textSpec{key: "site.home.heading"},
+		textSpec{key: "site.footer_text"},
+		textSpec{key: "site.topics_heading"},
+		textSpec{key: "site.join_link_text"},
+		textSpec{key: "site.archive_link_text"},
+		textSpec{key: "site.waiting_link_text"},
+	)
 	if err != nil {
 		return homePage{}, err
 	}
-	description, err := s.text(ctx, "site.meta.home.description", nil)
-	if err != nil {
-		return homePage{}, err
-	}
-	pageHeading, err := s.text(ctx, "site.home.heading", nil)
-	if err != nil {
-		return homePage{}, err
-	}
-	footerText, err := s.text(ctx, "site.footer_text", nil)
-	if err != nil {
-		return homePage{}, err
-	}
-	topicsHeading, err := s.text(ctx, "site.topics_heading", nil)
-	if err != nil {
-		return homePage{}, err
-	}
-	joinText, err := s.text(ctx, "site.join_link_text", nil)
-	if err != nil {
-		return homePage{}, err
-	}
-	archiveLinkText, err := s.text(ctx, "site.archive_link_text", nil)
-	if err != nil {
-		return homePage{}, err
-	}
-	waitingText, err := s.text(ctx, "site.waiting_link_text", nil)
-	if err != nil {
-		return homePage{}, err
-	}
-
 	page := homePage{
-		Title:           title,
-		Description:     description,
+		Title:           loaded["site.meta.home.title"],
+		Description:     loaded["site.meta.home.description"],
 		Canonical:       s.canonical("/"),
 		CSS:             s.styles,
-		PageHeading:     pageHeading,
-		FooterText:      footerText,
-		TopicsHeading:   topicsHeading,
-		JoinText:        joinText,
+		PageHeading:     loaded["site.home.heading"],
+		FooterText:      loaded["site.footer_text"],
+		TopicsHeading:   loaded["site.topics_heading"],
+		JoinText:        loaded["site.join_link_text"],
 		JoinURL:         s.botURL(),
 		BotURL:          s.botURL(),
-		ArchiveLinkText: archiveLinkText,
-		WaitingText:     waitingText,
+		ArchiveLinkText: loaded["site.archive_link_text"],
+		WaitingText:     loaded["site.waiting_link_text"],
 	}
 	if next.ID != 0 {
 		view, err := s.meetingView(ctx, next, now)
@@ -340,40 +320,26 @@ func (s *Server) homeData(ctx context.Context, now time.Time, next store.Meeting
 }
 
 func (s *Server) archiveData(ctx context.Context, now time.Time, meetings []store.Meeting) (archivePage, error) {
-	title, err := s.text(ctx, "site.meta.archive.title", nil)
+	loaded, err := s.loadTexts(ctx,
+		textSpec{key: "site.meta.archive.title"},
+		textSpec{key: "site.meta.archive.description"},
+		textSpec{key: "site.archive_heading"},
+		textSpec{key: "site.archive.empty"},
+		textSpec{key: "site.archive.no_topics"},
+		textSpec{key: "site.footer_text"},
+	)
 	if err != nil {
 		return archivePage{}, err
 	}
-	description, err := s.text(ctx, "site.meta.archive.description", nil)
-	if err != nil {
-		return archivePage{}, err
-	}
-	heading, err := s.text(ctx, "site.archive_heading", nil)
-	if err != nil {
-		return archivePage{}, err
-	}
-	empty, err := s.text(ctx, "site.archive.empty", nil)
-	if err != nil {
-		return archivePage{}, err
-	}
-	noTopics, err := s.text(ctx, "site.archive.no_topics", nil)
-	if err != nil {
-		return archivePage{}, err
-	}
-	footerText, err := s.text(ctx, "site.footer_text", nil)
-	if err != nil {
-		return archivePage{}, err
-	}
-
 	page := archivePage{
-		Title:       title,
-		Description: description,
+		Title:       loaded["site.meta.archive.title"],
+		Description: loaded["site.meta.archive.description"],
 		Canonical:   s.canonical("/archive"),
 		CSS:         s.styles,
-		Heading:     heading,
-		Empty:       empty,
-		NoTopics:    noTopics,
-		FooterText:  footerText,
+		Heading:     loaded["site.archive_heading"],
+		Empty:       loaded["site.archive.empty"],
+		NoTopics:    loaded["site.archive.no_topics"],
+		FooterText:  loaded["site.footer_text"],
 	}
 	for _, m := range meetings {
 		if m.StartsAt >= now.Unix() {

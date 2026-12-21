@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -211,13 +212,13 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	next, err := s.store.NextScheduledMeeting(r.Context(), now.Unix())
 	if err != nil && !store.ErrNoRows(err) {
-		s.fail(w, r, "site.next_meeting", err)
+		s.fail(w, r, "database.request_failed", err)
 		return
 	}
 
 	data, err := s.homeData(r.Context(), now, next)
 	if err != nil {
-		s.fail(w, r, "site.home_render", err)
+		s.fail(w, r, errorCode(err), err)
 		return
 	}
 	if data.BotURL == "" {
@@ -230,12 +231,12 @@ func (s *Server) archive(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	visible, err := s.store.VisibleMeetings(r.Context())
 	if err != nil {
-		s.fail(w, r, "site.visible_meetings", err)
+		s.fail(w, r, "database.request_failed", err)
 		return
 	}
 	data, err := s.archiveData(r.Context(), now, visible)
 	if err != nil {
-		s.fail(w, r, "site.archive_render", err)
+		s.fail(w, r, errorCode(err), err)
 		return
 	}
 	s.render(r.Context(), w, "archive", data)
@@ -249,13 +250,13 @@ func (s *Server) meeting(w http.ResponseWriter, r *http.Request) {
 			s.notFound(w, r)
 			return
 		}
-		s.fail(w, r, "site.meeting", err)
+		s.fail(w, r, "database.request_failed", err)
 		return
 	}
 	now := s.now()
 	view, err := s.meetingView(r.Context(), m, now)
 	if err != nil {
-		s.fail(w, r, "site.meeting_view", err)
+		s.fail(w, r, errorCode(err), err)
 		return
 	}
 	dateVars := map[string]any{
@@ -264,52 +265,30 @@ func (s *Server) meeting(w http.ResponseWriter, r *http.Request) {
 		"Time":        view.Time,
 		"TopicsShort": view.TopicsShort,
 	}
-	title, err := s.text(r.Context(), "site.meta.meeting.title", dateVars)
+	loaded, err := s.loadTexts(r.Context(),
+		textSpec{key: "site.meta.meeting.title", vars: dateVars},
+		textSpec{key: "site.meta.meeting.description", vars: dateVars},
+		textSpec{key: "site.time_heading"},
+		textSpec{key: "site.place_heading"},
+		textSpec{key: "site.topics_heading"},
+		textSpec{key: "site.back_archive_text"},
+		textSpec{key: "site.footer_text"},
+	)
 	if err != nil {
-		s.fail(w, r, "site.meta_meeting_title", err)
-		return
-	}
-	description, err := s.text(r.Context(), "site.meta.meeting.description", dateVars)
-	if err != nil {
-		s.fail(w, r, "site.meta_meeting_description", err)
-		return
-	}
-	timeHeading, err := s.text(r.Context(), "site.time_heading", nil)
-	if err != nil {
-		s.fail(w, r, "site.time_heading", err)
-		return
-	}
-	placeHeading, err := s.text(r.Context(), "site.place_heading", nil)
-	if err != nil {
-		s.fail(w, r, "site.place_heading", err)
-		return
-	}
-	topicsHeading, err := s.text(r.Context(), "site.topics_heading", nil)
-	if err != nil {
-		s.fail(w, r, "site.topics_heading", err)
-		return
-	}
-	backText, err := s.text(r.Context(), "site.back_archive_text", nil)
-	if err != nil {
-		s.fail(w, r, "site.back_archive_text", err)
-		return
-	}
-	footerText, err := s.text(r.Context(), "site.footer_text", nil)
-	if err != nil {
-		s.fail(w, r, "site.footer_text", err)
+		s.fail(w, r, errorCode(err), err)
 		return
 	}
 	page := meetingPage{
-		Title:         title,
-		Description:   description,
+		Title:         loaded["site.meta.meeting.title"],
+		Description:   loaded["site.meta.meeting.description"],
 		Canonical:     s.canonical("/archive/" + m.Slug),
 		Meeting:       view,
 		CSS:           s.styles,
-		TimeHeading:   timeHeading,
-		PlaceHeading:  placeHeading,
-		TopicsHeading: topicsHeading,
-		BackText:      backText,
-		FooterText:    footerText,
+		TimeHeading:   loaded["site.time_heading"],
+		PlaceHeading:  loaded["site.place_heading"],
+		TopicsHeading: loaded["site.topics_heading"],
+		BackText:      loaded["site.back_archive_text"],
+		FooterText:    loaded["site.footer_text"],
 	}
 	if view.HasPoster {
 		page.OGImage = s.canonical(fmt.Sprintf("/media/posters/%d", view.PosterID))
@@ -324,28 +303,29 @@ func (s *Server) appHome(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	next, err := s.store.NextScheduledMeeting(r.Context(), now.Unix())
 	if err != nil && !store.ErrNoRows(err) {
-		s.fail(w, r, "site.app_next_meeting", err)
+		s.fail(w, r, "database.request_failed", err)
 		return
 	}
 	page, err := s.appPageBase(r.Context(), "afisha")
 	if err != nil {
-		s.fail(w, r, "site.app_home_render", err)
+		s.fail(w, r, errorCode(err), err)
 		return
 	}
-	page.Title, err = s.text(r.Context(), "site.meta.home.title", nil)
+	loaded, err := s.loadTexts(r.Context(), textSpec{key: "site.meta.home.title"})
 	if err != nil {
-		s.fail(w, r, "site.meta_home_title", err)
+		s.fail(w, r, errorCode(err), err)
 		return
 	}
+	page.Title = loaded["site.meta.home.title"]
 	if next.ID != 0 {
 		view, err := s.meetingView(r.Context(), next, now)
 		if err != nil {
-			s.fail(w, r, "site.app_next_meeting_view", err)
+			s.fail(w, r, errorCode(err), err)
 			return
 		}
 		page.PosterAlt, page.FallbackName, err = s.appMeetingLabels(r.Context(), view.Date)
 		if err != nil {
-			s.fail(w, r, "site.app_meeting_labels", err)
+			s.fail(w, r, errorCode(err), err)
 			return
 		}
 		page.Next = &view
@@ -357,26 +337,27 @@ func (s *Server) appArchive(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	visible, err := s.store.VisibleMeetings(r.Context())
 	if err != nil {
-		s.fail(w, r, "site.app_visible_meetings", err)
+		s.fail(w, r, "database.request_failed", err)
 		return
 	}
 	page, err := s.appPageBase(r.Context(), "archive")
 	if err != nil {
-		s.fail(w, r, "site.app_archive_render", err)
+		s.fail(w, r, errorCode(err), err)
 		return
 	}
-	page.Title, err = s.text(r.Context(), "site.meta.archive.title", nil)
+	loaded, err := s.loadTexts(r.Context(), textSpec{key: "site.meta.archive.title"})
 	if err != nil {
-		s.fail(w, r, "site.meta_archive_title", err)
+		s.fail(w, r, errorCode(err), err)
 		return
 	}
+	page.Title = loaded["site.meta.archive.title"]
 	for _, m := range visible {
 		if m.StartsAt >= now.Unix() {
 			continue
 		}
 		view, err := s.meetingView(r.Context(), m, now)
 		if err != nil {
-			s.fail(w, r, "site.app_archive_view", err)
+			s.fail(w, r, errorCode(err), err)
 			return
 		}
 		page.Meetings = append(page.Meetings, view)
@@ -392,35 +373,38 @@ func (s *Server) appMeeting(w http.ResponseWriter, r *http.Request) {
 			s.notFound(w, r)
 			return
 		}
-		s.fail(w, r, "site.app_meeting", err)
+		s.fail(w, r, "database.request_failed", err)
 		return
 	}
 	now := s.now()
 	view, err := s.meetingView(r.Context(), m, now)
 	if err != nil {
-		s.fail(w, r, "site.app_meeting_view", err)
+		s.fail(w, r, errorCode(err), err)
 		return
 	}
 	page, err := s.appPageBase(r.Context(), "archive")
 	if err != nil {
-		s.fail(w, r, "site.app_meeting_render", err)
+		s.fail(w, r, errorCode(err), err)
 		return
 	}
-	page.Title, err = s.text(r.Context(), "site.meta.meeting.title", map[string]any{
-		"Date":        view.Date,
-		"Weekday":     view.Weekday,
-		"Time":        view.Time,
-		"TopicsShort": view.TopicsShort,
-	})
+	date := map[string]any{"Date": view.Date}
+	loaded, err := s.loadTexts(r.Context(),
+		textSpec{key: "site.meta.meeting.title", vars: map[string]any{
+			"Date":        view.Date,
+			"Weekday":     view.Weekday,
+			"Time":        view.Time,
+			"TopicsShort": view.TopicsShort,
+		}},
+		textSpec{key: "site.miniapp.poster_alt", vars: date},
+		textSpec{key: "site.miniapp.meeting_title", vars: date},
+	)
 	if err != nil {
-		s.fail(w, r, "site.meta_meeting_title", err)
+		s.fail(w, r, errorCode(err), err)
 		return
 	}
-	page.PosterAlt, page.FallbackName, err = s.appMeetingLabels(r.Context(), view.Date)
-	if err != nil {
-		s.fail(w, r, "site.app_meeting_labels", err)
-		return
-	}
+	page.Title = loaded["site.meta.meeting.title"]
+	page.PosterAlt = loaded["site.miniapp.poster_alt"]
+	page.FallbackName = loaded["site.miniapp.meeting_title"]
 	page.Meeting = &view
 	s.render(r.Context(), w, "app_meeting", page)
 }
@@ -428,14 +412,15 @@ func (s *Server) appMeeting(w http.ResponseWriter, r *http.Request) {
 func (s *Server) appMe(w http.ResponseWriter, r *http.Request) {
 	page, err := s.appPageBase(r.Context(), "me")
 	if err != nil {
-		s.fail(w, r, "site.app_me_render", err)
+		s.fail(w, r, errorCode(err), err)
 		return
 	}
-	page.Title, err = s.text(r.Context(), "site.miniapp.me.title", nil)
+	loaded, err := s.loadTexts(r.Context(), textSpec{key: "site.miniapp.me.title"})
 	if err != nil {
-		s.fail(w, r, "site.miniapp_me_title", err)
+		s.fail(w, r, errorCode(err), err)
 		return
 	}
+	page.Title = loaded["site.miniapp.me.title"]
 	s.render(r.Context(), w, "app_me", page)
 }
 
@@ -447,7 +432,7 @@ func (s *Server) legacyMeeting(w http.ResponseWriter, r *http.Request) {
 			s.notFound(w, r)
 			return
 		}
-		s.fail(w, r, "site.legacy_meeting", err)
+		s.fail(w, r, "database.request_failed", err)
 		return
 	}
 	http.Redirect(w, r, "/archive/"+slug, http.StatusMovedPermanently)
@@ -465,7 +450,7 @@ func (s *Server) poster(w http.ResponseWriter, r *http.Request) {
 			s.notFound(w, r)
 			return
 		}
-		s.fail(w, r, "site.poster", err)
+		s.fail(w, r, "database.request_failed", err)
 		return
 	}
 	w.Header().Set("Content-Type", posterContentType(p.MimeType))
@@ -500,7 +485,7 @@ func (s *Server) robots(w http.ResponseWriter, r *http.Request) {
 func (s *Server) sitemap(w http.ResponseWriter, r *http.Request) {
 	visible, err := s.store.VisibleMeetings(r.Context())
 	if err != nil {
-		s.fail(w, r, "site.sitemap", err)
+		s.fail(w, r, "database.request_failed", err)
 		return
 	}
 	urls := []sitemapURL{
@@ -544,9 +529,26 @@ func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) fail(w http.ResponseWriter, r *http.Request, operation string, err error) {
-	logx.Fail(r.Context(), s.store, "database.request_failed", err, "operation", operation)
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, code string, err error) {
+	logx.Fail(r.Context(), s.store, code, err)
 	http.Error(w, "internal server error", http.StatusInternalServerError)
+}
+
+// templateError отмечает ошибки рендера шаблонов, чтобы журнал не путал их
+// со сбоями базы данных.
+type templateError struct {
+	err error
+}
+
+func (e *templateError) Error() string { return e.err.Error() }
+func (e *templateError) Unwrap() error { return e.err }
+
+func errorCode(err error) string {
+	var templateErr *templateError
+	if errors.As(err, &templateErr) {
+		return "template.render_failed"
+	}
+	return "database.request_failed"
 }
 
 func (s *Server) render(ctx context.Context, w http.ResponseWriter, name string, data any) {
@@ -563,9 +565,28 @@ func (s *Server) canonical(path string) string {
 func (s *Server) text(ctx context.Context, key string, vars map[string]any) (string, error) {
 	rendered, err := s.texts.Render(ctx, key, vars)
 	if err != nil {
-		return "", err
+		return "", &templateError{err: err}
 	}
 	return rendered.Text, nil
+}
+
+// textSpec описывает один шаблон для пакетной загрузки текстов страницы.
+type textSpec struct {
+	key  string
+	vars map[string]any
+}
+
+// loadTexts загружает список текстов за один вызов и возвращает первую ошибку.
+func (s *Server) loadTexts(ctx context.Context, specs ...textSpec) (map[string]string, error) {
+	out := make(map[string]string, len(specs))
+	for _, spec := range specs {
+		value, err := s.text(ctx, spec.key, spec.vars)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", spec.key, err)
+		}
+		out[spec.key] = value
+	}
+	return out, nil
 }
 
 func (s *Server) botURL() string {
