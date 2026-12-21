@@ -54,6 +54,20 @@ type Service struct {
 	telegramGate sync.Mutex
 	pruneMu      sync.Mutex
 	lastPrune    time.Time
+	buttonMu     sync.Mutex
+	buttons      map[string]buttonCacheEntry
+}
+
+const (
+	// buttonCacheTTL — срок кэширования текстов кнопок меню.
+	buttonCacheTTL = time.Minute
+	// buttonCacheMaxEntries ограничивает размер кэша кнопок.
+	buttonCacheMaxEntries = 256
+)
+
+type buttonCacheEntry struct {
+	text    string
+	expires time.Time
 }
 
 // Options — зависимости и настройки службы бота.
@@ -84,6 +98,7 @@ func New(opts Options) *Service {
 		botUsername:   opts.BotUsername,
 		admins:        newAdminCache(5*time.Minute, now),
 		now:           now,
+		buttons:       map[string]buttonCacheEntry{},
 	}
 }
 

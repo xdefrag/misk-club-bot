@@ -102,8 +102,9 @@ var allowedUpdateTypes = []string{
 // New создаёт клиента с подпиской на обновления message, callback_query,
 // chat_member, my_chat_member, poll и poll_answer.
 // webhookSecret задаёт secret_token для приёма обновлений по webhook;
-// при long polling он не используется.
-func New(token string, clubChatID, clubChannelID int64, webhookSecret string, guardReporter func(ctx context.Context, chatID int64, operation string)) (*Client, error) {
+// при long polling он не используется. debug включает подробный разбор
+// запросов библиотекой только при MISK_LOG_LEVEL=debug.
+func New(token string, clubChatID, clubChannelID int64, webhookSecret string, debug bool, guardReporter func(ctx context.Context, chatID int64, operation string)) (*Client, error) {
 	c := &Client{token: token, clubChatID: clubChatID, clubChannelID: clubChannelID, webhookSecret: webhookSecret, guardReporter: guardReporter, httpClient: &http.Client{Timeout: downloadTimeout}}
 	opts := []tgbot.Option{
 		tgbot.WithAllowedUpdates(tgbot.AllowedUpdates{
@@ -114,10 +115,11 @@ func New(token string, clubChatID, clubChannelID int64, webhookSecret string, gu
 			models.AllowedUpdatePoll,
 			models.AllowedUpdatePollAnswer,
 		}),
+		// Секрет дополнительно передаётся библиотеке: guardWebhook в main.go
+		// уже проверяет его до разбора тела запроса, это дублирование безопасно.
 		tgbot.WithWebhookSecretToken(webhookSecret),
 		tgbot.WithNotAsyncHandlers(),
 		tgbot.WithWorkers(1),
-		tgbot.WithDebug(),
 		tgbot.WithErrorsHandler(func(err error) {
 			if c.errorHandler != nil {
 				c.errorHandler(err)
@@ -147,6 +149,9 @@ func New(token string, clubChatID, clubChannelID int64, webhookSecret string, gu
 				c.defaultHandler(ctx, update)
 			}
 		}),
+	}
+	if debug {
+		opts = append(opts, tgbot.WithDebug())
 	}
 	api, err := tgbot.New(token, opts...)
 	if err != nil {

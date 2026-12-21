@@ -105,7 +105,7 @@ func runServe(ctx context.Context, _ *cli.Command) error {
 		return err
 	}
 
-	tg, err := telegram.New(cfg.BotToken, cfg.ClubChatID, cfg.ClubChannelID, cfg.WebhookSecret, func(ctx context.Context, chatID int64, operation string) {
+	tg, err := telegram.New(cfg.BotToken, cfg.ClubChatID, cfg.ClubChannelID, cfg.WebhookSecret, cfg.LogLevel == "debug", func(ctx context.Context, chatID int64, operation string) {
 		logx.Fail(ctx, st, "environment.guard_rejected", fmt.Errorf("send to chat %d is not allowed", chatID), "chat_id", chatID, "operation", operation)
 	})
 	if err != nil {
@@ -239,6 +239,8 @@ func runServe(ctx context.Context, _ *cli.Command) error {
 
 // guardWebhook проверяет метод и secret_token до разбора тела запроса:
 // эндпоинт публичный, всё, что пришло без правильного заголовка, отбивается.
+// Клиент Telegram дополнительно проверяет тот же секрет в WebhookHandler;
+// дублирование намеренное: guardWebhook срабатывает раньше разбора тела.
 func guardWebhook(secret string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
