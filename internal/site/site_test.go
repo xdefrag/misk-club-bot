@@ -174,7 +174,8 @@ func TestMeetingCardShowsWhenWhereThenTitleDescriptionTopics(t *testing.T) {
 		"description": "Описание встречи",
 	}, store.AuditEntry{Action: "meeting.title_changed"}))
 
-	when := start.Format("02.01.2006") + " " + texts.Clock(start) + "; Белград"
+	// Дата крупно и строка «день недели / время / место» идут перед названием.
+	when := `class="dateline"`
 	checkOrder := func(t *testing.T, path string) {
 		t.Helper()
 		rec := request(t, handler, http.MethodGet, path)

@@ -3,13 +3,86 @@
     "use strict";
 
     var webApp = window.Telegram && window.Telegram.WebApp;
+    var BRAND_BG = "#050f04";
+    var BRAND_ACCENT = "#ee080e";
+    var BRAND_INK = "#ffffff";
+
+    function supports(version) {
+        return !!(webApp && typeof webApp.isVersionAtLeast === "function" && webApp.isVersionAtLeast(version));
+    }
+
     if (webApp) {
         try {
             webApp.ready();
             webApp.expand();
+            // Шапка и фон Telegram в цветах сайта, а не темы клиента.
+            if (supports("6.1")) {
+                webApp.setHeaderColor(BRAND_BG);
+                webApp.setBackgroundColor(BRAND_BG);
+            }
+            if (supports("7.10") && typeof webApp.setBottomBarColor === "function") {
+                webApp.setBottomBarColor(BRAND_BG);
+            }
         } catch (error) {
             /* Публичные страницы должны работать и без Telegram bridge. */
         }
+    }
+
+    function haptic(kind) {
+        if (!supports("6.1") || !webApp.HapticFeedback) {
+            return;
+        }
+        try {
+            if (kind === "select") {
+                webApp.HapticFeedback.selectionChanged();
+            } else {
+                webApp.HapticFeedback.notificationOccurred(kind);
+            }
+        } catch (error) {
+            /* Отклик необязателен. */
+        }
+    }
+
+    // Системная MainButton в цветах бренда. Возвращает false, если её нет.
+    function useMainButton(text, onClick) {
+        if (!supports("6.1") || !webApp.MainButton) {
+            return false;
+        }
+        var button = webApp.MainButton;
+        button.setParams({
+            text: text,
+            color: BRAND_ACCENT,
+            text_color: BRAND_INK,
+            is_visible: true,
+            is_active: true
+        });
+        button.onClick(onClick);
+        document.documentElement.classList.add("has-tg-main");
+        return true;
+    }
+
+    // Внутренние экраны получают системную кнопку «Назад».
+    function initBackButton() {
+        var path = window.location.pathname.replace(/\/+$/, "");
+        var fallback = "";
+        if (path.indexOf("/app/meetings/") === 0) {
+            fallback = "/app/archive";
+        } else if (path.indexOf("/app/survey/") === 0) {
+            fallback = "/app/me";
+        }
+        if (!fallback || !supports("6.1") || !webApp.BackButton) {
+            return;
+        }
+        webApp.BackButton.onClick(function () {
+            var sameOrigin = document.referrer && document.referrer.indexOf(window.location.origin + "/app") === 0;
+            if (sameOrigin && window.history.length > 1) {
+                window.history.back();
+            } else {
+                window.location.href = fallback;
+            }
+        });
+        webApp.BackButton.show();
+        document.documentElement.classList.add("has-tg-back");
     }
 
     var telegramLinks = document.querySelectorAll("a[data-telegram-link]");
@@ -76,6 +149,8 @@
         setText(ratingSelector, summary.rating_label);
     }
 
+    initBackButton();
+
     var meRoot = document.querySelector("[data-miniapp-me]");
     if (meRoot) {
         initMe(meRoot);
@@ -96,9 +171,18 @@
         if (!buttons.length) {
             return;
         }
+        var mainButtonShown = false;
         function setVisible(visible) {
+            // В Telegram заявку подаём системной MainButton, в странице кнопку прячем.
+            if (visible && !mainButtonShown) {
+                var link = buttons[0];
+                mainButtonShown = useMainButton(link.textContent, function () {
+                    haptic("success");
+                    webApp.openTelegramLink(link.href);
+                });
+            }
             for (var index = 0; index < buttons.length; index += 1) {
-                buttons[index].hidden = !visible;
+                buttons[index].hidden = !visible || mainButtonShown;
             }
         }
         if (!webApp || !webApp.initData) {
@@ -248,6 +332,7 @@
         var submitText = submit ? submit.textContent : "";
         var submitting = false;
 
+        var mainButton = false;
         function setStatus(status) {
             var states = root.querySelectorAll("[data-survey-status]");
             for (var index = 0; index < states.length; index += 1) {
@@ -256,6 +341,27 @@
             if (form) {
                 form.hidden = status !== "form";
             }
+            if (status === "form" && !mainButton && form && submit) {
+                mainButton = useMainButton(submitText, function () {
+                    if (typeof form.requestSubmit === "function") {
+                        form.requestSubmit();
+                    } else {
+                        form.dispatchEvent(new Event("submit", {cancelable: true}));
+                    }
+                });
+            } else if (status !== "form" && mainButton) {
+                webApp.MainButton.hide();
+            } else if (status === "form" && mainButton) {
+                webApp.MainButton.show();
+            }
+        }
+
+        if (form) {
+            form.addEventListener("change", function (event) {
+                if (event.target && event.target.tagName === "INPUT") {
+                    haptic("select");
+                }
+            });
         }
 
         function clearValidation() {
@@ -377,17 +483,23 @@
                 }
                 if (selected.length === 0) {
                     showValidation("topics");
+                    haptic("error");
                     return;
                 }
-                var score = rating ? parseInt(rating.value, 10) : NaN;
+                var checked = rating ? rating.querySelector("input[name='survey-rating']:checked") : null;
+                var score = checked ? parseInt(checked.value, 10) : NaN;
                 if (!score || score < 1 || score > 10) {
                     showValidation("rating");
+                    haptic("error");
                     return;
                 }
                 submitting = true;
                 if (submit) {
                     submit.disabled = true;
                     submit.textContent = submit.getAttribute("data-sending-text") || submitText;
+                }
+                if (mainButton) {
+                    webApp.MainButton.showProgress(false);
                 }
                 fetch("/api/miniapp/survey/" + encodeURIComponent(id), {
                     method: "POST",
@@ -435,6 +547,7 @@
                     })
                     .then(function (data) {
                         if (data && data.status === "accepted") {
+                            haptic("success");
                             loadSurvey();
                         }
                     })
@@ -443,6 +556,9 @@
                     })
                     .then(function () {
                         submitting = false;
+                        if (mainButton) {
+                            webApp.MainButton.hideProgress();
+                        }
                         if (submit) {
                             submit.disabled = false;
                             submit.textContent = submitText;

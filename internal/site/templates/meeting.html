@@ -1,15 +1,16 @@
 {{define "meeting"}}{{template "head" .}}{{template "header" .}}
 <article class="meeting">
-{{if .Meeting.HasPoster}}<div class="meeting__poster"><img src="/media/posters/{{.Meeting.PosterID}}" alt="Афиша встречи {{.Meeting.Date}}" width="1080" height="1080"></div>{{else}}<div class="meeting__poster meeting__poster--empty" role="img" aria-label="Афиша встречи {{.Meeting.Date}}"></div>{{end}}
+{{if .Meeting.HasPoster}}<div class="meeting__poster"><img src="/media/posters/{{.Meeting.PosterID}}" alt="Афиша встречи {{.Meeting.Date}}" width="1080" height="1080" fetchpriority="high"></div>{{else}}<div class="meeting__poster meeting__poster--empty" role="img" aria-label="Афиша встречи {{.Meeting.Date}}"></div>{{end}}
 <div class="meeting__desc">
-<section class="meeting__intro">
-<p class="meeting__when">{{.Meeting.WhenWhere}}</p>
+<p class="visually-hidden">Встреча {{.Meeting.Weekday}}, {{.Meeting.Date}}, {{.Meeting.Time}}{{if .Meeting.Place}}, {{.Meeting.Place}}{{end}}</p>
+{{template "meeting_head" .Meeting}}
+<section class="meeting__intro{{if not (or .Meeting.Title .Meeting.DescriptionHTML)}} visually-hidden{{end}}">
 {{if .Meeting.Title}}<h1 class="meeting__title">{{.Meeting.Title}}</h1>{{else}}<h1 class="visually-hidden">Встреча {{.Meeting.Date}}</h1>{{end}}
 {{if .Meeting.DescriptionHTML}}<p class="meeting__text">{{.Meeting.DescriptionHTML}}</p>{{end}}
 </section>
 {{if .Meeting.Topics}}<section class="topics" aria-labelledby="topics-heading">
 <h2 class="bar" id="topics-heading">{{.TopicsHeading}}</h2>
-<ul class="topics__list">{{range .Meeting.Topics}}<li>{{.}}</li>{{end}}</ul>
+<ol class="topics__list">{{range .Meeting.Topics}}<li>{{.}}</li>{{end}}</ol>
 </section>{{end}}
 {{if .Meeting.Status}}<p class="meeting__status status">{{.Meeting.Status}}</p>{{end}}
 <div class="meeting__spacer"></div>

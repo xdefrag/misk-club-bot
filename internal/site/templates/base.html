@@ -22,12 +22,15 @@
 
 {{define "header"}}
 <header class="site-header">
-<a class="logo" href="/"><img src="/static/logo.png" alt="{{.FooterText}}" width="110" height="111"></a>
+<a class="logo" href="/"><img class="logo-img" src="/static/logo.png" alt="{{.FooterText}}" width="110" height="111"></a>
 </header>
 {{end}}
 
 {{define "footer"}}
-<footer class="site-footer">{{.FooterText}}</footer>
+<footer class="site-footer">
+<p class="site-footer__meta" aria-hidden="true"><span>44.8125° N / 20.4612° E</span><span>misk.club</span></p>
+<p class="site-footer__mark" style="--chars: {{runes .FooterText}}">{{.FooterText}}</p>
+</footer>
 {{end}}
 
 {{define "foot"}}

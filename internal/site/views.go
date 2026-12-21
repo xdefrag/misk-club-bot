@@ -17,10 +17,11 @@ type meetingView struct {
 	DescriptionHTML template.HTML
 	Date            string
 	DateNumeric     string
+	DayMonth        string
+	Year            string
 	Weekday         string
 	Time            string
 	TimeISO         string
-	WhenWhere       string
 	Place           string
 	Topics          []string
 	TopicsShort     string
@@ -30,6 +31,12 @@ type meetingView struct {
 	Past            bool
 	Status          string
 	URL             string
+	// Link — адрес строки архива: страница сайта или экран Mini App.
+	Link string
+	// Number — порядковый номер встречи в архиве, начиная с самой ранней.
+	Number int
+	// YearBreak отмечает первую в списке встречу своего года.
+	YearBreak bool
 }
 
 type homePage struct {
@@ -349,9 +356,20 @@ func (s *Server) archiveData(ctx context.Context, now time.Time, meetings []stor
 		if err != nil {
 			return archivePage{}, err
 		}
+		view.Link = view.URL
 		page.Meetings = append(page.Meetings, view)
 	}
+	numberArchive(page.Meetings)
 	return page, nil
+}
+
+// numberArchive нумерует встречи архива (список идёт от новых к старым)
+// и отмечает начало каждого года.
+func numberArchive(views []meetingView) {
+	for i := range views {
+		views[i].Number = len(views) - i
+		views[i].YearBreak = i == 0 || views[i].Year != views[i-1].Year
+	}
 }
 
 func (s *Server) meetingView(ctx context.Context, m store.Meeting, now time.Time) (meetingView, error) {
@@ -380,6 +398,8 @@ func (s *Server) meetingView(ctx context.Context, m store.Meeting, now time.Time
 		DescriptionHTML: linkify(m.Description),
 		Date:            texts.Date(start),
 		DateNumeric:     start.Format("02.01.2006"),
+		DayMonth:        start.Format("02.01"),
+		Year:            start.Format("2006"),
 		Weekday:         texts.Weekday(start),
 		Time:            texts.Clock(start),
 		TimeISO:         start.Format(time.RFC3339),
@@ -392,7 +412,6 @@ func (s *Server) meetingView(ctx context.Context, m store.Meeting, now time.Time
 		Past:            !start.After(now),
 		URL:             s.canonical("/archive/" + m.Slug),
 	}
-	view.WhenWhere = view.DateNumeric + " " + view.Time + "; " + view.Place
 	if view.Cancelled {
 		status, err := s.texts.Render(ctx, "site.status.cancelled", nil)
 		if err != nil {

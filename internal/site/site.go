@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -53,15 +54,18 @@ type Server struct {
 
 // New создаёт сайт. Закрытые зависимости Mini App остаются только в памяти сервера.
 func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependencies) (*Server, error) {
-	tmpl, err := template.ParseFS(assets, "templates/*.html")
+	tmpl, err := template.New("site").Funcs(template.FuncMap{
+		"runes": utf8.RuneCountInString,
+		"dict":  templateDict,
+	}).ParseFS(assets, "templates/*.html")
 	if err != nil {
 		return nil, err
 	}
-	css, err := assets.ReadFile("static/style.css")
+	css, err := readCSS("static/base.css", "static/style.css")
 	if err != nil {
 		return nil, err
 	}
-	appCSS, err := assets.ReadFile("static/miniapp.css")
+	appCSS, err := readCSS("static/base.css", "static/miniapp.css")
 	if err != nil {
 		return nil, err
 	}
@@ -91,6 +95,36 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 		membership: newMembershipCache(membershipCacheTTL, now),
 		now:        now,
 	}, nil
+}
+
+// templateDict собирает map из пар ключ-значение для передачи во вложенный шаблон.
+func templateDict(pairs ...any) (map[string]any, error) {
+	if len(pairs)%2 != 0 {
+		return nil, errors.New("dict: нечётное число аргументов")
+	}
+	out := make(map[string]any, len(pairs)/2)
+	for i := 0; i < len(pairs); i += 2 {
+		key, ok := pairs[i].(string)
+		if !ok {
+			return nil, fmt.Errorf("dict: ключ %v не строка", pairs[i])
+		}
+		out[key] = pairs[i+1]
+	}
+	return out, nil
+}
+
+// readCSS склеивает встроенные таблицы стилей в одну строку для инлайна в HTML.
+func readCSS(paths ...string) ([]byte, error) {
+	var out []byte
+	for _, path := range paths {
+		data, err := assets.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, data...)
+		out = append(out, '\n')
+	}
+	return out, nil
 }
 
 // Handler возвращает маршрутизатор сайта.
@@ -360,8 +394,10 @@ func (s *Server) appArchive(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, errorCode(err), err)
 			return
 		}
+		view.Link = "/app/meetings/" + view.Slug
 		page.Meetings = append(page.Meetings, view)
 	}
+	numberArchive(page.Meetings)
 	s.render(r.Context(), w, "app_archive", page)
 }
 

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{{.Title}}</title>
 <meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#050f04">
 <link rel="icon" type="image/png" sizes="64x64" href="/static/favicon-64.png">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -13,7 +14,7 @@
 <body data-section="{{.Active}}">
 <div class="app" data-app-content>
 <header class="app-header">
-<a class="app-logo" href="/app" aria-label="{{.FooterText}}"><img src="/static/logo.png" alt="" width="36" height="36"></a>
+<a class="app-logo" href="/app" aria-label="{{.FooterText}}"><img class="logo-img" src="/static/logo.png" alt="" width="36" height="36"></a>
 <a class="app-title" href="/app">{{.FooterText}}</a>
 </header>
 <main class="app-main">
@@ -37,81 +38,59 @@
 </html>
 {{end}}
 
+{{define "app_meeting_body"}}
+<p class="visually-hidden">{{.M.Weekday}}, {{.M.Date}}, {{.M.Time}}{{if .M.Place}}, {{.M.Place}}{{end}}</p>
+{{template "meeting_head" .M}}
+<section class="app-meeting__intro">
+{{if .M.Title}}<h1 class="app-meeting__title">{{if .Link}}<a class="app-meeting__title-link" href="{{.Link}}">{{.M.Title}}</a>{{else}}{{.M.Title}}{{end}}</h1>{{else}}<h1 class="visually-hidden">{{.FallbackName}}</h1>{{end}}
+{{if .M.DescriptionHTML}}<p class="app-meeting__text">{{.M.DescriptionHTML}}</p>{{end}}
+</section>
+{{if .ApplyURL}}<a class="bar bar--link app-cta" href="{{.ApplyURL}}" data-telegram-link data-apply hidden target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
+{{if .M.Topics}}<section class="topics" aria-labelledby="app-topics-heading">
+<h2 class="bar" id="app-topics-heading">{{.TopicsHeading}}</h2>
+<ol class="topics__list">{{range .M.Topics}}<li>{{.}}</li>{{end}}</ol>
+</section>{{end}}
+{{if .M.Status}}<p class="app-status status">{{.M.Status}}</p>{{end}}
+{{end}}
+
 {{define "app_home"}}{{template "app_head" .}}
 {{if .Next}}
 <article class="app-meeting">
-<a class="app-meeting__poster-link" href="/app/meetings/{{.Next.Slug}}">
-<div class="app-meeting__poster">{{if .Next.HasPoster}}<img src="/media/posters/{{.Next.PosterID}}" alt="{{.PosterAlt}}" width="1080" height="1080">{{else}}<div class="app-meeting__poster-empty" role="img" aria-label="{{.PosterAlt}}"></div>{{end}}</div>
-</a>
-<div class="app-meeting__body">
-{{if .Next.Title}}<h1 class="app-meeting__title"><a class="app-meeting__title-link" href="/app/meetings/{{.Next.Slug}}">{{.Next.Title}}</a></h1>{{else}}<h1 class="visually-hidden">{{.FallbackName}}</h1>{{end}}
-<p class="app-meeting__date">{{.Next.Weekday}}, {{.Next.Date}}</p>
-<p class="app-meeting__meta"><span>{{.TimeHeading}}: {{.Next.Time}}</span>{{if .Next.Place}}<span>{{.PlaceHeading}}: {{.Next.Place}}</span>{{end}}</p>
-{{if .Next.DescriptionHTML}}<p class="app-meeting__text">{{.Next.DescriptionHTML}}</p>{{end}}
-{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link data-apply hidden target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
-{{if .Next.Topics}}<section class="app-section" aria-labelledby="app-topics-heading">
-<h2 class="app-section__heading" id="app-topics-heading">{{.TopicsHeading}}</h2>
-<ul class="app-topics">{{range .Next.Topics}}<li>{{.}}</li>{{end}}</ul>
-</section>{{end}}
-</div>
+<a class="app-meeting__poster" href="/app/meetings/{{.Next.Slug}}">{{if .Next.HasPoster}}<img src="/media/posters/{{.Next.PosterID}}" alt="{{.PosterAlt}}" width="1080" height="1080" fetchpriority="high">{{else}}<span class="app-meeting__poster-empty" role="img" aria-label="{{.PosterAlt}}"></span>{{end}}</a>
+{{template "app_meeting_body" (dict "M" .Next "Link" (printf "/app/meetings/%s" .Next.Slug) "FallbackName" .FallbackName "ApplyURL" .ApplyURL "ApplyText" .ApplyText "TopicsHeading" .TopicsHeading)}}
 </article>
 {{else}}
 <section class="app-empty">
-<p class="app-empty__line">{{.WaitingText}}</p>
-{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link data-apply hidden target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
+<p class="app-empty__line empty__line--caret">{{.WaitingText}}</p>
 </section>
+{{if .ApplyURL}}<a class="bar bar--link app-cta" href="{{.ApplyURL}}" data-telegram-link data-apply hidden target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
 {{end}}
 {{template "app_nav" .}}{{end}}
 
 {{define "app_archive"}}{{template "app_head" .}}
-<h1 class="app-heading">{{.ArchiveHeading}}</h1>
-{{if .Meetings}}
-<ol class="app-archive">
-{{range .Meetings}}
-<li><a class="app-archive__item" href="/app/meetings/{{.Slug}}">
-<span class="app-archive__date">{{.DateNumeric}}</span>
-<span class="app-archive__text">
-{{if .Title}}<span class="app-archive__title">{{.Title}}</span>{{end}}
-<span class="app-archive__topics">{{if .Topics}}{{.TopicsShort}}{{else}}{{$.NoTopics}}{{end}}</span>
-</span>
-</a></li>
-{{end}}
-</ol>
-{{else}}
-<p class="app-empty__line">{{.ArchiveEmpty}}</p>
-{{end}}
+<h1 class="bar">{{.ArchiveHeading}}</h1>
+{{if .Meetings}}{{template "archive_list" .}}{{else}}<p class="archive__empty">{{.ArchiveEmpty}}</p>{{end}}
 {{template "app_nav" .}}{{end}}
 
 {{define "app_meeting"}}{{template "app_head" .}}
 <article class="app-meeting">
-<div class="app-meeting__poster">{{if .Meeting.HasPoster}}<img src="/media/posters/{{.Meeting.PosterID}}" alt="{{.PosterAlt}}" width="1080" height="1080">{{else}}<div class="app-meeting__poster-empty" role="img" aria-label="{{.PosterAlt}}"></div>{{end}}</div>
-<div class="app-meeting__body">
-{{if .Meeting.Title}}<h1 class="app-meeting__title">{{.Meeting.Title}}</h1>{{else}}<h1 class="visually-hidden">{{.FallbackName}}</h1>{{end}}
-<p class="app-meeting__date">{{.Meeting.Weekday}}, {{.Meeting.Date}}</p>
-<p class="app-meeting__meta"><span>{{.TimeHeading}}: {{.Meeting.Time}}</span>{{if .Meeting.Place}}<span>{{.PlaceHeading}}: {{.Meeting.Place}}</span>{{end}}</p>
-{{if .Meeting.DescriptionHTML}}<p class="app-meeting__text">{{.Meeting.DescriptionHTML}}</p>{{end}}
-{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link data-apply hidden target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
-{{if .Meeting.Topics}}<section class="app-section" aria-labelledby="app-topics-heading">
-<h2 class="app-section__heading" id="app-topics-heading">{{.TopicsHeading}}</h2>
-<ul class="app-topics">{{range .Meeting.Topics}}<li>{{.}}</li>{{end}}</ul>
-</section>{{end}}
-{{if .Meeting.Status}}<p class="app-status">{{.Meeting.Status}}</p>{{end}}
-<nav class="app-links"><a class="app-link" href="/app/archive">{{.BackText}}</a></nav>
-</div>
+<div class="app-meeting__poster">{{if .Meeting.HasPoster}}<img src="/media/posters/{{.Meeting.PosterID}}" alt="{{.PosterAlt}}" width="1080" height="1080" fetchpriority="high">{{else}}<span class="app-meeting__poster-empty" role="img" aria-label="{{.PosterAlt}}"></span>{{end}}</div>
+{{template "app_meeting_body" (dict "M" .Meeting "Link" "" "FallbackName" .FallbackName "ApplyURL" .ApplyURL "ApplyText" .ApplyText "TopicsHeading" .TopicsHeading)}}
+<a class="bar bar--link app-back" href="/app/archive" data-back-link>{{.BackText}}</a>
 </article>
 {{template "app_nav" .}}{{end}}
 
 {{define "app_me"}}{{template "app_head" .}}
 <div class="app-me" data-miniapp-me>
-<h1 class="app-heading">{{.MeHeading}}</h1>
+<h1 class="bar">{{.MeHeading}}</h1>
 <p class="app-muted" data-state="checking" hidden>{{.CheckingText}}</p>
 <section class="app-card" data-state="guest">
 <p>{{.GuestText}}</p>
-{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link data-apply target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
+{{if .ApplyURL}}<a class="bar bar--link app-cta" href="{{.ApplyURL}}" data-telegram-link data-apply target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
 </section>
 <section class="app-card" data-state="telegram-required" hidden>
 <p>{{.TelegramText}}</p>
-{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link data-apply target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
+{{if .ApplyURL}}<a class="bar bar--link app-cta" href="{{.ApplyURL}}" data-telegram-link data-apply target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
 </section>
 <section class="app-card" data-state="expired" hidden>
 <p>{{.ExpiredText}}</p>
@@ -121,12 +100,12 @@
 </section>
 <section class="app-card" data-state="nonmember" hidden>
 <p>{{.NonMemberText}}</p>
-{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link data-apply target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
+{{if .ApplyURL}}<a class="bar bar--link app-cta" href="{{.ApplyURL}}" data-telegram-link data-apply target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
 </section>
 <section class="app-member" data-state="member" hidden>
 <p class="app-member__status">{{.MemberText}}</p>
 <section class="app-card">
-<h2 class="app-card__heading">{{.RsvpTitle}}</h2>
+<h2 class="app-label">{{.RsvpTitle}}</h2>
 <p class="app-muted" data-rsvp-empty>{{.RsvpEmpty}}</p>
 <div data-rsvp hidden>
 <p class="app-muted" data-rsvp-meeting></p>
@@ -141,7 +120,7 @@
 </div>
 </section>
 <section class="app-card">
-<h2 class="app-card__heading">{{.ResultsTitle}}</h2>
+<h2 class="app-label">{{.ResultsTitle}}</h2>
 <p class="app-muted" data-survey-empty>{{.ResultsEmpty}}</p>
 <div data-survey hidden>
 <p class="app-muted" data-survey-open hidden>{{.SurveyOpen}}</p>
@@ -149,8 +128,8 @@
 <p class="app-muted" data-summary-available hidden>{{.SummaryAvailable}}</p>
 <p class="app-muted" data-summary-locked hidden>{{.SummaryLocked}}</p>
 <div data-summary-block hidden>
-<h3 class="app-card__subheading">{{.SurveySummaryTopics}}</h3>
-<ul class="app-topics" data-summary-topics></ul>
+<h3 class="app-label">{{.SurveySummaryTopics}}</h3>
+<ol class="topics__list app-summary" data-summary-topics></ol>
 <p data-summary-rating></p>
 </div>
 </div>
@@ -161,11 +140,11 @@
 
 {{define "app_survey"}}{{template "app_head" .}}
 <div class="app-survey" data-miniapp-survey data-survey-id="{{.SurveyID}}">
-<h1 class="app-heading">{{.SurveyHeading}}</h1>
+<h1 class="bar">{{.SurveyHeading}}</h1>
 <p class="app-muted" data-survey-status="checking">{{.SurveyChecking}}</p>
 <section class="app-card" data-survey-status="telegram" hidden>
 <p>{{.SurveyTelegram}}</p>
-{{if .ApplyURL}}<a class="app-button" href="{{.ApplyURL}}" data-telegram-link data-apply target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
+{{if .ApplyURL}}<a class="bar bar--link app-cta" href="{{.ApplyURL}}" data-telegram-link data-apply target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
 </section>
 <section class="app-card" data-survey-status="expired" hidden><p>{{.SurveyExpired}}</p></section>
 <section class="app-card" data-survey-status="member-required" hidden><p>{{.SurveyMemberRequired}}</p></section>
@@ -174,28 +153,24 @@
 <section class="app-card" data-survey-status="error" hidden><p>{{.SurveyError}}</p></section>
 <form class="app-survey__form" data-survey-form hidden>
 <fieldset class="app-survey__fieldset">
-<legend class="app-card__heading">{{.SurveyTopicsLabel}}</legend>
+<legend class="app-label">{{.SurveyTopicsLabel}}</legend>
 <div data-survey-topics></div>
 </fieldset>
-<label class="app-survey__label" for="survey-rating">{{.SurveyRatingLabel}}</label>
-<select class="app-survey__select" id="survey-rating" data-survey-rating>
-<option value="">—</option>
-<option value="1">1</option><option value="2">2</option><option value="3">3</option>
-<option value="4">4</option><option value="5">5</option><option value="6">6</option>
-<option value="7">7</option><option value="8">8</option><option value="9">9</option>
-<option value="10">10</option>
-</select>
+<fieldset class="app-survey__fieldset">
+<legend class="app-label">{{.SurveyRatingLabel}}</legend>
+<div class="app-rating" data-survey-rating><label class="app-rating__cell"><input type="radio" name="survey-rating" value="1"><span>1</span></label><label class="app-rating__cell"><input type="radio" name="survey-rating" value="2"><span>2</span></label><label class="app-rating__cell"><input type="radio" name="survey-rating" value="3"><span>3</span></label><label class="app-rating__cell"><input type="radio" name="survey-rating" value="4"><span>4</span></label><label class="app-rating__cell"><input type="radio" name="survey-rating" value="5"><span>5</span></label><label class="app-rating__cell"><input type="radio" name="survey-rating" value="6"><span>6</span></label><label class="app-rating__cell"><input type="radio" name="survey-rating" value="7"><span>7</span></label><label class="app-rating__cell"><input type="radio" name="survey-rating" value="8"><span>8</span></label><label class="app-rating__cell"><input type="radio" name="survey-rating" value="9"><span>9</span></label><label class="app-rating__cell"><input type="radio" name="survey-rating" value="10"><span>10</span></label></div>
+</fieldset>
 <label class="app-survey__label" for="survey-comment">{{.SurveyCommentLabel}}</label>
 <textarea class="app-survey__textarea" id="survey-comment" data-survey-comment rows="5"></textarea>
 <p class="app-survey__validation" data-survey-validation="topics" hidden>{{.SurveyValidationTopics}}</p>
 <p class="app-survey__validation" data-survey-validation="rating" hidden>{{.SurveyValidationRating}}</p>
 <p class="app-survey__validation" data-survey-validation="too_large" hidden>{{.SurveyTooLarge}}</p>
-<button class="app-button" type="submit" data-survey-submit data-sending-text="{{.SurveySending}}">{{.SurveySubmit}}</button>
+<button class="bar bar--link app-cta" type="submit" data-survey-submit data-sending-text="{{.SurveySending}}">{{.SurveySubmit}}</button>
 </form>
 <section class="app-card" data-survey-summary hidden>
-<h2 class="app-card__heading">{{.SurveySummaryTitle}}</h2>
-<h3 class="app-card__subheading">{{.SurveySummaryTopics}}</h3>
-<ul class="app-topics" data-survey-summary-topics></ul>
+<h2 class="app-label">{{.SurveySummaryTitle}}</h2>
+<h3 class="app-label">{{.SurveySummaryTopics}}</h3>
+<ol class="topics__list app-summary" data-survey-summary-topics></ol>
 <p data-survey-summary-rating></p>
 </section>
 <p class="app-muted" data-survey-summary-locked hidden>{{.SurveySummaryLocked}}</p>

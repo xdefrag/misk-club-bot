@@ -1,17 +1,20 @@
 {{define "archive"}}{{template "head" .}}{{template "header" .}}
 <h1 class="bar">{{.Heading}}</h1>
 <section class="archive">
-{{if .Meetings}}<ol class="archive__list">
-{{range .Meetings}}
-<li><a class="archive__item row" href="{{.URL}}">
-<span class="archive__date col-4">{{.DateNumeric}}</span>
-<span class="archive__text col-8">
-{{if .Title}}<span class="archive__title">{{.Title}}</span>{{end}}
-<span>{{if .Topics}}{{.TopicsShort}}{{else}}{{$.NoTopics}}{{end}}</span>
-</span>
-</a></li>
-{{end}}
-</ol>{{else}}<p class="archive__empty">{{.Empty}}</p>{{end}}
+{{if .Meetings}}{{template "archive_list" .}}{{else}}<p class="archive__empty">{{.Empty}}</p>{{end}}
 </section>
 <div class="site-spacer"></div>
 {{template "footer" .}}{{template "foot" .}}{{end}}
+
+{{define "archive_list"}}<ol class="archive__list">
+{{range .Meetings}}
+{{if .YearBreak}}<li class="archive__year" aria-hidden="true">{{.Year}}</li>{{end}}
+<li><a class="archive__item" href="{{.Link}}">
+<span class="archive__when"><span class="archive__no" aria-hidden="true">№{{printf "%03d" .Number}}</span><span class="archive__date">{{.DateNumeric}}</span></span>
+<span class="archive__text">
+{{if .Title}}<span class="archive__title">{{.Title}}</span>{{end}}
+<span class="archive__topics">{{if .Topics}}{{.TopicsShort}}{{else}}{{$.NoTopics}}{{end}}</span>
+</span>
+</a></li>
+{{end}}
+</ol>{{end}}

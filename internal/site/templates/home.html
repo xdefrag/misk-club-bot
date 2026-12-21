@@ -2,17 +2,17 @@
 <h1 class="visually-hidden">{{.PageHeading}}</h1>
 {{if .Next}}
 <section class="meeting">
-{{if .Next.HasPoster}}<div class="meeting__poster"><img src="/media/posters/{{.Next.PosterID}}" alt="Афиша встречи {{.Next.Date}}" width="1080" height="1080"></div>{{else}}<div class="meeting__poster meeting__poster--empty" role="img" aria-label="Афиша встречи {{.Next.Date}}"></div>{{end}}
+{{if .Next.HasPoster}}<div class="meeting__poster"><img src="/media/posters/{{.Next.PosterID}}" alt="Афиша встречи {{.Next.Date}}" width="1080" height="1080" fetchpriority="high"></div>{{else}}<div class="meeting__poster meeting__poster--empty" role="img" aria-label="Афиша встречи {{.Next.Date}}"></div>{{end}}
 <div class="meeting__desc">
 <p class="visually-hidden">Встреча {{.Next.Weekday}}, {{.Next.Date}}, {{.Next.Time}}{{if .Next.Place}}, {{.Next.Place}}{{end}}</p>
-<section class="meeting__intro">
-<p class="meeting__when">{{.Next.WhenWhere}}</p>
+{{template "meeting_head" .Next}}
+{{if or .Next.Title .Next.DescriptionHTML}}<section class="meeting__intro">
 {{if .Next.Title}}<h2 class="meeting__title">{{.Next.Title}}</h2>{{end}}
 {{if .Next.DescriptionHTML}}<p class="meeting__text">{{.Next.DescriptionHTML}}</p>{{end}}
-</section>
+</section>{{end}}
 {{if .Next.Topics}}<section class="topics" aria-labelledby="topics-heading">
 <h2 class="bar" id="topics-heading">{{.TopicsHeading}}</h2>
-<ul class="topics__list">{{range .Next.Topics}}<li>{{.}}</li>{{end}}</ul>
+<ol class="topics__list">{{range .Next.Topics}}<li>{{.}}</li>{{end}}</ol>
 </section>{{end}}
 <div class="meeting__spacer"></div>
 {{if .JoinURL}}<a class="bar bar--link" href="{{.JoinURL}}" target="_blank" rel="noopener">{{.JoinText}}</a>{{end}}
@@ -20,9 +20,14 @@
 </section>
 {{else}}
 <section class="empty">
-<p class="empty__line">{{if .BotURL}}<a href="{{.BotURL}}" target="_blank" rel="noopener">{{.WaitingText}}</a>{{else}}{{.WaitingText}}{{end}}</p>
+<p class="empty__line empty__line--caret">{{if .BotURL}}<a href="{{.BotURL}}" target="_blank" rel="noopener">{{.WaitingText}}</a>{{else}}{{.WaitingText}}{{end}}</p>
 </section>
 {{end}}
 <nav class="site-nav"><a class="nav-link" href="/archive">{{.ArchiveLinkText}}</a></nav>
 <div class="site-spacer"></div>
 {{template "footer" .}}{{template "foot" .}}{{end}}
+
+{{define "meeting_head"}}<div class="meeting__head" aria-hidden="true">
+<p class="dateline"><time datetime="{{.TimeISO}}">{{.DayMonth}}<span class="dateline__year">.{{.Year}}</span></time></p>
+<p class="meta"><span>{{.Weekday}}</span><span>{{.Time}}</span>{{if .Place}}<span>{{.Place}}</span>{{end}}</p>
+</div>{{end}}
