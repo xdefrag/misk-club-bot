@@ -31,7 +31,7 @@
 
 Правила, которые держат разделение:
 
-- SQL есть только в `internal/store`. Запросы строятся через Squirrel и хелперы `getSelect`, `selectSelect`, `insertRow`, `updateRow`, `updateRowBy`. Прямые вызовы `ExecContext`, `GetContext`, `SelectContext` запрещены линтером.
+- SQL есть только в `internal/store`. Запросы строятся через Squirrel и хелперы `getSelect`, `selectSelect`, `execSQL`, `insertRow`, `updateRow`, `updateRowBy`, транзакции — через `inTx`. Прямые вызовы `ExecContext`, `GetContext`, `SelectContext` запрещены линтером `forbidigo`; `//nolint:forbidigo` остаётся только в этих хелперах и для `VACUUM INTO`.
 - Обращения к Telegram есть только в `internal/telegram`. Пакеты `bot` и `site` работают с ним через интерфейс, в тестах подставляется фейковый клиент.
 - Пользовательские тексты берутся только из базы через `internal/texts`.
 - Шаблоны сайта лежат в `internal/site/templates/*.html`, CSS — в `internal/site/static/style.css`, JavaScript Mini App — в `internal/site/static/miniapp.js`. Всё это встроено в бинарник.

@@ -245,8 +245,7 @@ func TestCompletePollPublicationIsAtomic(t *testing.T) {
 	raw, err := sql.Open("sqlite", "file:"+path+"?_busy_timeout=5000&_foreign_keys=1")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, raw.Close()) })
-	//nolint:forbidigo // Test creates a temporary trigger to force an audit failure.
-	_, err = raw.ExecContext(ctx, `CREATE TRIGGER fail_publication_audit BEFORE INSERT ON audit_entry
+	_, err = raw.Exec(`CREATE TRIGGER fail_publication_audit BEFORE INSERT ON audit_entry
 		WHEN NEW.action = 'rsvp.poll_published'
 		BEGIN SELECT RAISE(ABORT, 'audit failure'); END;`)
 	require.NoError(t, err)
@@ -266,8 +265,7 @@ func TestCompletePollPublicationIsAtomic(t *testing.T) {
 	assert.Equal(t, action.ID, due[0].ID)
 	assert.Equal(t, "scheduled", due[0].State)
 
-	//nolint:forbidigo // Test removes the temporary trigger created above.
-	_, err = raw.ExecContext(ctx, `DROP TRIGGER fail_publication_audit`)
+	_, err = raw.Exec(`DROP TRIGGER fail_publication_audit`)
 	require.NoError(t, err)
 
 	require.NoError(t, st.CompletePollPublication(ctx, round.ID, "poll-atomic", -100, 77, action.ID, now, store.AuditEntry{Action: "rsvp.poll_published"}))
@@ -310,8 +308,7 @@ func TestRequeueStoppedRoundClosuresRecoversCancelledActions(t *testing.T) {
 	raw, err := sql.Open("sqlite", "file:"+path+"?_busy_timeout=5000&_foreign_keys=1")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, raw.Close()) })
-	//nolint:forbidigo // Test simulates the legacy cancelled state directly.
-	_, err = raw.ExecContext(ctx, `UPDATE scheduled_action SET state = 'cancelled' WHERE round_id = ? AND kind = 'rsvp_close'`, round.ID)
+	_, err = raw.Exec(`UPDATE scheduled_action SET state = 'cancelled' WHERE round_id = ? AND kind = 'rsvp_close'`, round.ID)
 	require.NoError(t, err)
 
 	count, err := st.RequeueStoppedRoundClosures(ctx, now+5)

@@ -906,8 +906,7 @@ func TestPublicationTransactionFailureDoesNotRepublish(t *testing.T) {
 	raw, err := sql.Open("sqlite", "file:"+path+"?_busy_timeout=5000&_foreign_keys=1")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, raw.Close()) })
-	//nolint:forbidigo // Test creates a temporary trigger to force an audit failure.
-	_, err = raw.ExecContext(ctx, `CREATE TRIGGER fail_publication_audit BEFORE INSERT ON audit_entry
+	_, err = raw.Exec(`CREATE TRIGGER fail_publication_audit BEFORE INSERT ON audit_entry
 		WHEN NEW.action = 'rsvp.poll_published'
 		BEGIN SELECT RAISE(ABORT, 'audit failure'); END;`)
 	require.NoError(t, err)
@@ -956,8 +955,7 @@ func TestCloseRoundLocalFailureRequeuesCloseAction(t *testing.T) {
 	raw, err := sql.Open("sqlite", "file:"+path+"?_busy_timeout=5000&_foreign_keys=1")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, raw.Close()) })
-	//nolint:forbidigo // Test forces a local CloseRound failure after StopPoll succeeds.
-	_, err = raw.ExecContext(ctx, `CREATE TRIGGER fail_close_round BEFORE UPDATE ON rsvp_round
+	_, err = raw.Exec(`CREATE TRIGGER fail_close_round BEFORE UPDATE ON rsvp_round
 		WHEN NEW.state = 'closed'
 		BEGIN SELECT RAISE(ABORT, 'close failure'); END;`)
 	require.NoError(t, err)
@@ -982,8 +980,7 @@ func TestCloseRoundLocalFailureRequeuesCloseAction(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, errorOperations(errorsList), "rsvp.close_round")
 
-	//nolint:forbidigo // Test removes the temporary trigger created above.
-	_, err = raw.ExecContext(ctx, `DROP TRIGGER fail_close_round`)
+	_, err = raw.Exec(`DROP TRIGGER fail_close_round`)
 	require.NoError(t, err)
 
 	now = now.Add(31 * time.Second)
@@ -1012,8 +1009,7 @@ func TestCloseCompletionFailureKeepsNewRoundBlockedUntilRetry(t *testing.T) {
 	raw, err := sql.Open("sqlite", "file:"+path+"?_busy_timeout=5000&_foreign_keys=1")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, raw.Close()) })
-	//nolint:forbidigo // Test forces a local action completion failure after StopPoll succeeds.
-	_, err = raw.ExecContext(ctx, `CREATE TRIGGER fail_close_completion BEFORE UPDATE ON scheduled_action
+	_, err = raw.Exec(`CREATE TRIGGER fail_close_completion BEFORE UPDATE ON scheduled_action
 		WHEN NEW.state = 'done'
 		BEGIN SELECT RAISE(ABORT, 'finish failure'); END;`)
 	require.NoError(t, err)
@@ -1048,8 +1044,7 @@ func TestCloseCompletionFailureKeepsNewRoundBlockedUntilRetry(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, errorOperations(errorsList), "rsvp.finish_close_action")
 
-	//nolint:forbidigo // Test removes the temporary trigger created above.
-	_, err = raw.ExecContext(ctx, `DROP TRIGGER fail_close_completion`)
+	_, err = raw.Exec(`DROP TRIGGER fail_close_completion`)
 	require.NoError(t, err)
 
 	now = now.Add(31 * time.Second)

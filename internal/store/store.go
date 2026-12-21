@@ -107,14 +107,33 @@ func selectSelect(ctx context.Context, db reader, dest any, builder squirrel.Sel
 	return db.SelectContext(ctx, dest, query, args...)
 }
 
+// execSQL выполняет INSERT/UPDATE/DELETE, построенный через Squirrel.
+// Это единственное место, где разрешён прямой вызов ExecContext, кроме VACUUM INTO.
+func execSQL(ctx context.Context, db execer, q squirrel.Sqlizer) (sql.Result, error) {
+	query, args, err := q.ToSql()
+	if err != nil {
+		return nil, err
+	}
+	//nolint:forbidigo // The helper executes a Squirrel-built statement.
+	return db.ExecContext(ctx, query, args...)
+}
+
+// inTx выполняет fn в транзакции и фиксирует изменения только при успехе.
+func (s *Store) inTx(ctx context.Context, fn func(tx *sqlx.Tx) error) error {
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // insertRow вставляет строку и возвращает идентификатор.
 func insertRow(ctx context.Context, db execer, table string, row map[string]any) (int64, error) {
-	query, args, err := squirrel.Insert(table).SetMap(row).PlaceholderFormat(squirrel.Question).ToSql()
-	if err != nil {
-		return 0, err
-	}
-	//nolint:forbidigo // The helper constructs the query from a table and Squirrel SetMap.
-	res, err := db.ExecContext(ctx, query, args...)
+	res, err := execSQL(ctx, db, squirrel.Insert(table).SetMap(row))
 	if err != nil {
 		return 0, err
 	}
@@ -127,14 +146,8 @@ func updateRow(ctx context.Context, db execer, table string, id int64, changes m
 }
 
 // updateRowBy изменяет строку по значению указанного ключевого столбца.
-// Запрос строится через Squirrel, как и остальные операции хранилища.
 func updateRowBy(ctx context.Context, db execer, table, keyColumn string, key any, changes map[string]any) error {
-	query, args, err := squirrel.Update(table).SetMap(changes).Where(squirrel.Eq{keyColumn: key}).PlaceholderFormat(squirrel.Question).ToSql()
-	if err != nil {
-		return err
-	}
-	//nolint:forbidigo // The helper constructs the query with squirrel.Update.
-	_, err = db.ExecContext(ctx, query, args...)
+	_, err := execSQL(ctx, db, squirrel.Update(table).SetMap(changes).Where(squirrel.Eq{keyColumn: key}))
 	return err
 }
 

@@ -12,35 +12,15 @@ func (s *Store) SaveUser(ctx context.Context, user ClubUser) error {
 	if user.SeenAt == 0 {
 		user.SeenAt = time.Now().Unix()
 	}
-	tx, err := s.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var exists int64
-	if err := getSelect(ctx, tx, &exists, squirrel.Select("COUNT(*)").
-		From("club_user").
-		Where(squirrel.Eq{"tg_id": user.TGID})); err != nil {
-		return err
-	}
-	changes := map[string]any{
-		"username":   user.Username,
-		"first_name": user.FirstName,
-		"last_name":  user.LastName,
-		"seen_at":    user.SeenAt,
-	}
-	if exists > 0 {
-		if err := updateRowBy(ctx, tx, "club_user", "tg_id", user.TGID, changes); err != nil {
-			return err
-		}
-		return tx.Commit()
-	}
-	changes["tg_id"] = user.TGID
-	if _, err := insertRow(ctx, tx, "club_user", changes); err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err := execSQL(ctx, s.db, squirrel.Insert("club_user").
+		Columns("tg_id", "username", "first_name", "last_name", "seen_at").
+		Values(user.TGID, user.Username, user.FirstName, user.LastName, user.SeenAt).
+		Suffix(`ON CONFLICT(tg_id) DO UPDATE SET
+			username = excluded.username,
+			first_name = excluded.first_name,
+			last_name = excluded.last_name,
+			seen_at = excluded.seen_at`))
+	return err
 }
 
 // SaveMembershipObservation записывает наблюдение членства.

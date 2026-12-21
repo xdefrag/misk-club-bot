@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/Masterminds/squirrel"
+	"github.com/jmoiron/sqlx"
 )
 
 var (
@@ -26,99 +27,93 @@ func (s *Store) CreateSurvey(ctx context.Context, survey FeedbackSurvey, questio
 	if len(questions) != len(options) {
 		return FeedbackSurvey{}, errors.New("store: survey questions and options length mismatch")
 	}
-	tx, err := s.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return FeedbackSurvey{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var open []FeedbackSurvey
-	if err := selectSelect(ctx, tx, &open, squirrel.Select(surveyColumns...).
-		From("feedback_survey").
-		Where(squirrel.Eq{"state": "open"})); err != nil {
-		return FeedbackSurvey{}, err
-	}
-	for _, previous := range open {
-		if err := updateRow(ctx, tx, "feedback_survey", previous.ID, map[string]any{
-			"state":        "closed",
-			"closed_at":    now,
-			"close_reason": "superseded",
-		}); err != nil {
-			return FeedbackSurvey{}, err
+	err := s.inTx(ctx, func(tx *sqlx.Tx) error {
+		var open []FeedbackSurvey
+		if err := selectSelect(ctx, tx, &open, squirrel.Select(surveyColumns...).
+			From("feedback_survey").
+			Where(squirrel.Eq{"state": "open"})); err != nil {
+			return err
 		}
-		if err := addAudit(ctx, tx, AuditEntry{
-			Action:     "survey.closed",
-			EntityType: "feedback_survey",
-			EntityID:   previous.ID,
-			ActorType:  "system",
-			Details:    `{"reason":"superseded"}`,
-		}); err != nil {
-			return FeedbackSurvey{}, err
+		for _, previous := range open {
+			if err := updateRow(ctx, tx, "feedback_survey", previous.ID, map[string]any{
+				"state":        "closed",
+				"closed_at":    now,
+				"close_reason": "superseded",
+			}); err != nil {
+				return err
+			}
+			if err := addAudit(ctx, tx, AuditEntry{
+				Action:     "survey.closed",
+				EntityType: "feedback_survey",
+				EntityID:   previous.ID,
+				ActorType:  "system",
+				Details:    `{"reason":"superseded"}`,
+			}); err != nil {
+				return err
+			}
 		}
-	}
 
-	survey.State = "open"
-	survey.CreatedAt = now
-	survey.OpenedAt = now
-	survey.ClosedAt = sql.NullInt64{}
-	survey.CloseReason = ""
-	id, err := insertRow(ctx, tx, "feedback_survey", map[string]any{
-		"meeting_id":    survey.MeetingID,
-		"state":         survey.State,
-		"created_by":    survey.CreatedBy,
-		"created_at":    survey.CreatedAt,
-		"opened_at":     survey.OpenedAt,
-		"closed_at":     nil,
-		"close_reason":  "",
-		"tg_chat_id":    survey.TGChatID,
-		"tg_message_id": survey.TGMessageID,
-	})
-	if err != nil {
-		return FeedbackSurvey{}, err
-	}
-	survey.ID = id
-
-	for i := range questions {
-		question := questions[i]
-		question.SurveyID = survey.ID
-		questionID, err := insertRow(ctx, tx, "survey_question", map[string]any{
-			"survey_id":  survey.ID,
-			"position":   question.Position,
-			"type":       question.Type,
-			"text":       question.Text,
-			"min_rating": nullInt64(question.MinRating),
-			"max_rating": nullInt64(question.MaxRating),
-			"required":   question.Required,
+		survey.State = "open"
+		survey.CreatedAt = now
+		survey.OpenedAt = now
+		survey.ClosedAt = sql.NullInt64{}
+		survey.CloseReason = ""
+		id, err := insertRow(ctx, tx, "feedback_survey", map[string]any{
+			"meeting_id":    survey.MeetingID,
+			"state":         survey.State,
+			"created_by":    survey.CreatedBy,
+			"created_at":    survey.CreatedAt,
+			"opened_at":     survey.OpenedAt,
+			"closed_at":     nil,
+			"close_reason":  "",
+			"tg_chat_id":    survey.TGChatID,
+			"tg_message_id": survey.TGMessageID,
 		})
 		if err != nil {
-			return FeedbackSurvey{}, err
+			return err
 		}
-		questions[i].ID = questionID
-		for j := range options[i] {
-			option := options[i][j]
-			option.QuestionID = questionID
-			optionID, err := insertRow(ctx, tx, "survey_option", map[string]any{
-				"question_id": questionID,
-				"position":    option.Position,
-				"topic_id":    nullInt64(option.TopicID),
-				"text":        option.Text,
+		survey.ID = id
+
+		for i := range questions {
+			question := questions[i]
+			question.SurveyID = survey.ID
+			questionID, err := insertRow(ctx, tx, "survey_question", map[string]any{
+				"survey_id":  survey.ID,
+				"position":   question.Position,
+				"type":       question.Type,
+				"text":       question.Text,
+				"min_rating": nullInt64(question.MinRating),
+				"max_rating": nullInt64(question.MaxRating),
+				"required":   question.Required,
 			})
 			if err != nil {
-				return FeedbackSurvey{}, err
+				return err
 			}
-			options[i][j].ID = optionID
+			questions[i].ID = questionID
+			for j := range options[i] {
+				option := options[i][j]
+				option.QuestionID = questionID
+				optionID, err := insertRow(ctx, tx, "survey_option", map[string]any{
+					"question_id": questionID,
+					"position":    option.Position,
+					"topic_id":    nullInt64(option.TopicID),
+					"text":        option.Text,
+				})
+				if err != nil {
+					return err
+				}
+				options[i][j].ID = optionID
+			}
 		}
-	}
 
-	audit.EntityType = "feedback_survey"
-	audit.EntityID = survey.ID
-	if audit.Action == "" {
-		audit.Action = "survey.created"
-	}
-	if err := addAudit(ctx, tx, audit); err != nil {
-		return FeedbackSurvey{}, err
-	}
-	if err := tx.Commit(); err != nil {
+		audit.EntityType = "feedback_survey"
+		audit.EntityID = survey.ID
+		if audit.Action == "" {
+			audit.Action = "survey.created"
+		}
+		return addAudit(ctx, tx, audit)
+	})
+	if err != nil {
 		return FeedbackSurvey{}, err
 	}
 	return survey, nil
@@ -291,79 +286,73 @@ func (s *Store) SaveSurveyResponse(ctx context.Context, response SurveyResponse,
 		return SurveyResponse{}, ErrSurveyOptionsInvalid
 	}
 
-	tx, err := s.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return SurveyResponse{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var survey FeedbackSurvey
-	if err := getSelect(ctx, tx, &survey, squirrel.Select(surveyColumns...).
-		From("feedback_survey").
-		Where(squirrel.Eq{"id": response.SurveyID})); err != nil {
-		return SurveyResponse{}, err
-	}
-	if survey.State != "open" {
-		return SurveyResponse{}, ErrSurveyClosed
-	}
-
-	var existing int64
-	if err := getSelect(ctx, tx, &existing, squirrel.Select("COUNT(*)").
-		From("survey_response").
-		Where(squirrel.Eq{"survey_id": response.SurveyID, "user_tg_id": response.UserTGID})); err != nil {
-		return SurveyResponse{}, err
-	}
-	if existing > 0 {
-		return SurveyResponse{}, ErrSurveyAlreadyAnswered
-	}
-
-	var validCount int64
-	if err := getSelect(ctx, tx, &validCount, squirrel.Select("COUNT(*)").
-		From("survey_option o").
-		Join("survey_question q ON q.id = o.question_id").
-		Where(squirrel.Eq{"q.survey_id": response.SurveyID, "q.type": "topics"}).
-		Where(squirrel.Eq{"o.id": unique})); err != nil {
-		return SurveyResponse{}, err
-	}
-	if validCount != int64(len(unique)) {
-		return SurveyResponse{}, ErrSurveyOptionsInvalid
-	}
-
-	response.SubmittedAt = now
-	id, err := insertRow(ctx, tx, "survey_response", map[string]any{
-		"survey_id":    response.SurveyID,
-		"user_tg_id":   response.UserTGID,
-		"rating":       nullInt64(response.Rating),
-		"comment":      response.Comment,
-		"submitted_at": response.SubmittedAt,
-	})
-	if err != nil {
-		return SurveyResponse{}, err
-	}
-	response.ID = id
-	for _, optionID := range unique {
-		if _, err := insertRow(ctx, tx, "response_option", map[string]any{
-			"response_id": response.ID,
-			"option_id":   optionID,
-		}); err != nil {
-			return SurveyResponse{}, err
+	err := s.inTx(ctx, func(tx *sqlx.Tx) error {
+		var survey FeedbackSurvey
+		if err := getSelect(ctx, tx, &survey, squirrel.Select(surveyColumns...).
+			From("feedback_survey").
+			Where(squirrel.Eq{"id": response.SurveyID})); err != nil {
+			return err
 		}
-	}
+		if survey.State != "open" {
+			return ErrSurveyClosed
+		}
 
-	audit.EntityType = "survey_response"
-	audit.EntityID = response.ID
-	if audit.Action == "" {
-		audit.Action = "survey.response_submitted"
-	}
-	audit.Details = mergeDetails(audit.Details, map[string]any{
-		"survey_id":  response.SurveyID,
-		"user_tg_id": response.UserTGID,
-		"options":    len(unique),
+		var existing int64
+		if err := getSelect(ctx, tx, &existing, squirrel.Select("COUNT(*)").
+			From("survey_response").
+			Where(squirrel.Eq{"survey_id": response.SurveyID, "user_tg_id": response.UserTGID})); err != nil {
+			return err
+		}
+		if existing > 0 {
+			return ErrSurveyAlreadyAnswered
+		}
+
+		var validCount int64
+		if err := getSelect(ctx, tx, &validCount, squirrel.Select("COUNT(*)").
+			From("survey_option o").
+			Join("survey_question q ON q.id = o.question_id").
+			Where(squirrel.Eq{"q.survey_id": response.SurveyID, "q.type": "topics"}).
+			Where(squirrel.Eq{"o.id": unique})); err != nil {
+			return err
+		}
+		if validCount != int64(len(unique)) {
+			return ErrSurveyOptionsInvalid
+		}
+
+		response.SubmittedAt = now
+		id, err := insertRow(ctx, tx, "survey_response", map[string]any{
+			"survey_id":    response.SurveyID,
+			"user_tg_id":   response.UserTGID,
+			"rating":       nullInt64(response.Rating),
+			"comment":      response.Comment,
+			"submitted_at": response.SubmittedAt,
+		})
+		if err != nil {
+			return err
+		}
+		response.ID = id
+		for _, optionID := range unique {
+			if _, err := insertRow(ctx, tx, "response_option", map[string]any{
+				"response_id": response.ID,
+				"option_id":   optionID,
+			}); err != nil {
+				return err
+			}
+		}
+
+		audit.EntityType = "survey_response"
+		audit.EntityID = response.ID
+		if audit.Action == "" {
+			audit.Action = "survey.response_submitted"
+		}
+		audit.Details = mergeDetails(audit.Details, map[string]any{
+			"survey_id":  response.SurveyID,
+			"user_tg_id": response.UserTGID,
+			"options":    len(unique),
+		})
+		return addAudit(ctx, tx, audit)
 	})
-	if err := addAudit(ctx, tx, audit); err != nil {
-		return SurveyResponse{}, err
-	}
-	if err := tx.Commit(); err != nil {
+	if err != nil {
 		return SurveyResponse{}, err
 	}
 	return response, nil
@@ -371,37 +360,39 @@ func (s *Store) SaveSurveyResponse(ctx context.Context, response SurveyResponse,
 
 // CloseSurvey закрывает открытую анкету. Повторное закрытие идемпотентно.
 func (s *Store) CloseSurvey(ctx context.Context, id int64, reason string, now int64, audit AuditEntry) (bool, error) {
-	tx, err := s.db.BeginTxx(ctx, nil)
+	closed := false
+	err := s.inTx(ctx, func(tx *sqlx.Tx) error {
+		var survey FeedbackSurvey
+		if err := getSelect(ctx, tx, &survey, squirrel.Select(surveyColumns...).
+			From("feedback_survey").
+			Where(squirrel.Eq{"id": id})); err != nil {
+			return err
+		}
+		if survey.State == "closed" {
+			return nil
+		}
+		if err := updateRow(ctx, tx, "feedback_survey", id, map[string]any{
+			"state":        "closed",
+			"closed_at":    now,
+			"close_reason": reason,
+		}); err != nil {
+			return err
+		}
+		audit.EntityType = "feedback_survey"
+		audit.EntityID = id
+		if audit.Action == "" {
+			audit.Action = "survey.closed"
+		}
+		if err := addAudit(ctx, tx, audit); err != nil {
+			return err
+		}
+		closed = true
+		return nil
+	})
 	if err != nil {
 		return false, err
 	}
-	defer func() { _ = tx.Rollback() }()
-
-	var survey FeedbackSurvey
-	if err := getSelect(ctx, tx, &survey, squirrel.Select(surveyColumns...).
-		From("feedback_survey").
-		Where(squirrel.Eq{"id": id})); err != nil {
-		return false, err
-	}
-	if survey.State == "closed" {
-		return false, nil
-	}
-	if err := updateRow(ctx, tx, "feedback_survey", id, map[string]any{
-		"state":        "closed",
-		"closed_at":    now,
-		"close_reason": reason,
-	}); err != nil {
-		return false, err
-	}
-	audit.EntityType = "feedback_survey"
-	audit.EntityID = id
-	if audit.Action == "" {
-		audit.Action = "survey.closed"
-	}
-	if err := addAudit(ctx, tx, audit); err != nil {
-		return false, err
-	}
-	return true, tx.Commit()
+	return closed, nil
 }
 
 // SetSurveyMessage сохраняет идентификаторы отправленного сообщения со ссылкой.
@@ -467,7 +458,7 @@ func (s *Store) SurveySummary(ctx context.Context, surveyID int64) (SurveySummar
 		Text  string `db:"text"`
 		Count int64  `db:"cnt"`
 	}
-	//nolint:forbidigo // The summary needs a correlated count per option, which Squirrel cannot express.
+	// Сводка требует коррелированный подсчёт по каждому варианту.
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT o.id AS id, o.text AS text,
 		       (SELECT COUNT(*) FROM response_option ro

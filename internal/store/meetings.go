@@ -7,80 +7,75 @@ import (
 	"time"
 
 	"github.com/Masterminds/squirrel"
+	"github.com/jmoiron/sqlx"
 )
 
 const visibleCondition = `(EXISTS (SELECT 1 FROM channel_publication p WHERE p.meeting_id = m.id AND p.state = 'active') OR m.source = 'manual')`
 
 // CreateMeeting сохраняет встречу, темы, афишу и запись журнала одной транзакцией.
 func (s *Store) CreateMeeting(ctx context.Context, m Meeting, topics []string, poster PosterAsset, audit AuditEntry) (Meeting, error) {
-	tx, err := s.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return Meeting{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	now := time.Now().Unix()
-	if m.CreatedAt == 0 {
-		m.CreatedAt = now
-	}
-	if m.UpdatedAt == 0 {
-		m.UpdatedAt = now
-	}
-	id, err := insertRow(ctx, tx, "meeting", map[string]any{
-		"slug":             m.Slug,
-		"starts_at":        m.StartsAt,
-		"local_date":       m.LocalDate,
-		"local_time":       m.LocalTime,
-		"tz":               m.TZ,
-		"place":            m.Place,
-		"title":            m.Title,
-		"description":      m.Description,
-		"status":           m.Status,
-		"source":           m.Source,
-		"created_at":       m.CreatedAt,
-		"updated_at":       m.UpdatedAt,
-		"origin_update_id": nullInt64(m.OriginUpdateID),
-	})
-	if err != nil {
-		return Meeting{}, err
-	}
-	m.ID = id
-
-	for i, text := range topics {
-		if _, err := insertRow(ctx, tx, "meeting_topic", map[string]any{
-			"meeting_id": m.ID,
-			"position":   i + 1,
-			"text":       text,
-		}); err != nil {
-			return Meeting{}, err
+	err := s.inTx(ctx, func(tx *sqlx.Tx) error {
+		now := time.Now().Unix()
+		if m.CreatedAt == 0 {
+			m.CreatedAt = now
 		}
-	}
+		if m.UpdatedAt == 0 {
+			m.UpdatedAt = now
+		}
+		id, err := insertRow(ctx, tx, "meeting", map[string]any{
+			"slug":             m.Slug,
+			"starts_at":        m.StartsAt,
+			"local_date":       m.LocalDate,
+			"local_time":       m.LocalTime,
+			"tz":               m.TZ,
+			"place":            m.Place,
+			"title":            m.Title,
+			"description":      m.Description,
+			"status":           m.Status,
+			"source":           m.Source,
+			"created_at":       m.CreatedAt,
+			"updated_at":       m.UpdatedAt,
+			"origin_update_id": nullInt64(m.OriginUpdateID),
+		})
+		if err != nil {
+			return err
+		}
+		m.ID = id
 
-	poster.MeetingID = m.ID
-	if poster.CreatedAt == 0 {
-		poster.CreatedAt = now
-	}
-	poster.IsCurrent = 1
-	posterID, err := insertRow(ctx, tx, "poster_asset", map[string]any{
-		"meeting_id": m.ID,
-		"source":     poster.Source,
-		"mime_type":  poster.MimeType,
-		"data":       poster.Data,
-		"tg_file_id": poster.TGFileID,
-		"is_current": 1,
-		"created_at": poster.CreatedAt,
+		for i, text := range topics {
+			if _, err := insertRow(ctx, tx, "meeting_topic", map[string]any{
+				"meeting_id": m.ID,
+				"position":   i + 1,
+				"text":       text,
+			}); err != nil {
+				return err
+			}
+		}
+
+		poster.MeetingID = m.ID
+		if poster.CreatedAt == 0 {
+			poster.CreatedAt = now
+		}
+		poster.IsCurrent = 1
+		posterID, err := insertRow(ctx, tx, "poster_asset", map[string]any{
+			"meeting_id": m.ID,
+			"source":     poster.Source,
+			"mime_type":  poster.MimeType,
+			"data":       poster.Data,
+			"tg_file_id": poster.TGFileID,
+			"is_current": 1,
+			"created_at": poster.CreatedAt,
+		})
+		if err != nil {
+			return err
+		}
+		poster.ID = posterID
+
+		audit.EntityType = "meeting"
+		audit.EntityID = m.ID
+		return addAudit(ctx, tx, audit)
 	})
 	if err != nil {
-		return Meeting{}, err
-	}
-	poster.ID = posterID
-
-	audit.EntityType = "meeting"
-	audit.EntityID = m.ID
-	if err := addAudit(ctx, tx, audit); err != nil {
-		return Meeting{}, err
-	}
-	if err := tx.Commit(); err != nil {
 		return Meeting{}, err
 	}
 	return m, nil
@@ -88,26 +83,20 @@ func (s *Store) CreateMeeting(ctx context.Context, m Meeting, topics []string, p
 
 // UpdateMeeting изменяет поля встречи и пишет журнал в той же транзакции.
 func (s *Store) UpdateMeeting(ctx context.Context, id int64, changes map[string]any, audit AuditEntry) error {
-	tx, err := s.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if changes == nil {
-		changes = map[string]any{}
-	}
-	if _, ok := changes["updated_at"]; !ok {
-		changes["updated_at"] = time.Now().Unix()
-	}
-	if err := updateRow(ctx, tx, "meeting", id, changes); err != nil {
-		return err
-	}
-	audit.EntityType = "meeting"
-	audit.EntityID = id
-	if err := addAudit(ctx, tx, audit); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.inTx(ctx, func(tx *sqlx.Tx) error {
+		if changes == nil {
+			changes = map[string]any{}
+		}
+		if _, ok := changes["updated_at"]; !ok {
+			changes["updated_at"] = time.Now().Unix()
+		}
+		if err := updateRow(ctx, tx, "meeting", id, changes); err != nil {
+			return err
+		}
+		audit.EntityType = "meeting"
+		audit.EntityID = id
+		return addAudit(ctx, tx, audit)
+	})
 }
 
 // Meeting возвращает встречу по идентификатору.
@@ -206,35 +195,30 @@ func (s *Store) Topics(ctx context.Context, meetingID int64) ([]MeetingTopic, er
 
 // AddTopic добавляет тему встречи и пишет журнал.
 func (s *Store) AddTopic(ctx context.Context, meetingID int64, text string, audit AuditEntry) (MeetingTopic, error) {
-	tx, err := s.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return MeetingTopic{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var max sql.NullInt64
-	if err := getSelect(ctx, tx, &max, squirrel.Select("MAX(position)").
-		From("meeting_topic").
-		Where(squirrel.Eq{"meeting_id": meetingID})); err != nil {
-		return MeetingTopic{}, err
-	}
-	topic := MeetingTopic{MeetingID: meetingID, Position: max.Int64 + 1, Text: text}
-	id, err := insertRow(ctx, tx, "meeting_topic", map[string]any{
-		"meeting_id": meetingID,
-		"position":   topic.Position,
-		"text":       text,
+	var topic MeetingTopic
+	err := s.inTx(ctx, func(tx *sqlx.Tx) error {
+		var max sql.NullInt64
+		if err := getSelect(ctx, tx, &max, squirrel.Select("MAX(position)").
+			From("meeting_topic").
+			Where(squirrel.Eq{"meeting_id": meetingID})); err != nil {
+			return err
+		}
+		topic = MeetingTopic{MeetingID: meetingID, Position: max.Int64 + 1, Text: text}
+		id, err := insertRow(ctx, tx, "meeting_topic", map[string]any{
+			"meeting_id": meetingID,
+			"position":   topic.Position,
+			"text":       text,
+		})
+		if err != nil {
+			return err
+		}
+		topic.ID = id
+		audit.EntityType = "topic"
+		audit.EntityID = id
+		audit.Details = mergeDetails(audit.Details, map[string]any{"meeting_id": meetingID})
+		return addAudit(ctx, tx, audit)
 	})
 	if err != nil {
-		return MeetingTopic{}, err
-	}
-	topic.ID = id
-	audit.EntityType = "topic"
-	audit.EntityID = id
-	audit.Details = mergeDetails(audit.Details, map[string]any{"meeting_id": meetingID})
-	if err := addAudit(ctx, tx, audit); err != nil {
-		return MeetingTopic{}, err
-	}
-	if err := tx.Commit(); err != nil {
 		return MeetingTopic{}, err
 	}
 	return topic, nil
@@ -242,28 +226,21 @@ func (s *Store) AddTopic(ctx context.Context, meetingID int64, text string, audi
 
 // DeleteTopic помечает тему удалённой и пишет журнал.
 func (s *Store) DeleteTopic(ctx context.Context, topicID int64, audit AuditEntry) error {
-	tx, err := s.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var topic MeetingTopic
-	if err := getSelect(ctx, tx, &topic, squirrel.Select(topicColumns...).
-		From("meeting_topic").
-		Where(squirrel.Eq{"id": topicID})); err != nil {
-		return err
-	}
-	if err := updateRow(ctx, tx, "meeting_topic", topicID, map[string]any{"deleted_at": time.Now().Unix()}); err != nil {
-		return err
-	}
-	audit.EntityType = "topic"
-	audit.EntityID = topicID
-	audit.Details = mergeDetails(audit.Details, map[string]any{"meeting_id": topic.MeetingID})
-	if err := addAudit(ctx, tx, audit); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.inTx(ctx, func(tx *sqlx.Tx) error {
+		var topic MeetingTopic
+		if err := getSelect(ctx, tx, &topic, squirrel.Select(topicColumns...).
+			From("meeting_topic").
+			Where(squirrel.Eq{"id": topicID})); err != nil {
+			return err
+		}
+		if err := updateRow(ctx, tx, "meeting_topic", topicID, map[string]any{"deleted_at": time.Now().Unix()}); err != nil {
+			return err
+		}
+		audit.EntityType = "topic"
+		audit.EntityID = topicID
+		audit.Details = mergeDetails(audit.Details, map[string]any{"meeting_id": topic.MeetingID})
+		return addAudit(ctx, tx, audit)
+	})
 }
 
 // CurrentPoster возвращает текущую афишу встречи.
@@ -302,49 +279,43 @@ func (s *Store) VisiblePoster(ctx context.Context, id int64) (PosterAsset, error
 
 // ReplacePoster сохраняет новую текущую афишу и пишет журнал.
 func (s *Store) ReplacePoster(ctx context.Context, meetingID int64, poster PosterAsset, audit AuditEntry) (PosterAsset, error) {
-	tx, err := s.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return PosterAsset{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var currentID int64
-	err = getSelect(ctx, tx, &currentID, squirrel.Select("id").
-		From("poster_asset").
-		Where(squirrel.Eq{"meeting_id": meetingID, "is_current": 1}))
-	if err != nil && !ErrNoRows(err) {
-		return PosterAsset{}, err
-	}
-	if currentID != 0 {
-		if err := updateRow(ctx, tx, "poster_asset", currentID, map[string]any{"is_current": 0}); err != nil {
-			return PosterAsset{}, err
+	err := s.inTx(ctx, func(tx *sqlx.Tx) error {
+		var currentID int64
+		err := getSelect(ctx, tx, &currentID, squirrel.Select("id").
+			From("poster_asset").
+			Where(squirrel.Eq{"meeting_id": meetingID, "is_current": 1}))
+		if err != nil && !ErrNoRows(err) {
+			return err
 		}
-	}
+		if currentID != 0 {
+			if err := updateRow(ctx, tx, "poster_asset", currentID, map[string]any{"is_current": 0}); err != nil {
+				return err
+			}
+		}
 
-	now := time.Now().Unix()
-	poster.MeetingID = meetingID
-	poster.IsCurrent = 1
-	poster.CreatedAt = now
-	id, err := insertRow(ctx, tx, "poster_asset", map[string]any{
-		"meeting_id": meetingID,
-		"source":     poster.Source,
-		"mime_type":  poster.MimeType,
-		"data":       poster.Data,
-		"tg_file_id": poster.TGFileID,
-		"is_current": 1,
-		"created_at": now,
+		now := time.Now().Unix()
+		poster.MeetingID = meetingID
+		poster.IsCurrent = 1
+		poster.CreatedAt = now
+		id, err := insertRow(ctx, tx, "poster_asset", map[string]any{
+			"meeting_id": meetingID,
+			"source":     poster.Source,
+			"mime_type":  poster.MimeType,
+			"data":       poster.Data,
+			"tg_file_id": poster.TGFileID,
+			"is_current": 1,
+			"created_at": now,
+		})
+		if err != nil {
+			return err
+		}
+		poster.ID = id
+		audit.EntityType = "poster"
+		audit.EntityID = id
+		audit.Details = mergeDetails(audit.Details, map[string]any{"meeting_id": meetingID})
+		return addAudit(ctx, tx, audit)
 	})
 	if err != nil {
-		return PosterAsset{}, err
-	}
-	poster.ID = id
-	audit.EntityType = "poster"
-	audit.EntityID = id
-	audit.Details = mergeDetails(audit.Details, map[string]any{"meeting_id": meetingID})
-	if err := addAudit(ctx, tx, audit); err != nil {
-		return PosterAsset{}, err
-	}
-	if err := tx.Commit(); err != nil {
 		return PosterAsset{}, err
 	}
 	return poster, nil
@@ -361,58 +332,52 @@ func (s *Store) Publication(ctx context.Context, meetingID int64) (ChannelPublic
 
 // SavePublication сохраняет или обновляет публикацию встречи.
 func (s *Store) SavePublication(ctx context.Context, p ChannelPublication, audit AuditEntry) (ChannelPublication, error) {
-	tx, err := s.db.BeginTxx(ctx, nil)
+	err := s.inTx(ctx, func(tx *sqlx.Tx) error {
+		now := time.Now().Unix()
+		if p.PublishedAt == 0 {
+			p.PublishedAt = now
+		}
+		p.UpdatedAt = now
+		p.DeletedAt = sql.NullInt64{}
+
+		var existingID int64
+		err := getSelect(ctx, tx, &existingID, squirrel.Select("id").
+			From("channel_publication").
+			Where(squirrel.Eq{"meeting_id": p.MeetingID}))
+		if err != nil && !ErrNoRows(err) {
+			return err
+		}
+		if existingID != 0 {
+			p.ID = existingID
+			if err := updateRow(ctx, tx, "channel_publication", existingID, publicationChanges(p)); err != nil {
+				return err
+			}
+		} else {
+			id, err := insertRow(ctx, tx, "channel_publication", map[string]any{
+				"meeting_id":          p.MeetingID,
+				"tg_chat_id":          p.TGChatID,
+				"tg_message_id":       p.TGMessageID,
+				"state":               p.State,
+				"template_key":        p.TemplateKey,
+				"template_version_id": p.TemplateVersionID,
+				"caption":             p.Caption,
+				"poster_id":           p.PosterID,
+				"published_at":        p.PublishedAt,
+				"updated_at":          p.UpdatedAt,
+				"deleted_at":          nil,
+			})
+			if err != nil {
+				return err
+			}
+			p.ID = id
+		}
+
+		audit.EntityType = "publication"
+		audit.EntityID = p.ID
+		audit.Details = mergeDetails(audit.Details, map[string]any{"meeting_id": p.MeetingID})
+		return addAudit(ctx, tx, audit)
+	})
 	if err != nil {
-		return ChannelPublication{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	now := time.Now().Unix()
-	if p.PublishedAt == 0 {
-		p.PublishedAt = now
-	}
-	p.UpdatedAt = now
-	p.DeletedAt = sql.NullInt64{}
-
-	var existingID int64
-	err = getSelect(ctx, tx, &existingID, squirrel.Select("id").
-		From("channel_publication").
-		Where(squirrel.Eq{"meeting_id": p.MeetingID}))
-	if err != nil && !ErrNoRows(err) {
-		return ChannelPublication{}, err
-	}
-	if existingID != 0 {
-		p.ID = existingID
-		if err := updateRow(ctx, tx, "channel_publication", existingID, publicationChanges(p)); err != nil {
-			return ChannelPublication{}, err
-		}
-	} else {
-		id, err := insertRow(ctx, tx, "channel_publication", map[string]any{
-			"meeting_id":          p.MeetingID,
-			"tg_chat_id":          p.TGChatID,
-			"tg_message_id":       p.TGMessageID,
-			"state":               p.State,
-			"template_key":        p.TemplateKey,
-			"template_version_id": p.TemplateVersionID,
-			"caption":             p.Caption,
-			"poster_id":           p.PosterID,
-			"published_at":        p.PublishedAt,
-			"updated_at":          p.UpdatedAt,
-			"deleted_at":          nil,
-		})
-		if err != nil {
-			return ChannelPublication{}, err
-		}
-		p.ID = id
-	}
-
-	audit.EntityType = "publication"
-	audit.EntityID = p.ID
-	audit.Details = mergeDetails(audit.Details, map[string]any{"meeting_id": p.MeetingID})
-	if err := addAudit(ctx, tx, audit); err != nil {
-		return ChannelPublication{}, err
-	}
-	if err := tx.Commit(); err != nil {
 		return ChannelPublication{}, err
 	}
 	return p, nil
@@ -420,25 +385,22 @@ func (s *Store) SavePublication(ctx context.Context, p ChannelPublication, audit
 
 // UpdatePublication изменяет поля публикации; пустой audit.Action не пишет журнал.
 func (s *Store) UpdatePublication(ctx context.Context, id int64, changes map[string]any, audit AuditEntry) error {
-	tx, err := s.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, ok := changes["updated_at"]; !ok {
-		changes["updated_at"] = time.Now().Unix()
-	}
-	if err := updateRow(ctx, tx, "channel_publication", id, changes); err != nil {
-		return err
-	}
-	if audit.Action != "" {
-		audit.EntityType = "publication"
-		audit.EntityID = id
-		if err := addAudit(ctx, tx, audit); err != nil {
+	return s.inTx(ctx, func(tx *sqlx.Tx) error {
+		if _, ok := changes["updated_at"]; !ok {
+			changes["updated_at"] = time.Now().Unix()
+		}
+		if err := updateRow(ctx, tx, "channel_publication", id, changes); err != nil {
 			return err
 		}
-	}
-	return tx.Commit()
+		if audit.Action != "" {
+			audit.EntityType = "publication"
+			audit.EntityID = id
+			if err := addAudit(ctx, tx, audit); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func publicationChanges(p ChannelPublication) map[string]any {

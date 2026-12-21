@@ -624,8 +624,7 @@ func TestPendingUpdateFailuresAndStaleUpdatesAreNotReprocessed(t *testing.T) {
 	require.NoError(t, err)
 	_, err = st.AcceptUpdate(ctx, stale.ID, "message", payload)
 	require.NoError(t, err)
-	//nolint:forbidigo // Test moves received_at into the past to check the expiry boundary.
-	_, err = db.ExecContext(ctx, "UPDATE inbound_update SET received_at = ? WHERE update_id = ?", now.Add(-11*time.Minute).Unix(), stale.ID)
+	_, err = db.Exec("UPDATE inbound_update SET received_at = ? WHERE update_id = ?", now.Add(-11*time.Minute).Unix(), stale.ID)
 	require.NoError(t, err)
 
 	require.NoError(t, service.ProcessPending(ctx))

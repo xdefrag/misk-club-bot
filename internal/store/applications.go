@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/Masterminds/squirrel"
+	"github.com/jmoiron/sqlx"
 )
 
 // ErrActiveApplication — у пользователя уже есть заявка на рассмотрении или ожидающая добавления.
@@ -29,70 +30,64 @@ func (e *RepeatTooEarlyError) Error() string {
 // SubmitApplication создаёт заявку и аудит одной транзакцией.
 // Предыдущая заявка пользователя связывается с новой, но не переписывается.
 func (s *Store) SubmitApplication(ctx context.Context, app Application, now int64, audit AuditEntry) (Application, error) {
-	tx, err := s.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return Application{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var activeID int64
-	err = getSelect(ctx, tx, &activeID, squirrel.Select("id").
-		From("application").
-		Where(squirrel.Eq{"user_tg_id": app.UserTGID}).
-		Where(squirrel.Eq{"status": []string{"pending", "approved_waiting"}}).
-		Limit(1))
-	if err != nil && !ErrNoRows(err) {
-		return Application{}, err
-	}
-	if activeID != 0 {
-		return Application{}, ErrActiveApplication
-	}
-
-	var previous sql.NullInt64
-	var last Application
-	err = getSelect(ctx, tx, &last, squirrel.Select(applicationColumns...).
-		From("application").
-		Where(squirrel.Eq{"user_tg_id": app.UserTGID}).
-		OrderBy("submitted_at DESC, id DESC").
-		Limit(1))
-	switch {
-	case err == nil:
-		previous = sql.NullInt64{Int64: last.ID, Valid: true}
-		if last.Status == "rejected" && last.RepeatAfter.Valid && last.RepeatAfter.Int64 > now {
-			return Application{}, &RepeatTooEarlyError{After: last.RepeatAfter.Int64}
+	err := s.inTx(ctx, func(tx *sqlx.Tx) error {
+		var activeID int64
+		err := getSelect(ctx, tx, &activeID, squirrel.Select("id").
+			From("application").
+			Where(squirrel.Eq{"user_tg_id": app.UserTGID}).
+			Where(squirrel.Eq{"status": []string{"pending", "approved_waiting"}}).
+			Limit(1))
+		if err != nil && !ErrNoRows(err) {
+			return err
 		}
-	case ErrNoRows(err):
-	default:
-		return Application{}, err
-	}
+		if activeID != 0 {
+			return ErrActiveApplication
+		}
 
-	app.Status = "pending"
-	app.SubmittedAt = now
-	app.UpdatedAt = now
-	app.PreviousApplicationID = previous
-	app.RepeatAfter = sql.NullInt64{}
-	id, err := insertRow(ctx, tx, "application", map[string]any{
-		"user_tg_id":              app.UserTGID,
-		"message":                 app.Message,
-		"applicant_name":          app.ApplicantName,
-		"applicant_username":      app.ApplicantUsername,
-		"status":                  app.Status,
-		"submitted_at":            app.SubmittedAt,
-		"updated_at":              app.UpdatedAt,
-		"previous_application_id": nullInt64(app.PreviousApplicationID),
-		"repeat_after":            nil,
+		var previous sql.NullInt64
+		var last Application
+		err = getSelect(ctx, tx, &last, squirrel.Select(applicationColumns...).
+			From("application").
+			Where(squirrel.Eq{"user_tg_id": app.UserTGID}).
+			OrderBy("submitted_at DESC, id DESC").
+			Limit(1))
+		switch {
+		case err == nil:
+			previous = sql.NullInt64{Int64: last.ID, Valid: true}
+			if last.Status == "rejected" && last.RepeatAfter.Valid && last.RepeatAfter.Int64 > now {
+				return &RepeatTooEarlyError{After: last.RepeatAfter.Int64}
+			}
+		case ErrNoRows(err):
+		default:
+			return err
+		}
+
+		app.Status = "pending"
+		app.SubmittedAt = now
+		app.UpdatedAt = now
+		app.PreviousApplicationID = previous
+		app.RepeatAfter = sql.NullInt64{}
+		id, err := insertRow(ctx, tx, "application", map[string]any{
+			"user_tg_id":              app.UserTGID,
+			"message":                 app.Message,
+			"applicant_name":          app.ApplicantName,
+			"applicant_username":      app.ApplicantUsername,
+			"status":                  app.Status,
+			"submitted_at":            app.SubmittedAt,
+			"updated_at":              app.UpdatedAt,
+			"previous_application_id": nullInt64(app.PreviousApplicationID),
+			"repeat_after":            nil,
+		})
+		if err != nil {
+			return err
+		}
+		app.ID = id
+
+		audit.EntityType = "application"
+		audit.EntityID = id
+		return addAudit(ctx, tx, audit)
 	})
 	if err != nil {
-		return Application{}, err
-	}
-	app.ID = id
-
-	audit.EntityType = "application"
-	audit.EntityID = id
-	if err := addAudit(ctx, tx, audit); err != nil {
-		return Application{}, err
-	}
-	if err := tx.Commit(); err != nil {
 		return Application{}, err
 	}
 	return app, nil
@@ -163,81 +158,68 @@ func (s *Store) CountApplications(ctx context.Context, statuses []string) (int64
 // DecideApplication атомарно сохраняет решение, статус заявки и аудит.
 // Решение принимается только для заявки в статусе pending.
 func (s *Store) DecideApplication(ctx context.Context, id int64, decision, reason string, repeatAfter, now int64, audit AuditEntry) (Application, error) {
-	tx, err := s.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return Application{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
 	var app Application
-	if err := getSelect(ctx, tx, &app, squirrel.Select(applicationColumns...).
-		From("application").
-		Where(squirrel.Eq{"id": id})); err != nil {
-		return Application{}, err
-	}
-	if app.Status != "pending" {
-		return Application{}, ErrApplicationNotPending
-	}
+	err := s.inTx(ctx, func(tx *sqlx.Tx) error {
+		if err := getSelect(ctx, tx, &app, squirrel.Select(applicationColumns...).
+			From("application").
+			Where(squirrel.Eq{"id": id})); err != nil {
+			return err
+		}
+		if app.Status != "pending" {
+			return ErrApplicationNotPending
+		}
 
-	status := "approved_waiting"
-	var repeat any
-	if decision == "rejected" {
-		status = "rejected"
-		repeat = repeatAfter
-	}
-	query, args, err := squirrel.Update("application").
-		SetMap(map[string]any{
-			"status":       status,
-			"updated_at":   now,
-			"repeat_after": repeat,
-		}).
-		Where(squirrel.Eq{"id": id, "status": "pending"}).
-		PlaceholderFormat(squirrel.Question).
-		ToSql()
+		status := "approved_waiting"
+		var repeat any
+		if decision == "rejected" {
+			status = "rejected"
+			repeat = repeatAfter
+		}
+		res, err := execSQL(ctx, tx, squirrel.Update("application").
+			SetMap(map[string]any{
+				"status":       status,
+				"updated_at":   now,
+				"repeat_after": repeat,
+			}).
+			Where(squirrel.Eq{"id": id, "status": "pending"}))
+		if err != nil {
+			return err
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			return ErrApplicationNotPending
+		}
+
+		app.Status = status
+		app.UpdatedAt = now
+		app.RepeatAfter = sql.NullInt64{}
+		if decision == "rejected" {
+			app.RepeatAfter = sql.NullInt64{Int64: repeatAfter, Valid: true}
+		}
+
+		var storedReason any
+		if decision == "rejected" {
+			storedReason = reason
+		}
+		if _, err := insertRow(ctx, tx, "application_decision", map[string]any{
+			"application_id": id,
+			"decision":       decision,
+			"admin_tg_id":    audit.ActorTGID,
+			"admin_name":     audit.ActorName,
+			"decided_at":     now,
+			"reason":         storedReason,
+		}); err != nil {
+			return err
+		}
+
+		audit.EntityType = "application"
+		audit.EntityID = id
+		return addAudit(ctx, tx, audit)
+	})
 	if err != nil {
-		return Application{}, err
-	}
-	//nolint:forbidigo // The update needs a guard on the current status together with squirrel-generated assignments.
-	res, err := tx.ExecContext(ctx, query, args...)
-	if err != nil {
-		return Application{}, err
-	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return Application{}, err
-	}
-	if affected == 0 {
-		return Application{}, ErrApplicationNotPending
-	}
-
-	app.Status = status
-	app.UpdatedAt = now
-	app.RepeatAfter = sql.NullInt64{}
-	if decision == "rejected" {
-		app.RepeatAfter = sql.NullInt64{Int64: repeatAfter, Valid: true}
-	}
-
-	var storedReason any
-	if decision == "rejected" {
-		storedReason = reason
-	}
-	if _, err := insertRow(ctx, tx, "application_decision", map[string]any{
-		"application_id": id,
-		"decision":       decision,
-		"admin_tg_id":    audit.ActorTGID,
-		"admin_name":     audit.ActorName,
-		"decided_at":     now,
-		"reason":         storedReason,
-	}); err != nil {
-		return Application{}, err
-	}
-
-	audit.EntityType = "application"
-	audit.EntityID = id
-	if err := addAudit(ctx, tx, audit); err != nil {
-		return Application{}, err
-	}
-	if err := tx.Commit(); err != nil {
 		return Application{}, err
 	}
 	return app, nil
@@ -246,58 +228,54 @@ func (s *Store) DecideApplication(ctx context.Context, id int64, decision, reaso
 // CloseActiveApplicationMembership сохраняет наблюдение членства и закрывает
 // активную заявку пользователя в одной транзакции.
 func (s *Store) CloseActiveApplicationMembership(ctx context.Context, userID int64, obs MembershipObservation, now int64, audit AuditEntry) (bool, error) {
-	tx, err := s.db.BeginTxx(ctx, nil)
+	closed := false
+	err := s.inTx(ctx, func(tx *sqlx.Tx) error {
+		if obs.ObservedAt == 0 {
+			obs.ObservedAt = now
+		}
+		if _, err := insertRow(ctx, tx, "membership_observation", map[string]any{
+			"user_id":     obs.UserID,
+			"resource":    obs.Resource,
+			"state":       obs.State,
+			"source":      obs.Source,
+			"observed_at": obs.ObservedAt,
+		}); err != nil {
+			return err
+		}
+
+		var app Application
+		err := getSelect(ctx, tx, &app, squirrel.Select(applicationColumns...).
+			From("application").
+			Where(squirrel.Eq{"user_tg_id": userID}).
+			Where(squirrel.Eq{"status": []string{"pending", "approved_waiting"}}).
+			Limit(1))
+		switch {
+		case err == nil:
+		case ErrNoRows(err):
+			return nil
+		default:
+			return err
+		}
+
+		if err := updateRow(ctx, tx, "application", app.ID, map[string]any{
+			"status":     "closed",
+			"updated_at": now,
+		}); err != nil {
+			return err
+		}
+		audit.EntityType = "application"
+		audit.EntityID = app.ID
+		audit.Details = mergeDetails(audit.Details, map[string]any{"resource": obs.Resource})
+		if err := addAudit(ctx, tx, audit); err != nil {
+			return err
+		}
+		closed = true
+		return nil
+	})
 	if err != nil {
 		return false, err
 	}
-	defer func() { _ = tx.Rollback() }()
-
-	if obs.ObservedAt == 0 {
-		obs.ObservedAt = now
-	}
-	if _, err := insertRow(ctx, tx, "membership_observation", map[string]any{
-		"user_id":     obs.UserID,
-		"resource":    obs.Resource,
-		"state":       obs.State,
-		"source":      obs.Source,
-		"observed_at": obs.ObservedAt,
-	}); err != nil {
-		return false, err
-	}
-
-	var app Application
-	err = getSelect(ctx, tx, &app, squirrel.Select(applicationColumns...).
-		From("application").
-		Where(squirrel.Eq{"user_tg_id": userID}).
-		Where(squirrel.Eq{"status": []string{"pending", "approved_waiting"}}).
-		Limit(1))
-	switch {
-	case err == nil:
-	case ErrNoRows(err):
-		if err := tx.Commit(); err != nil {
-			return false, err
-		}
-		return false, nil
-	default:
-		return false, err
-	}
-
-	if err := updateRow(ctx, tx, "application", app.ID, map[string]any{
-		"status":     "closed",
-		"updated_at": now,
-	}); err != nil {
-		return false, err
-	}
-	audit.EntityType = "application"
-	audit.EntityID = app.ID
-	audit.Details = mergeDetails(audit.Details, map[string]any{"resource": obs.Resource})
-	if err := addAudit(ctx, tx, audit); err != nil {
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	return true, nil
+	return closed, nil
 }
 
 // RecordAudit сохраняет запись журнала действий.
