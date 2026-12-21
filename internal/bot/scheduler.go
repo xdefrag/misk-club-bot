@@ -21,11 +21,7 @@ const (
 // RunScheduler запускает фоновую обработку отложенных действий и переживает
 // перезапуск: прерванные отправки не повторяются автоматически.
 func (s *Service) RunScheduler(ctx context.Context) {
-	s.recoverStoppedRoundClosures(ctx)
-	s.reconcileRSVPRounds(ctx)
-	s.ensureUpcomingRounds(ctx)
-	s.recoverInterruptedActions(ctx)
-	s.RunDueActions(ctx)
+	s.RunSchedulerOnce(ctx)
 
 	ticker := time.NewTicker(schedulerInterval)
 	defer ticker.Stop()
@@ -39,6 +35,17 @@ func (s *Service) RunScheduler(ctx context.Context) {
 			s.RunDueActions(ctx)
 		}
 	}
+}
+
+// RunSchedulerOnce выполняет один полный проход планировщика: восстановление
+// прерванных действий, сверку раундов, создание расписаний и запуск
+// просроченных действий.
+func (s *Service) RunSchedulerOnce(ctx context.Context) {
+	s.recoverStoppedRoundClosures(ctx)
+	s.reconcileRSVPRounds(ctx)
+	s.ensureUpcomingRounds(ctx)
+	s.recoverInterruptedActions(ctx)
+	s.RunDueActions(ctx)
 }
 
 // recoverStoppedRoundClosures восстанавливает действия закрытия остановленных

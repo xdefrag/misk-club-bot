@@ -625,15 +625,8 @@ func TestLaunchSurveyRequiresTopicsAndAdmin(t *testing.T) {
 
 func runSchedulerUntil(t *testing.T, service *botpkg.Service, check func() bool) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		service.RunScheduler(ctx)
-	}()
-	require.Eventually(t, check, 2*time.Second, 10*time.Millisecond)
-	cancel()
-	<-done
+	service.RunSchedulerOnce(context.Background())
+	require.True(t, check())
 }
 
 func TestSchedulerBackfillsRoundForExistingMeetingOnce(t *testing.T) {
@@ -646,18 +639,7 @@ func TestSchedulerBackfillsRoundForExistingMeetingOnce(t *testing.T) {
 	_, err := st.LatestRSVPRound(ctx, meeting.ID)
 	assert.True(t, store.ErrNoRows(err))
 
-	runCtx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		service.RunScheduler(runCtx)
-	}()
-	require.Eventually(t, func() bool {
-		_, err := st.LatestRSVPRound(ctx, meeting.ID)
-		return err == nil
-	}, time.Second, 10*time.Millisecond)
-	cancel()
-	<-done
+	service.RunSchedulerOnce(ctx)
 
 	round, err := st.LatestRSVPRound(ctx, meeting.ID)
 	require.NoError(t, err)
