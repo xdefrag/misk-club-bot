@@ -33,22 +33,17 @@ func (s *Service) render(ctx context.Context, key string, vars map[string]any) (
 }
 
 func (s *Service) button(ctx context.Context, key string) (string, bool) {
-	s.buttonMu.Lock()
 	if entry, ok := s.buttons[key]; ok && s.now().Before(entry.expires) {
-		s.buttonMu.Unlock()
 		return entry.text, true
 	}
-	s.buttonMu.Unlock()
 	out, ok := s.render(ctx, key, nil)
 	if !ok {
 		return "", false
 	}
-	s.buttonMu.Lock()
 	if len(s.buttons) >= buttonCacheMaxEntries {
 		clear(s.buttons)
 	}
 	s.buttons[key] = buttonCacheEntry{text: out.Text, expires: s.now().Add(buttonCacheTTL)}
-	s.buttonMu.Unlock()
 	return out.Text, true
 }
 

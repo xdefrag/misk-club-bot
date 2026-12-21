@@ -84,8 +84,6 @@ func (s *Service) failBackground(ctx context.Context, operation string, err erro
 // pruneHistory удаляет устаревшие обновления и записи журнала ошибок
 // не чаще раза в сутки; первый вызов при старте выполняется сразу.
 func (s *Service) pruneHistory(ctx context.Context) {
-	s.pruneMu.Lock()
-	defer s.pruneMu.Unlock()
 	now := s.now()
 	if !s.lastPrune.IsZero() && now.Sub(s.lastPrune) < pruneInterval {
 		return
