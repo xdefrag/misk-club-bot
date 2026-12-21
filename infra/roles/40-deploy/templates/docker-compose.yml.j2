@@ -11,6 +11,7 @@ services:
     volumes:
       - staging-data:/data
     mem_limit: {{ misk_staging_mem_limit }}
+    stop_grace_period: 75s
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -34,6 +35,7 @@ services:
     volumes:
       - prod-data:/data
     mem_limit: {{ misk_prod_mem_limit }}
+    stop_grace_period: 75s
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true

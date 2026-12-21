@@ -234,6 +234,58 @@ func errorOperations(entries []store.ErrorEntry) map[string]bool {
 	return operations
 }
 
+func TestSchedulerLeavesUnstartedActionsScheduledOnCanceledContext(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(40*time.Hour))
+	round, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+	now = now.Add(5 * time.Hour)
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	service.RunDueActions(canceled)
+
+	assert.Zero(t, fake.pollCalls, "отменённый контекст не запускает действие")
+	stored, err := st.RSVPRound(ctx, round.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "scheduled", stored.State)
+	assert.Empty(t, stored.PollID)
+	due, err := st.DueScheduledActions(ctx, now.Unix(), 10)
+	require.NoError(t, err)
+	require.Len(t, due, 1)
+	assert.Equal(t, "scheduled", due[0].State)
+}
+
+func TestSchedulerCompletesActionCanceledWhileRunning(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+
+	meeting := createMeetingAt(t, st, fake, service, now.Add(40*time.Hour))
+	round, err := st.LatestRSVPRound(ctx, meeting.ID)
+	require.NoError(t, err)
+	now = now.Add(5 * time.Hour)
+
+	running, cancel := context.WithCancel(ctx)
+	fake.pollHook = cancel
+	service.RunDueActions(running)
+
+	require.Equal(t, 1, fake.pollCalls)
+	stored, err := st.RSVPRound(ctx, round.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "open", stored.State)
+	assert.NotEmpty(t, stored.PollID)
+	assert.NotZero(t, stored.MessageID)
+	due, err := st.DueScheduledActions(ctx, now.Unix()+24*60*60, 10)
+	require.NoError(t, err)
+	assert.Empty(t, due, "результат действия записан после отмены контекста")
+}
+
 func TestClosePollErrorKeepsRoundOpenAndRetries(t *testing.T) {
 	st, fake, service := newService(t)
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())

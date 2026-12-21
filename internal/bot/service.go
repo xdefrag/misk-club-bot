@@ -199,6 +199,10 @@ func updateIDFromContext(ctx context.Context) (int64, bool) {
 }
 
 func (s *Service) processStored(ctx context.Context, u *models.Update) {
+	// Обработка одного обновления, уже сохранённого в базе, должна завершиться
+	// и записать состояние даже при остановке процесса.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backgroundActionTimeout)
+	defer cancel()
 	s.telegramGate.Lock()
 	defer s.telegramGate.Unlock()
 	err := s.processSafely(ctx, u)

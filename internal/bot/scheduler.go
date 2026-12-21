@@ -16,6 +16,9 @@ const (
 	schedulerInterval = 30 * time.Second
 	// schedulerBatch — максимум действий за один тик.
 	schedulerBatch = 50
+	// backgroundActionTimeout — сколько времени даётся уже взятой работе
+	// после отмены контекста остановки, чтобы она завершилась и записала результат.
+	backgroundActionTimeout = 60 * time.Second
 )
 
 // RunScheduler запускает фоновую обработку отложенных действий и переживает
@@ -159,6 +162,10 @@ func (s *Service) RunDueActions(ctx context.Context) {
 		return
 	}
 	for _, action := range actions {
+		if ctx.Err() != nil {
+			// Остановка процесса: не начатые действия остаются scheduled.
+			return
+		}
 		s.telegramGate.Lock()
 		runErr := s.runScheduledAction(ctx, action)
 		s.telegramGate.Unlock()
@@ -177,13 +184,18 @@ func (s *Service) runScheduledAction(ctx context.Context, action store.Scheduled
 	if !claimed {
 		return nil
 	}
+	// Действие уже взято в работу: отмена контекста остановки не должна
+	// обрывать отправку или запись результата. Собственный таймаут ограничивает
+	// время завершения.
+	actionCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backgroundActionTimeout)
+	defer cancel()
 	switch action.Kind {
 	case "rsvp_publish":
-		return s.runPublishAction(ctx, action, now)
+		return s.runPublishAction(actionCtx, action, now)
 	case "rsvp_close":
-		return s.runCloseAction(ctx, action, now)
+		return s.runCloseAction(actionCtx, action, now)
 	default:
-		return s.store.FinishScheduledAction(ctx, action.ID, "cancelled", 0, now)
+		return s.store.FinishScheduledAction(actionCtx, action.ID, "cancelled", 0, now)
 	}
 }
 
