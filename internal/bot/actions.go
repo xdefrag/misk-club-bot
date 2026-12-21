@@ -83,9 +83,10 @@ func (s *Service) createMeeting(ctx context.Context, user models.User, raw strin
 		details["origin_update_id"] = originUpdateID
 	}
 	created, err := s.store.CreateMeeting(ctx, m, nil, store.PosterAsset{
-		Source:   "placeholder",
-		MimeType: "image/png",
-		Data:     image,
+		Source:    "placeholder",
+		MimeType:  "image/png",
+		Data:      image,
+		RenderKey: poster.PlaceholderKey(m.LocalDate, m.LocalTime),
 	}, auditEntry(who, "meeting.created", "meeting", 0, details))
 	if err != nil {
 		if hasOrigin {
@@ -98,9 +99,9 @@ func (s *Service) createMeeting(ctx context.Context, user models.User, raw strin
 	}
 	logx.From(ctx).Info("meeting.created", "meeting_id", created.ID, "slug", created.Slug, "admin_id", who.ID)
 
-	posterAsset, err := s.store.TelegramPoster(ctx, created.ID)
+	posterAsset, err := s.ensureTelegramPoster(ctx, created)
 	if err != nil {
-		return fmt.Errorf("load current poster: %w", err)
+		return fmt.Errorf("load telegram poster: %w", err)
 	}
 
 	s.publishNew(ctx, created, posterAsset, caption, who, "announcement.published")
@@ -143,8 +144,15 @@ func (s *Service) publishNew(ctx context.Context, m store.Meeting, p store.Poste
 		s.sendCommonErrorCause(ctx, who.ID, err)
 		return false
 	}
+	s.pruneAutoPosters(ctx, m.ID)
 	logx.From(ctx).Info(auditAction, "meeting_id", m.ID, "message_id", sent.ID)
 	return true
+}
+
+func (s *Service) pruneAutoPosters(ctx context.Context, meetingID int64) {
+	if _, err := s.store.PruneAutoPosters(ctx, meetingID); err != nil {
+		s.failDB(ctx, "prune_auto_posters", err)
+	}
 }
 
 // sendPhoto отправляет афишу, а если сохранённый Telegram file_id не подходит
@@ -467,6 +475,7 @@ func (s *Service) cancelMeeting(ctx context.Context, user models.User, meetingID
 		}, store.AuditEntry{}); err != nil {
 			return fmt.Errorf("update publication: %w", err)
 		}
+		s.pruneAutoPosters(ctx, meetingID)
 	}
 
 	s.sendKey(ctx, user.ID, "bot.meeting.cancelled", nil, telegram.Markup{})
@@ -499,6 +508,7 @@ func (s *Service) deleteAnnouncement(ctx context.Context, user models.User, meet
 	}, auditEntry(who, "announcement.deleted", "publication", publication.ID, map[string]any{"meeting_id": meetingID})); err != nil {
 		return fmt.Errorf("mark publication deleted: %w", err)
 	}
+	s.pruneAutoPosters(ctx, meetingID)
 	logx.From(ctx).Info("announcement.deleted", "meeting_id", meetingID)
 	s.sendKey(ctx, user.ID, "bot.meeting.announcement_deleted", nil, telegram.Markup{})
 	s.finishAction(ctx, user.ID, meetingID)
@@ -523,9 +533,9 @@ func (s *Service) publishAnnouncement(ctx context.Context, user models.User, mee
 	if err != nil {
 		return fmt.Errorf("load topics: %w", err)
 	}
-	asset, err := s.store.TelegramPoster(ctx, meetingID)
+	asset, err := s.ensureTelegramPoster(ctx, m)
 	if err != nil {
-		return fmt.Errorf("load current poster: %w", err)
+		return fmt.Errorf("load telegram poster: %w", err)
 	}
 	caption, err := s.renderAnnouncement(ctx, m, topicTexts(topics), m.Place)
 	if err != nil {
@@ -576,14 +586,14 @@ func (s *Service) syncPublication(ctx context.Context, m store.Meeting, who acto
 	if publication.State != "active" {
 		return
 	}
+	asset, err := s.ensureTelegramPoster(ctx, m)
+	if err != nil {
+		s.failDB(ctx, "ensure_telegram_poster", err)
+		return
+	}
 	topics, err := s.store.Topics(ctx, m.ID)
 	if err != nil {
 		s.failDB(ctx, "topics", err)
-		return
-	}
-	asset, err := s.store.TelegramPoster(ctx, m.ID)
-	if err != nil {
-		s.failDB(ctx, "current_poster", err)
 		return
 	}
 	caption, err := s.renderAnnouncement(ctx, m, topicTexts(topics), m.Place)
@@ -640,6 +650,7 @@ func (s *Service) syncPublication(ctx context.Context, m store.Meeting, who acto
 		s.failDB(ctx, "update_publication", err)
 		return
 	}
+	s.pruneAutoPosters(ctx, m.ID)
 	logx.From(ctx).Info("announcement.updated", "meeting_id", m.ID, "message_id", publication.TGMessageID)
 }
 

@@ -69,34 +69,36 @@ type sentURLMessage struct {
 }
 
 type fakeTelegram struct {
-	admins     map[int64][]int64
-	adminErr   error
-	adminHook  func(int64)
-	members    map[int64]map[int64]telegram.MemberState
-	memberErr  error
-	sendErr    map[int64]error
-	texts      []sentText
-	photos     []sentPhoto
-	captions   []captionEdit
-	medias     []mediaEdit
-	deleted    []deletedMessage
-	answered   int
-	nextID     int64
-	nextUpdate int64
-	captionErr error
-	mediaErr   error
-	deleteErr  error
-	photoErr   func(telegram.Photo) error
-	polls      []sentPoll
-	pollCalls  int
-	pollHook   func()
-	pollErr    error
-	stopped    []deletedMessage
-	stopErr    error
-	pinned     []deletedMessage
-	pinErr     error
-	urlTexts   []sentURLMessage
-	urlErr     error
+	admins       map[int64][]int64
+	adminErr     error
+	adminHook    func(int64)
+	members      map[int64]map[int64]telegram.MemberState
+	memberErr    error
+	sendErr      map[int64]error
+	texts        []sentText
+	photos       []sentPhoto
+	captions     []captionEdit
+	medias       []mediaEdit
+	deleted      []deletedMessage
+	answered     int
+	nextID       int64
+	nextUpdate   int64
+	captionErr   error
+	mediaErr     error
+	deleteErr    error
+	photoErr     func(telegram.Photo) error
+	polls        []sentPoll
+	pollCalls    int
+	pollHook     func()
+	pollErr      error
+	stopped      []deletedMessage
+	stopErr      error
+	pinned       []deletedMessage
+	pinErr       error
+	urlTexts     []sentURLMessage
+	urlErr       error
+	downloadData []byte
+	downloadErr  error
 }
 
 func (f *fakeTelegram) SendMessage(_ context.Context, chatID int64, text string, markup telegram.Markup) (telegram.SentMessage, error) {
@@ -173,6 +175,12 @@ func (f *fakeTelegram) GetChatMember(_ context.Context, chatID, userID int64) (t
 }
 
 func (f *fakeTelegram) DownloadFile(_ context.Context, _ string) ([]byte, error) {
+	if f.downloadErr != nil {
+		return nil, f.downloadErr
+	}
+	if f.downloadData != nil {
+		return f.downloadData, nil
+	}
 	return []byte("jpegdata"), nil
 }
 
@@ -297,6 +305,24 @@ func (f *fakeTelegram) photoUpdate(userID int64) *models.Update {
 			Photo: []models.PhotoSize{
 				{FileID: "small", Width: 10, Height: 10},
 				{FileID: "big", Width: 100, Height: 100},
+			},
+		},
+	}
+}
+
+func (f *fakeTelegram) documentUpdate(userID int64, mimeType string, size int64) *models.Update {
+	f.nextUpdate++
+	return &models.Update{
+		ID: f.nextUpdate,
+		Message: &models.Message{
+			ID:   int(f.nextUpdate),
+			From: &models.User{ID: userID, FirstName: "Админ"},
+			Chat: models.Chat{ID: userID, Type: models.ChatTypePrivate},
+			Document: &models.Document{
+				FileID:   "doc-1",
+				FileName: "illustration.png",
+				MimeType: mimeType,
+				FileSize: size,
 			},
 		},
 	}
@@ -481,8 +507,8 @@ func TestEditMeetingUpdatesPublicationOnce(t *testing.T) {
 	fake.callback(service, 100, fmt.Sprintf("mtg:dt:%d", m.ID))
 	fake.send(service, 100, time.Now().In(texts.Location()).AddDate(0, 0, 2).Format("02.01.2006"))
 
-	require.Len(t, fake.captions, 1)
-	assert.Contains(t, fake.captions[0].caption, "Цена: 500rsd")
+	// Дата и время изменились — заглушка пересобралась и заменила медиа.
+	require.Len(t, fake.medias, 1)
 	updated, err := st.Meeting(ctx, m.ID)
 	require.NoError(t, err)
 	assert.Equal(t, m.Slug, updated.Slug)
@@ -495,7 +521,7 @@ func TestEditMeetingUpdatesPublicationOnce(t *testing.T) {
 	after, err := st.Meeting(ctx, m.ID)
 	require.NoError(t, err)
 	assert.Equal(t, before, after.Place)
-	assert.Len(t, fake.captions, 1)
+	assert.Empty(t, fake.captions)
 
 	fake.callback(service, 100, fmt.Sprintf("mtg:topic:%d", m.ID))
 	fake.send(service, 100, "Новая тема")
@@ -503,21 +529,21 @@ func TestEditMeetingUpdatesPublicationOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, topics, 1)
 	assert.Equal(t, "Новая тема", topics[0].Text)
-	assert.Len(t, fake.captions, 2)
+	assert.Len(t, fake.captions, 1)
 
 	fake.callback(service, 100, fmt.Sprintf("mtg:deltopics:%d", m.ID))
 	fake.callback(service, 100, fmt.Sprintf("mtg:dtopic:%d:%d", m.ID, topics[0].ID))
 	topics, err = st.Topics(ctx, m.ID)
 	require.NoError(t, err)
 	assert.Empty(t, topics)
-	assert.Len(t, fake.captions, 3)
+	assert.Len(t, fake.captions, 2)
 
 	oldPoster, err := st.TelegramPoster(ctx, m.ID)
 	require.NoError(t, err)
 	fake.callback(service, 100, fmt.Sprintf("mtg:tgposter:%d", m.ID))
 	service.HandleUpdate(ctx, fake.photoUpdate(100))
-	require.Len(t, fake.medias, 1)
-	assert.Equal(t, "big", fake.medias[0].photo.FileID)
+	require.Len(t, fake.medias, 2)
+	assert.Equal(t, "big", fake.medias[1].photo.FileID)
 	newPoster, err := st.TelegramPoster(ctx, m.ID)
 	require.NoError(t, err)
 	assert.NotEqual(t, oldPoster.ID, newPoster.ID)

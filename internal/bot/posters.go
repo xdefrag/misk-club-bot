@@ -128,6 +128,20 @@ func (s *Service) uploadPoster(ctx context.Context, user models.User, meetingID 
 		s.sendKey(ctx, user.ID, "bot.meeting.poster_recompressed", nil, telegram.Markup{})
 	}
 
+	ensured, err := s.ensureTelegramPoster(ctx, m)
+	if err != nil {
+		s.failDB(ctx, "ensure_telegram_poster", err)
+		s.sendCommonErrorCause(ctx, user.ID, err)
+		return nil
+	}
+	if role == store.PosterRoleSite && isAssembledPoster(ensured) {
+		if _, err := s.tg.SendPhoto(ctx, user.ID, telegram.Photo{
+			Data:     ensured.Data,
+			Filename: filenameFor(ensured),
+		}, ""); err != nil {
+			s.failTelegram(ctx, "send_poster_preview", err)
+		}
+	}
 	s.syncPublication(ctx, m, who, "")
 	s.finishAction(ctx, user.ID, meetingID)
 	return nil
@@ -140,42 +154,102 @@ func (s *Service) posterForRole(ctx context.Context, meetingID int64, role strin
 	return s.store.TelegramPoster(ctx, meetingID)
 }
 
+func isAutoPoster(p store.PosterAsset) bool {
+	return p.Source == "placeholder" || p.RenderKey != ""
+}
+
+func isAssembledPoster(p store.PosterAsset) bool {
+	return p.Role == store.PosterRoleTelegram && p.Source == "uploaded" && p.RenderKey != ""
+}
+
+func telegramPosterMeta(m store.Meeting) poster.Meta {
+	start := meetingStart(m)
+	weekdays := [...]string{"ВС", "ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ"}
+	return poster.Meta{
+		Title:   m.Title,
+		Weekday: weekdays[int(start.Weekday())],
+		Date:    start.Format("02.01"),
+		Time:    start.Format("15:04"),
+		Place:   m.Place,
+	}
+}
+
 // ensureTelegramPoster подбирает афишу для Telegram по текущим ролям.
 func (s *Service) ensureTelegramPoster(ctx context.Context, m store.Meeting) (store.PosterAsset, error) {
 	current, err := s.store.TelegramPoster(ctx, m.ID)
-	if err == nil && current.Role == store.PosterRoleTelegram && current.Source == "uploaded" && current.RenderKey == "" {
-		return current, nil
-	}
 	if err != nil && !store.ErrNoRows(err) {
 		return store.PosterAsset{}, err
+	}
+	hasCurrent := err == nil
+
+	// Ручная афиша для Telegram главнее собранной.
+	if hasCurrent && current.Role == store.PosterRoleTelegram && current.Source == "uploaded" && current.RenderKey == "" {
+		return current, nil
 	}
 
 	site, siteErr := s.store.SitePoster(ctx, m.ID)
 	if siteErr != nil && !store.ErrNoRows(siteErr) {
 		return store.PosterAsset{}, siteErr
 	}
-	if siteErr == nil && site.Role == store.PosterRoleBoth {
-		if err == nil && current.Role == store.PosterRoleTelegram && (current.Source == "placeholder" || current.RenderKey != "") {
-			if err := s.store.RemoveCurrentPoster(ctx, m.ID, store.PosterRoleTelegram, store.AuditEntry{}); err != nil {
-				return store.PosterAsset{}, err
+	if siteErr == nil && site.Role == store.PosterRoleSite && strings.TrimSpace(m.Title) != "" {
+		meta := telegramPosterMeta(m)
+		key := poster.RenderKey(site.ID, meta, poster.TelegramPosterVersion)
+		if hasCurrent && current.Role == store.PosterRoleTelegram && current.Source == "uploaded" && current.RenderKey == key {
+			return current, nil
+		}
+		illustration, _, decodeErr := image.Decode(bytes.NewReader(site.Data))
+		if decodeErr != nil {
+			return store.PosterAsset{}, fmt.Errorf("decode illustration: %w", decodeErr)
+		}
+		data, renderErr := poster.RenderTelegram(illustration, meta)
+		if renderErr != nil {
+			return store.PosterAsset{}, renderErr
+		}
+		asset, replaceErr := s.store.ReplacePoster(ctx, m.ID, store.PosterAsset{
+			Role:      store.PosterRoleTelegram,
+			Source:    "uploaded",
+			MimeType:  "image/png",
+			Data:      data,
+			Width:     1080,
+			Height:    1350,
+			RenderKey: key,
+		}, store.AuditEntry{})
+		if replaceErr != nil {
+			return store.PosterAsset{}, replaceErr
+		}
+		return asset, nil
+	}
+
+	if _, bothErr := s.store.BothPoster(ctx, m.ID); bothErr == nil {
+		if hasCurrent && current.Role == store.PosterRoleTelegram && isAutoPoster(current) {
+			if removeErr := s.store.RemoveCurrentPoster(ctx, m.ID, store.PosterRoleTelegram, store.AuditEntry{}); removeErr != nil {
+				return store.PosterAsset{}, removeErr
 			}
 		}
 		return s.store.TelegramPoster(ctx, m.ID)
+	} else if !store.ErrNoRows(bothErr) {
+		return store.PosterAsset{}, bothErr
 	}
 
-	// Временная ветка до появления сборщика афиши: заглушка.
-	imageData, err := poster.Generate(meetingStart(m))
-	if err != nil {
-		return store.PosterAsset{}, err
+	key := poster.PlaceholderKey(m.LocalDate, m.LocalTime)
+	if hasCurrent && current.Role == store.PosterRoleTelegram && current.Source == "placeholder" && current.RenderKey == key {
+		return current, nil
 	}
-	asset, err := s.store.ReplacePoster(ctx, m.ID, store.PosterAsset{
-		Role:     store.PosterRoleTelegram,
-		Source:   "placeholder",
-		MimeType: "image/png",
-		Data:     imageData,
+	imageData, genErr := poster.Generate(meetingStart(m))
+	if genErr != nil {
+		return store.PosterAsset{}, genErr
+	}
+	asset, replaceErr := s.store.ReplacePoster(ctx, m.ID, store.PosterAsset{
+		Role:      store.PosterRoleTelegram,
+		Source:    "placeholder",
+		MimeType:  "image/png",
+		Data:      imageData,
+		Width:     1080,
+		Height:    1080,
+		RenderKey: key,
 	}, store.AuditEntry{})
-	if err != nil {
-		return store.PosterAsset{}, err
+	if replaceErr != nil {
+		return store.PosterAsset{}, replaceErr
 	}
 	return asset, nil
 }

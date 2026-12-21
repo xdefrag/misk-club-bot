@@ -241,6 +241,19 @@ func (s *Store) DeleteTopic(ctx context.Context, topicID int64, audit AuditEntry
 	})
 }
 
+// BothPoster возвращает текущую общую афишу старого формата (роль both).
+func (s *Store) BothPoster(ctx context.Context, meetingID int64) (PosterAsset, error) {
+	var p PosterAsset
+	err := getSelect(ctx, s.db, &p, squirrel.Select(posterColumns...).
+		From("poster_asset").
+		Where(squirrel.Eq{"meeting_id": meetingID, "role": PosterRoleBoth, "is_current": 1}))
+	if err != nil {
+		return PosterAsset{}, err
+	}
+	fillPosterSize(&p)
+	return p, nil
+}
+
 // SitePoster возвращает текущую афишу для сайта: роль site, иначе both.
 func (s *Store) SitePoster(ctx context.Context, meetingID int64) (PosterAsset, error) {
 	return s.posterByRole(ctx, meetingID, PosterRoleSite)
