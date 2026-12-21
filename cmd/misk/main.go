@@ -103,6 +103,7 @@ func runServe(ctx context.Context, _ *cli.Command) error {
 	}
 
 	botService := bot.New(st, textsService, tg, cfg.ClubChatID, cfg.ClubChannelID)
+	botService.SetEnvironment(cfg.Env)
 	botService.Install(tg)
 
 	botUsername, err := tg.GetMe(ctx)

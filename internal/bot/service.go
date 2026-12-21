@@ -44,6 +44,7 @@ type Service struct {
 	tg            Telegram
 	clubChatID    int64
 	clubChannelID int64
+	env           string
 	admins        *adminCache
 	now           func() time.Time
 	botUsername   string
@@ -66,6 +67,12 @@ func New(st *store.Store, tx *texts.Texts, tg Telegram, clubChatID, clubChannelI
 // SetBotUsername сохраняет имя бота для Direct Link Mini App.
 func (s *Service) SetBotUsername(name string) {
 	s.botUsername = name
+}
+
+// SetEnvironment задаёт окружение; в тестовом окружении текст ошибки
+// показывается администратору в сообщении.
+func (s *Service) SetEnvironment(env string) {
+	s.env = env
 }
 
 // SetNow подменяет текущее время; используется внедряемыми часами в тестах.
@@ -146,10 +153,33 @@ func (s *Service) ProcessPending(ctx context.Context) error {
 
 type updateIDKey struct{}
 
+type lastErrorKey struct{}
+
+type lastErrorHolder struct {
+	err error
+}
+
 func (s *Service) requestContext(ctx context.Context, u *models.Update) context.Context {
 	ctx = context.WithValue(ctx, updateIDKey{}, u.ID)
+	ctx = context.WithValue(ctx, lastErrorKey{}, &lastErrorHolder{})
 	logger := logx.From(ctx).With("request_id", fmt.Sprintf("tg-%d", u.ID))
 	return logx.With(ctx, logger)
+}
+
+func recordLastError(ctx context.Context, err error) {
+	if err == nil {
+		return
+	}
+	if holder, ok := ctx.Value(lastErrorKey{}).(*lastErrorHolder); ok {
+		holder.err = err
+	}
+}
+
+func lastError(ctx context.Context) error {
+	if holder, ok := ctx.Value(lastErrorKey{}).(*lastErrorHolder); ok {
+		return holder.err
+	}
+	return nil
 }
 
 func updateIDFromContext(ctx context.Context) (int64, bool) {

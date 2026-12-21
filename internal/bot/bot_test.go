@@ -84,6 +84,7 @@ type fakeTelegram struct {
 	captionErr error
 	mediaErr   error
 	deleteErr  error
+	photoErr   func(telegram.Photo) error
 	polls      []sentPoll
 	pollCalls  int
 	pollErr    error
@@ -105,6 +106,11 @@ func (f *fakeTelegram) SendMessage(_ context.Context, chatID int64, text string,
 }
 
 func (f *fakeTelegram) SendPhoto(_ context.Context, chatID int64, photo telegram.Photo, caption string) (telegram.SentMessage, error) {
+	if f.photoErr != nil {
+		if err := f.photoErr(photo); err != nil {
+			return telegram.SentMessage{}, err
+		}
+	}
 	f.nextID++
 	f.photos = append(f.photos, sentPhoto{chatID: chatID, photo: photo, caption: caption})
 	return telegram.SentMessage{ID: f.nextID, FileID: fmt.Sprintf("file-%d", f.nextID)}, nil
@@ -555,6 +561,10 @@ func TestAdminCheckErrorShowsCommonError(t *testing.T) {
 	fake.adminErr = errors.New("forbidden")
 	fake.send(service, 100, "/start")
 	assert.Equal(t, "Не удалось выполнить действие. Ошибка записана в журнал.", fake.lastText().text)
+
+	service.SetEnvironment("test")
+	fake.send(service, 100, "/start")
+	assert.Equal(t, "Не удалось выполнить действие. Ошибка записана в журнал.\n\nforbidden", fake.lastText().text)
 }
 
 func TestPendingUpdateIsProcessedAfterRestart(t *testing.T) {
@@ -831,6 +841,30 @@ func TestSyncPublicationRepublishesMissingMessage(t *testing.T) {
 			assert.Contains(t, fake.photos[1].caption, "TBD")
 		})
 	}
+}
+
+func TestSyncPublicationReuploadsInvalidPosterFileID(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	m := createMeeting(t, st, fake, service)
+	require.Len(t, fake.photos, 1)
+
+	fake.photoErr = func(photo telegram.Photo) error {
+		if photo.FileID != "" {
+			return fmt.Errorf("%w, Bad Request: wrong file identifier/HTTP URL specified", tgbot.ErrorBadRequest)
+		}
+		return nil
+	}
+	oldPoster, err := st.CurrentPoster(ctx, m.ID)
+	require.NoError(t, err)
+	fake.captionErr = fmt.Errorf("%w, message to edit not found", tgbot.ErrorBadRequest)
+	fake.callback(service, 100, fmt.Sprintf("mtg:sync:%d", m.ID))
+
+	require.Len(t, fake.photos, 2)
+	poster, err := st.CurrentPoster(ctx, m.ID)
+	require.NoError(t, err)
+	assert.NotEqual(t, oldPoster.TGFileID, poster.TGFileID)
+	assert.Equal(t, "", fake.photos[1].photo.FileID)
 }
 
 func TestEditTitleAndDescription(t *testing.T) {

@@ -145,16 +145,24 @@ func (s *Service) sendCommonError(ctx context.Context, chatID int64) {
 		logx.Fail(ctx, s.store, "template.render_failed", err, "template_key", "bot.common.error")
 		return
 	}
-	if _, err := s.tg.SendMessage(ctx, chatID, out.Text, telegram.Markup{}); err != nil {
+	text := out.Text
+	if s.env == "test" {
+		if cause := lastError(ctx); cause != nil {
+			text += "\n\n" + cause.Error()
+		}
+	}
+	if _, err := s.tg.SendMessage(ctx, chatID, text, telegram.Markup{}); err != nil {
 		s.failTelegram(ctx, "send_common_error", err)
 	}
 }
 
 func (s *Service) failTelegram(ctx context.Context, operation string, err error) {
+	recordLastError(ctx, err)
 	logx.Fail(ctx, s.store, "telegram.request_failed", err, "operation", operation)
 }
 
 func (s *Service) failDB(ctx context.Context, operation string, err error) {
+	recordLastError(ctx, err)
 	logx.Fail(ctx, s.store, "database.request_failed", err, "operation", operation)
 }
 

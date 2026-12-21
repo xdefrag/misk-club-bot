@@ -606,3 +606,15 @@ func IsMessageGone(err error) bool {
 		strings.Contains(message, "message to edit not found") ||
 		strings.Contains(message, "message not found")
 }
+
+// IsInvalidFileID сообщает, что Telegram не принимает сохранённый file_id
+// (например, после смены бота или в другом окружении).
+func IsInvalidFileID(err error) bool {
+	if !errors.Is(err, tgbot.ErrorBadRequest) {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "wrong file identifier") ||
+		strings.Contains(message, "wrong remote file identifier") ||
+		strings.Contains(message, "invalid file_id")
+}

@@ -126,11 +126,7 @@ func (s *Service) publishNew(ctx context.Context, m store.Meeting, p store.Poste
 	if s.clubChannelID == 0 {
 		return false
 	}
-	sent, err := s.tg.SendPhoto(ctx, s.clubChannelID, telegram.Photo{
-		Data:     p.Data,
-		Filename: filenameFor(p),
-		FileID:   p.TGFileID,
-	}, caption.Text)
+	sent, err := s.sendPhoto(ctx, p, caption.Text)
 	if err != nil {
 		s.failTelegram(ctx, "send_announcement", err)
 		s.sendCommonError(ctx, who.ID)
@@ -157,6 +153,22 @@ func (s *Service) publishNew(ctx context.Context, m store.Meeting, p store.Poste
 	}
 	logx.From(ctx).Info(auditAction, "meeting_id", m.ID, "message_id", sent.ID)
 	return true
+}
+
+// sendPhoto отправляет афишу, а если сохранённый Telegram file_id не подходит
+// текущему боту, загружает изображение заново.
+func (s *Service) sendPhoto(ctx context.Context, p store.PosterAsset, caption string) (telegram.SentMessage, error) {
+	photo := telegram.Photo{
+		Data:     p.Data,
+		Filename: filenameFor(p),
+		FileID:   p.TGFileID,
+	}
+	sent, err := s.tg.SendPhoto(ctx, s.clubChannelID, photo, caption)
+	if err != nil && p.TGFileID != "" && telegram.IsInvalidFileID(err) {
+		photo.FileID = ""
+		sent, err = s.tg.SendPhoto(ctx, s.clubChannelID, photo, caption)
+	}
+	return sent, err
 }
 
 func (s *Service) changeDatetime(ctx context.Context, user models.User, meetingID int64, raw string) error {
