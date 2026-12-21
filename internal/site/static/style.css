@@ -419,6 +419,47 @@ body:has(> .site > .tool) {
     touch-action: none;
 }
 
+.stage__frame[data-format="2x3"] {
+    width: min(calc(100cqw - 30px), calc(66.6667cqh - 20px));
+    aspect-ratio: 2 / 3;
+}
+
+/* Безопасный квадрат 1080×1080 в сцене 2:3: только отображение, в экспорт не попадает. */
+.stage__safe {
+    position: absolute;
+    inset: 0;
+    display: none;
+    background: linear-gradient(
+        to bottom,
+        color-mix(in srgb, var(--color-bg) 75%, transparent) 0 16.6667%,
+        transparent 16.6667% 83.3333%,
+        color-mix(in srgb, var(--color-bg) 75%, transparent) 83.3333% 100%
+    );
+    pointer-events: none;
+}
+
+.stage__frame[data-format="2x3"] .stage__safe {
+    display: block;
+}
+
+.stage__safe::before,
+.stage__safe::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    left: 0;
+    height: 2px;
+    background: var(--color-ink);
+}
+
+.stage__safe::before {
+    top: 16.6667%;
+}
+
+.stage__safe::after {
+    bottom: 16.6667%;
+}
+
 .stage__frame[data-empty="true"] {
     background: var(--hatch);
     cursor: default;
@@ -473,7 +514,7 @@ body:has(> .site > .tool) {
 
 .stage__bar {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) repeat(3, auto) auto;
+    grid-template-columns: minmax(0, 1fr) auto repeat(3, auto) auto;
     align-items: stretch;
     min-height: 48px;
     border-top: var(--border);
@@ -939,6 +980,16 @@ body:has(> .site > .tool) {
     background: var(--hatch);
 }
 
+.postgen__poster--cover {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-height: 240px;
+    aspect-ratio: auto;
+    align-self: stretch;
+    background: var(--color-bg);
+}
+
 .postgen__poster canvas {
     display: block;
     width: 100%;
@@ -946,6 +997,50 @@ body:has(> .site > .tool) {
     aspect-ratio: 1;
     border-bottom: var(--border);
     image-rendering: pixelated;
+}
+
+.postgen__poster--cover canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    aspect-ratio: auto;
+    object-fit: cover;
+    object-position: center;
+    border-bottom: 0;
+}
+
+.postgen__tg-preview {
+    margin-top: var(--space-1);
+    border: var(--border);
+}
+
+.postgen__tg-preview {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 4 / 5;
+    background: var(--color-bg);
+    image-rendering: pixelated;
+}
+
+.postgen__tg-title {
+    display: grid;
+    gap: var(--space-1);
+    margin: var(--space-2) 0 0;
+}
+
+.postgen__tg-title input {
+    width: 100%;
+    min-width: 0;
+    height: 44px;
+    padding: 0 var(--space-2);
+    background: var(--color-bg);
+    color: var(--color-ink);
+    border: var(--border);
+    border-radius: 0;
+    font: inherit;
+    font-size: 0.8125rem;
 }
 
 .postgen__export-row {
@@ -1096,13 +1191,25 @@ body:has(> .site > .tool) {
         outline: 0;
     }
 
+    .stage__frame[data-format="2x3"] {
+        width: min(100vw, 29.3333dvh);
+    }
+
     .stage__frame[data-dragover="true"] {
         outline: 2px solid var(--color-ink);
         outline-offset: -2px;
     }
 
     .stage__bar {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+
+    .stage__bar .seg {
+        grid-column: span 2;
+    }
+
+    .stage__bar .key {
+        padding: 0 4px;
     }
 
     .stage__zoom {

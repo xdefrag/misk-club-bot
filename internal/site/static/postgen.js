@@ -10,7 +10,10 @@
     var API_URL = "https://commons.wikimedia.org/w/api.php";
     var PAGE_SIZE = 5;
     var MAX_SIDE = 1600;
-    var OUTPUT_SIZE = 1080;
+    var FORMATS = {
+        "2x3": {width: 1080, height: 1620},
+        "1x1": {width: 1080, height: 1080}
+    };
     var PRESET_STORAGE_KEY = "misk.postgen.presets.v1";
     var COLOR_BG = [5, 15, 4, 255];
     var COLOR_RED = [238, 8, 14, 255];
@@ -62,8 +65,13 @@
         ["ys", "yellowSource"], ["yt", "yellowSplit"]
     ];
 
+    function formatSpec(name) {
+        return FORMATS[name] || FORMATS["2x3"];
+    }
+
     function defaultParams() {
         return {
+            format: "2x3",
             zoom: 1,
             cx: 0.5,
             cy: 0.5,
@@ -301,6 +309,7 @@
         }
 
         var params = defaultParams();
+        params.format = enumField("format", ["2x3", "1x1"], defaults.format);
         params.zoom = numberField("zoom", 1, 4, defaults.zoom, 0.01);
         params.cx = numberField("cx", 0, 1, defaults.cx, 0);
         params.cy = numberField("cy", 0, 1, defaults.cy, 0);
@@ -345,9 +354,10 @@
 
     function buildHash(params, source) {
         var query = new URLSearchParams();
-        query.set("v", "1");
+        query.set("v", "2");
+        query.set("f", params.format === "1x1" ? "1x1" : "2x3");
         if (source && source.kind === "commons" && source.title) {
-            query.set("f", source.title);
+            query.set("file", source.title);
         }
         query.set("z", formatHashNumber(params.zoom, 2));
         query.set("cx", formatHashNumber(params.cx, 4));
@@ -394,23 +404,47 @@
         } catch (error) {
             return null;
         }
-        if (query.get("v") !== "1") {
+        var version = query.get("v");
+        if (version !== "1" && version !== "2") {
             return null;
         }
-        var hasFile = query.has("f") && query.get("f") !== "";
+        var hasFile = false;
         var hasParams = false;
-        for (var i = 0; i < HASH_KEYS.length; i += 1) {
+        var i;
+        for (i = 0; i < HASH_KEYS.length; i += 1) {
             if (query.has(HASH_KEYS[i][0])) {
                 hasParams = true;
                 break;
             }
         }
+        var params;
+        if (version === "1") {
+            hasFile = query.has("f") && query.get("f") !== "";
+            if (!hasFile && !hasParams) {
+                return null;
+            }
+            params = sanitizeParams(hashToRawParams(query));
+            params.format = "1x1";
+            return {
+                file: hasFile ? query.get("f") : "",
+                params: params,
+                hasParams: hasParams
+            };
+        }
+        var format = query.get("f") === "1x1" ? "1x1" : "2x3";
+        hasFile = query.has("file") && query.get("file") !== "";
+        if (query.has("f")) {
+            hasParams = true;
+        }
         if (!hasFile && !hasParams) {
             return null;
         }
+        var raw = hashToRawParams(query);
+        raw.format = format;
+        params = sanitizeParams(raw);
         return {
-            file: hasFile ? query.get("f") : "",
-            params: sanitizeParams(hashToRawParams(query)),
+            file: hasFile ? query.get("file") : "",
+            params: params,
             hasParams: hasParams
         };
     }
@@ -423,40 +457,63 @@
         var matrix = displayMatrix(w, h, params.rotate, params.flip);
         var Wr = matrix.Wr;
         var Hr = matrix.Hr;
-        var side = Math.min(Wr, Hr) / params.zoom;
-        var half = side / 2;
-        var cx = clamp(params.cx, half / Wr, 1 - half / Wr);
-        var cy = clamp(params.cy, half / Hr, 1 - half / Hr);
+        var format = formatSpec(params.format);
+        var aspect = format.width / format.height;
+        var baseW;
+        var baseH;
+        if (Wr / Hr > aspect) {
+            baseH = Hr;
+            baseW = Hr * aspect;
+        } else {
+            baseW = Wr;
+            baseH = Wr / aspect;
+        }
+        var cropW = baseW / params.zoom;
+        var cropH = baseH / params.zoom;
+        var halfW = cropW / 2;
+        var halfH = cropH / 2;
+        var cx = clamp(params.cx, halfW / Wr, 1 - halfW / Wr);
+        var cy = clamp(params.cy, halfH / Hr, 1 - halfH / Hr);
         params.cx = cx;
         params.cy = cy;
-        var N = Math.max(1, Math.min(MAX_SIDE, Math.round(side)));
-        var sx = cx * Wr - half;
-        var sy = cy * Hr - half;
-        var oneToOne = N === Math.round(side) && Math.abs(side - N) < 0.000000001;
-        if (oneToOne) {
-            sx = clamp(Math.round(sx), 0, Wr - N);
-            sy = clamp(Math.round(sy), 0, Hr - N);
+        var sx = cx * Wr - halfW;
+        var sy = cy * Hr - halfH;
+        var exact = Math.abs(cropW - Math.round(cropW)) < 0.000000001 &&
+            Math.abs(cropH - Math.round(cropH)) < 0.000000001 &&
+            cropW <= MAX_SIDE && cropH <= MAX_SIDE;
+        var Nw;
+        var Nh;
+        if (exact) {
+            Nw = Math.max(1, Math.round(cropW));
+            Nh = Math.max(1, Math.round(cropH));
+            sx = clamp(Math.round(sx), 0, Wr - Nw);
+            sy = clamp(Math.round(sy), 0, Hr - Nh);
+        } else {
+            var scale = Math.min(1, MAX_SIDE / Math.max(cropW, cropH));
+            Nw = Math.max(1, Math.min(MAX_SIDE, Math.round(cropW * scale)));
+            Nh = Math.max(1, Math.min(MAX_SIDE, Math.round(cropH * scale)));
         }
-        var scale = N / side;
+        var scaleX = Nw / cropW;
+        var scaleY = Nh / cropH;
         var canvas = document.createElement("canvas");
-        canvas.width = N;
-        canvas.height = N;
+        canvas.width = Nw;
+        canvas.height = Nh;
         var ctx = canvas.getContext("2d", {willReadFrequently: true});
-        ctx.imageSmoothingEnabled = !oneToOne;
+        ctx.imageSmoothingEnabled = !exact;
         ctx.imageSmoothingQuality = "high";
         ctx.setTransform(
-            matrix.a * scale,
-            matrix.b * scale,
-            matrix.c * scale,
-            matrix.d * scale,
-            (matrix.e - sx) * scale,
-            (matrix.f - sy) * scale
+            matrix.a * scaleX,
+            matrix.b * scaleY,
+            matrix.c * scaleX,
+            matrix.d * scaleY,
+            (matrix.e - sx) * scaleX,
+            (matrix.f - sy) * scaleY
         );
         ctx.drawImage(image, 0, 0);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
-        var imageData = ctx.getImageData(0, 0, N, N);
+        var imageData = ctx.getImageData(0, 0, Nw, Nh);
         var color = imageData.data;
-        var gray = new Uint8ClampedArray(N * N);
+        var gray = new Uint8ClampedArray(Nw * Nh);
         var channel = params.channel;
         var i;
         if (channel === "r" || channel === "g" || channel === "b") {
@@ -469,7 +526,7 @@
                 gray[i] = Math.round(0.2126 * color[i * 4] + 0.7152 * color[i * 4 + 1] + 0.0722 * color[i * 4 + 2]);
             }
         }
-        return {N: N, Wr: Wr, Hr: Hr, gray: gray, color: color, colorCanvas: canvas};
+        return {width: Nw, height: Nh, Wr: Wr, Hr: Hr, gray: gray, color: color, colorCanvas: canvas};
     }
 
     function boxBlurH(src, dst, w, h, radius) {
@@ -525,7 +582,7 @@
         });
     }
 
-    function gaussianBlur(src, size, sigma) {
+    function gaussianBlur(src, width, height, sigma) {
         var current = new Uint8ClampedArray(src);
         if (!(sigma > 0)) {
             return current;
@@ -536,24 +593,25 @@
             if (radius <= 0) {
                 continue;
             }
-            var tmp = new Uint8ClampedArray(size * size);
-            var out = new Uint8ClampedArray(size * size);
-            boxBlurH(current, tmp, size, size, radius);
-            boxBlurV(tmp, out, size, size, radius);
+            var tmp = new Uint8ClampedArray(width * height);
+            var out = new Uint8ClampedArray(width * height);
+            boxBlurH(current, tmp, width, height, radius);
+            boxBlurV(tmp, out, width, height, radius);
             current = out;
         }
         return current;
     }
 
-    function computeStageB(gray, N, params) {
+    function computeStageB(gray, width, height, params) {
         var current = gray;
+        var reference = Math.max(width, height);
         if (params.blur > 0) {
-            current = gaussianBlur(current, N, params.blur * N / 1080);
+            current = gaussianBlur(current, width, height, params.blur * reference / 1080);
         }
         if (params.local > 0) {
-            var base = gaussianBlur(current, N, 20 * N / 1080);
+            var base = gaussianBlur(current, width, height, 20 * reference / 1080);
             var k = params.local / 50;
-            var out = new Uint8ClampedArray(N * N);
+            var out = new Uint8ClampedArray(width * height);
             for (var i = 0; i < out.length; i += 1) {
                 var value = current[i] + k * (current[i] - base[i]);
                 out[i] = clamp(Math.round(value), 0, 255);
@@ -563,11 +621,12 @@
         return current;
     }
 
-    function buildKnockMask(signal, N, knock) {
-        var mask = new Uint8Array(N * N);
-        var stack = new Int32Array(N * N);
+    function buildKnockMask(signal, width, height, knock) {
+        var total = width * height;
+        var mask = new Uint8Array(total);
+        var stack = new Int32Array(total);
         var tolerance = knock * 2.55;
-        var corners = [0, N - 1, (N - 1) * N, N * N - 1];
+        var corners = [0, width - 1, (height - 1) * width, total - 1];
         for (var c = 0; c < corners.length; c += 1) {
             var start = corners[c];
             if (mask[start]) {
@@ -581,20 +640,20 @@
             while (top > 0) {
                 top -= 1;
                 var index = stack[top];
-                var y = Math.floor(index / N);
-                var x = index - y * N;
+                var y = Math.floor(index / width);
+                var x = index - y * width;
                 var neighbors = [];
                 if (x > 0) {
                     neighbors.push(index - 1);
                 }
-                if (x < N - 1) {
+                if (x < width - 1) {
                     neighbors.push(index + 1);
                 }
                 if (y > 0) {
-                    neighbors.push(index - N);
+                    neighbors.push(index - width);
                 }
-                if (y < N - 1) {
-                    neighbors.push(index + N);
+                if (y < height - 1) {
+                    neighbors.push(index + width);
                 }
                 for (var j = 0; j < neighbors.length; j += 1) {
                     var next = neighbors[j];
@@ -609,8 +668,8 @@
         return mask;
     }
 
-    function computeStageC(gray, N, params) {
-        var length = N * N;
+    function computeStageC(gray, width, height, params) {
+        var length = width * height;
         var signal = new Uint8ClampedArray(length);
         var i;
         if (params.invert) {
@@ -626,7 +685,7 @@
         }
         var mask = null;
         if (params.knock > 0) {
-            mask = buildKnockMask(signal, N, params.knock);
+            mask = buildKnockMask(signal, width, height, params.knock);
         }
         var black = params.black * 2.55;
         var range = (params.white - params.black) * 2.55;
@@ -656,10 +715,10 @@
     var dTargetCanvas = document.createElement("canvas");
     var dTargetCtx = dTargetCanvas.getContext("2d", {willReadFrequently: true});
 
-    function computeStageD(signal, N, W) {
-        dSourceCanvas.width = N;
-        dSourceCanvas.height = N;
-        var imageData = dSourceCtx.createImageData(N, N);
+    function computeStageD(signal, inW, inH, outW, outH) {
+        dSourceCanvas.width = inW;
+        dSourceCanvas.height = inH;
+        var imageData = dSourceCtx.createImageData(inW, inH);
         var rgba = imageData.data;
         for (var i = 0; i < signal.length; i += 1) {
             var value = signal[i];
@@ -669,14 +728,14 @@
             rgba[i * 4 + 3] = 255;
         }
         dSourceCtx.putImageData(imageData, 0, 0);
-        dTargetCanvas.width = W;
-        dTargetCanvas.height = W;
+        dTargetCanvas.width = outW;
+        dTargetCanvas.height = outH;
         dTargetCtx.imageSmoothingEnabled = true;
         dTargetCtx.imageSmoothingQuality = "high";
-        dTargetCtx.clearRect(0, 0, W, W);
-        dTargetCtx.drawImage(dSourceCanvas, 0, 0, N, N, 0, 0, W, W);
-        var target = dTargetCtx.getImageData(0, 0, W, W).data;
-        var out = new Uint8ClampedArray(W * W);
+        dTargetCtx.clearRect(0, 0, outW, outH);
+        dTargetCtx.drawImage(dSourceCanvas, 0, 0, inW, inH, 0, 0, outW, outH);
+        var target = dTargetCtx.getImageData(0, 0, outW, outH).data;
+        var out = new Uint8ClampedArray(outW * outH);
         for (var j = 0; j < out.length; j += 1) {
             out[j] = target[j * 4];
         }
@@ -696,8 +755,8 @@
         return bestIndex;
     }
 
-    function orderedRaster(signal, W, params, tones) {
-        var out = new Uint8Array(W * W);
+    function orderedRaster(signal, W, H, params, tones) {
+        var out = new Uint8Array(W * H);
         var spec = DITHER[params.dither];
         var matrix = spec.matrix;
         var rows = matrix.length;
@@ -705,7 +764,7 @@
         var divisor = spec.divisor;
         var three = tones.length === 3;
         var split = three ? tones[1] : 0;
-        for (var y = 0; y < W; y += 1) {
+        for (var y = 0; y < H; y += 1) {
             var row = matrix[y % rows];
             var base = y * W;
             for (var x = 0; x < W; x += 1) {
@@ -729,23 +788,23 @@
         return out;
     }
 
-    function thresholdRaster(signal, W, tones) {
-        var out = new Uint8Array(W * W);
+    function thresholdRaster(signal, W, H, tones) {
+        var out = new Uint8Array(W * H);
         for (var i = 0; i < out.length; i += 1) {
             out[i] = nearestToneIndex(signal[i] / 255, tones);
         }
         return out;
     }
 
-    function atkinsonRaster(signal, W, tones) {
-        var length = W * W;
+    function atkinsonRaster(signal, W, H, tones) {
+        var length = W * H;
         var buffer = new Float32Array(length);
         var out = new Uint8Array(length);
         var i;
         for (i = 0; i < length; i += 1) {
             buffer[i] = signal[i] / 255;
         }
-        for (var y = 0; y < W; y += 1) {
+        for (var y = 0; y < H; y += 1) {
             for (var x = 0; x < W; x += 1) {
                 var index = y * W + x;
                 var value = buffer[index];
@@ -760,7 +819,7 @@
                 for (var n = 0; n < neighbors.length; n += 1) {
                     var nx = neighbors[n][0];
                     var ny = neighbors[n][1];
-                    if (nx >= 0 && nx < W && ny < W) {
+                    if (nx >= 0 && nx < W && ny >= 0 && ny < H) {
                         buffer[ny * W + nx] += error;
                     }
                 }
@@ -769,15 +828,15 @@
         return out;
     }
 
-    function floydSteinbergRaster(signal, W, tones) {
-        var length = W * W;
+    function floydSteinbergRaster(signal, W, H, tones) {
+        var length = W * H;
         var buffer = new Float32Array(length);
         var out = new Uint8Array(length);
         var i;
         for (i = 0; i < length; i += 1) {
             buffer[i] = signal[i] / 255;
         }
-        for (var y = 0; y < W; y += 1) {
+        for (var y = 0; y < H; y += 1) {
             var leftToRight = y % 2 === 0;
             for (var step = 0; step < W; step += 1) {
                 var x = leftToRight ? step : W - 1 - step;
@@ -798,7 +857,7 @@
                 for (var m = 0; m < moves.length; m += 1) {
                     var nx = moves[m][0];
                     var ny = moves[m][1];
-                    if (nx >= 0 && nx < W && ny < W) {
+                    if (nx >= 0 && nx < W && ny >= 0 && ny < H) {
                         buffer[ny * W + nx] += error * moves[m][2];
                     }
                 }
@@ -807,8 +866,8 @@
         return out;
     }
 
-    function computeWarmMask(color, N) {
-        var mask = new Uint8Array(N * N);
+    function computeWarmMask(color, width, height) {
+        var mask = new Uint8Array(width * height);
         for (var i = 0; i < mask.length; i += 1) {
             var r = color[i * 4] / 255;
             var g = color[i * 4 + 1] / 255;
@@ -843,32 +902,32 @@
         return mask;
     }
 
-    function applyWarm(indices, W, color, N, warmMask) {
+    function applyWarm(indices, W, H, color, inW, inH, warmMask) {
         if (!warmMask) {
-            warmMask = computeWarmMask(color, N);
+            warmMask = computeWarmMask(color, inW, inH);
         }
-        for (var y = 0; y < W; y += 1) {
-            var sy = Math.min(N - 1, Math.floor((y + 0.5) * N / W));
+        for (var y = 0; y < H; y += 1) {
+            var sy = Math.min(inH - 1, Math.floor((y + 0.5) * inH / H));
             var base = y * W;
             for (var x = 0; x < W; x += 1) {
                 var index = base + x;
                 if (indices[index] !== 1) {
                     continue;
                 }
-                var sx = Math.min(N - 1, Math.floor((x + 0.5) * N / W));
-                if (warmMask[sy * N + sx]) {
+                var sx = Math.min(inW - 1, Math.floor((x + 0.5) * inW / W));
+                if (warmMask[sy * inW + sx]) {
                     indices[index] = 2;
                 }
             }
         }
     }
 
-    function removeSpeckles(indices, W, speck) {
+    function removeSpeckles(indices, W, H, speck) {
         if (!speck) {
             return indices;
         }
         var limit = speck === 1 ? 1 : 4;
-        var total = W * W;
+        var total = W * H;
         var visited = new Uint8Array(total);
         var stack = new Int32Array(total);
         var component = new Int32Array(total);
@@ -890,7 +949,7 @@
                 var x = index - y * W;
                 for (var dy = -1; dy <= 1; dy += 1) {
                     var ny = y + dy;
-                    if (ny < 0 || ny >= W) {
+                    if (ny < 0 || ny >= H) {
                         continue;
                     }
                     for (var dx = -1; dx <= 1; dx += 1) {
@@ -919,39 +978,41 @@
         return indices;
     }
 
-    function computeStageE(signalD, W, params, colorA, N, warmMask) {
+    function computeStageE(signalD, W, H, params, colorA, inW, inH, warmMask) {
         var warm = params.ink === "mix" && params.yellowSource === "warm";
         var three = params.ink === "mix" && params.yellowSource === "tone";
         var split = params.yellowSplit / 100;
         var tones = three ? [0, split, 1] : [0, 1];
         var indices;
         if (isOrderedDither(params.dither)) {
-            indices = orderedRaster(signalD, W, params, three ? tones : [0, 1]);
+            indices = orderedRaster(signalD, W, H, params, three ? tones : [0, 1]);
         } else if (params.dither === "threshold") {
-            indices = thresholdRaster(signalD, W, tones);
+            indices = thresholdRaster(signalD, W, H, tones);
         } else if (params.dither === "atkinson") {
-            indices = atkinsonRaster(signalD, W, tones);
+            indices = atkinsonRaster(signalD, W, H, tones);
         } else {
-            indices = floydSteinbergRaster(signalD, W, tones);
+            indices = floydSteinbergRaster(signalD, W, H, tones);
         }
         if (warm) {
-            applyWarm(indices, W, colorA, N, warmMask);
+            applyWarm(indices, W, H, colorA, inW, inH, warmMask);
         }
         if (!isOrderedDither(params.dither)) {
-            removeSpeckles(indices, W, params.speck);
+            removeSpeckles(indices, W, H, params.speck);
         }
         return indices;
     }
 
-    function expandIndices(indices, W, grain) {
-        var out = new Uint8Array(OUTPUT_SIZE * OUTPUT_SIZE);
-        for (var y = 0; y < W; y += 1) {
+    function expandIndices(indices, W, H, grain) {
+        var outW = W * grain;
+        var outH = H * grain;
+        var out = new Uint8Array(outW * outH);
+        for (var y = 0; y < H; y += 1) {
             for (var x = 0; x < W; x += 1) {
                 var value = indices[y * W + x];
                 var startY = y * grain;
                 var startX = x * grain;
                 for (var dy = 0; dy < grain; dy += 1) {
-                    var row = (startY + dy) * OUTPUT_SIZE + startX;
+                    var row = (startY + dy) * outW + startX;
                     for (var dx = 0; dx < grain; dx += 1) {
                         out[row + dx] = value;
                     }
@@ -1076,11 +1137,11 @@
         });
     }
 
-    function encodeIndexedPNG(indices, colorCount) {
+    function encodeIndexedPNG(indices, width, height, colorCount) {
         var bitDepth = colorCount === 3 ? 2 : 1;
         var ihdr = new Uint8Array(13);
-        writeUint32(ihdr, 0, OUTPUT_SIZE);
-        writeUint32(ihdr, 4, OUTPUT_SIZE);
+        writeUint32(ihdr, 0, width);
+        writeUint32(ihdr, 4, height);
         ihdr[8] = bitDepth;
         ihdr[9] = 3;
         ihdr[10] = 0;
@@ -1093,7 +1154,7 @@
             palette[i * 3 + 1] = colors[i][1];
             palette[i * 3 + 2] = colors[i][2];
         }
-        var raw = packIndexedScanlines(indices, OUTPUT_SIZE, OUTPUT_SIZE, bitDepth);
+        var raw = packIndexedScanlines(indices, width, height, bitDepth);
         return deflateZlib(raw).then(function (compressed) {
             var signature = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
             return concatBytes([
@@ -1135,9 +1196,12 @@
     var tabButtons = root.querySelectorAll('[role="tab"]');
     var panelPanes = root.querySelectorAll('[role="tabpanel"]');
     var readout = root.querySelector("[data-postgen-readout]");
+    var readoutSize = root.querySelector("[data-postgen-readout-size]");
     var readoutGrain = root.querySelector("[data-postgen-readout-grain]");
     var readoutRaster = root.querySelector("[data-postgen-readout-raster]");
     var readoutInk = root.querySelector("[data-postgen-readout-ink]");
+    var formatButtons = root.querySelectorAll("[data-postgen-format]");
+    var safeOverlay = root.querySelector("[data-postgen-safe]");
 
     var presetButtons = root.querySelectorAll("[data-postgen-preset]");
     var userPresetsGroup = root.querySelector("[data-postgen-user-presets]");
@@ -1180,12 +1244,14 @@
     var outputCtx = outputCanvas.getContext("2d", {willReadFrequently: true});
     var previewCanvas = root.querySelector("[data-postgen-preview-canvas]");
     var previewCtx = previewCanvas ? previewCanvas.getContext("2d") : null;
+    var tgCanvas = root.querySelector("[data-postgen-tg-canvas]");
+    var tgCtx = tgCanvas ? tgCanvas.getContext("2d") : null;
+    var tgTitleInput = root.querySelector("[data-postgen-tg-title]");
     var creditInput = root.querySelector("[data-postgen-credit]");
     var copyButton = root.querySelector("[data-postgen-copy]");
     var copyStatus = root.querySelector("[data-postgen-copy-status]");
     var compareButton = root.querySelector("[data-postgen-compare]");
     var downloadButton = root.querySelector("[data-postgen-download]");
-    var downloadTelegramButton = root.querySelector("[data-postgen-download-telegram]");
     var copyLinkButton = root.querySelector("[data-postgen-copy-link]");
     var creditEmptyPlaceholder = creditInput.getAttribute("placeholder") || "";
 
@@ -1219,7 +1285,31 @@
         storageAvailable: true,
         userPresets: []
     };
-    var outputImageData = outputCtx.createImageData(OUTPUT_SIZE, OUTPUT_SIZE);
+    var outputImageData = null;
+    var tgFontsReady = false;
+
+    function outputSize() {
+        return formatSpec(state.params.format);
+    }
+
+    function configureOutput() {
+        var size = outputSize();
+        outputCanvas.width = size.width;
+        outputCanvas.height = size.height;
+        outputImageData = outputCtx.createImageData(size.width, size.height);
+        if (previewCanvas) {
+            previewCanvas.width = size.width;
+            previewCanvas.height = size.height;
+        }
+        stageFrame.setAttribute("data-format", state.params.format);
+        if (safeOverlay) {
+            safeOverlay.hidden = state.params.format !== "2x3";
+        }
+        if (readoutSize) {
+            readoutSize.textContent = size.width + "×" + size.height;
+        }
+        drawTelegramPreview();
+    }
 
     function message(name) {
         return root.getAttribute("data-msg-" + name) || "";
@@ -1602,6 +1692,9 @@
         for (var j = 0; j < panelPanes.length; j += 1) {
             panelPanes[j].hidden = panelPanes[j].getAttribute("data-postgen-pane") !== name;
         }
+        if (name === "export") {
+            drawTelegramPreview();
+        }
     }
 
     for (var tabIndex = 0; tabIndex < tabButtons.length; tabIndex += 1) {
@@ -1630,7 +1723,6 @@
     function updateActionAvailability() {
         compareButton.disabled = !state.image;
         downloadButton.disabled = !state.resultExpanded;
-        downloadTelegramButton.disabled = !state.resultExpanded;
         copyButton.disabled = !state.image;
     }
 
@@ -1649,6 +1741,7 @@
         if (pendingParams) {
             state.params = pendingParams;
         }
+        configureOutput();
         outputCanvas.hidden = false;
         stageEmpty.hidden = true;
         stageFrame.setAttribute("data-empty", "false");
@@ -1837,6 +1930,10 @@
         zoomInput.value = String(params.zoom);
         zoomValue.textContent = Math.round(params.zoom * 100) + "%";
         flipButton.setAttribute("aria-pressed", params.flip ? "true" : "false");
+        for (var fb = 0; fb < formatButtons.length; fb += 1) {
+            var formatName = formatButtons[fb].getAttribute("data-postgen-format");
+            formatButtons[fb].setAttribute("aria-pressed", formatName === params.format ? "true" : "false");
+        }
 
         for (var p = 0; p < presetButtons.length; p += 1) {
             var presetName = presetButtons[p].getAttribute("data-postgen-preset");
@@ -1937,12 +2034,12 @@
 
     function ensureStageA() {
         var params = state.params;
-        var key = state.sourceVersion + "|" + params.zoom + "|" + params.cx + "|" + params.cy + "|" + params.rotate + "|" + params.flip + "|" + params.channel;
+        var key = state.sourceVersion + "|" + params.format + "|" + params.zoom + "|" + params.cx + "|" + params.cy + "|" + params.rotate + "|" + params.flip + "|" + params.channel;
         if (state.stageA && state.stageA.key === key) {
             return state.stageA;
         }
         var result = computeStageA(state.image, params);
-        result.key = state.sourceVersion + "|" + params.zoom + "|" + params.cx + "|" + params.cy + "|" + params.rotate + "|" + params.flip + "|" + params.channel;
+        result.key = key;
         result.version = (state.stageVersion += 1);
         result.warmMask = null;
         state.stageA = result;
@@ -1958,7 +2055,7 @@
         var result = {
             key: key,
             version: (state.stageVersion += 1),
-            signal: computeStageB(stageA.gray, stageA.N, params)
+            signal: computeStageB(stageA.gray, stageA.width, stageA.height, params)
         };
         state.stageB = result;
         return result;
@@ -1970,7 +2067,7 @@
         if (state.stageC && state.stageC.key === key) {
             return state.stageC;
         }
-        var computed = computeStageC(stageB.signal, stageA.N, params);
+        var computed = computeStageC(stageB.signal, stageA.width, stageA.height, params);
         var result = {
             key: key,
             version: (state.stageVersion += 1),
@@ -1983,16 +2080,19 @@
 
     function ensureStageD(stageA, stageC) {
         var params = state.params;
-        var W = OUTPUT_SIZE / params.grain;
-        var key = stageC.version + "|" + params.grain;
+        var size = outputSize();
+        var W = size.width / params.grain;
+        var H = size.height / params.grain;
+        var key = stageC.version + "|" + params.grain + "|" + params.format;
         if (state.stageD && state.stageD.key === key) {
             return state.stageD;
         }
         var result = {
             key: key,
             version: (state.stageVersion += 1),
-            signal: computeStageD(stageC.signal, stageA.N, W),
-            W: W
+            signal: computeStageD(stageC.signal, stageA.width, stageA.height, W, H),
+            W: W,
+            H: H
         };
         state.stageD = result;
         return result;
@@ -2000,7 +2100,7 @@
 
     function getWarmMask(stageA) {
         if (!stageA.warmMask) {
-            stageA.warmMask = computeWarmMask(stageA.color, stageA.N);
+            stageA.warmMask = computeWarmMask(stageA.color, stageA.width, stageA.height);
         }
         return stageA.warmMask;
     }
@@ -2018,8 +2118,9 @@
         var result = {
             key: key,
             version: (state.stageVersion += 1),
-            indices: computeStageE(stageD.signal, stageD.W, params, stageA.color, stageA.N, warmMask),
-            W: stageD.W
+            indices: computeStageE(stageD.signal, stageD.W, stageD.H, params, stageA.color, stageA.width, stageA.height, warmMask),
+            W: stageD.W,
+            H: stageD.H
         };
         state.stageE = result;
         return result;
@@ -2060,22 +2161,27 @@
     }
 
     function copyOutputToPreview() {
-        if (!previewCanvas || !previewCtx || previewCanvas.hidden) {
-            return;
+        if (previewCanvas && previewCtx && !previewCanvas.hidden) {
+            previewCtx.imageSmoothingEnabled = false;
+            previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+            previewCtx.drawImage(outputCanvas, 0, 0, previewCanvas.width, previewCanvas.height);
         }
-        previewCtx.clearRect(0, 0, OUTPUT_SIZE, OUTPUT_SIZE);
-        previewCtx.drawImage(outputCanvas, 0, 0, OUTPUT_SIZE, OUTPUT_SIZE);
+        drawTelegramPreview();
     }
 
     function drawColorCompare(stageA) {
+        var size = outputSize();
         outputCtx.imageSmoothingEnabled = true;
         outputCtx.imageSmoothingQuality = "high";
-        outputCtx.clearRect(0, 0, OUTPUT_SIZE, OUTPUT_SIZE);
-        outputCtx.drawImage(stageA.colorCanvas, 0, 0, OUTPUT_SIZE, OUTPUT_SIZE);
+        outputCtx.clearRect(0, 0, size.width, size.height);
+        outputCtx.drawImage(stageA.colorCanvas, 0, 0, size.width, size.height);
         copyOutputToPreview();
     }
 
     function drawIndicesToOutput(indices) {
+        if (!outputImageData) {
+            return;
+        }
         var data = outputImageData.data;
         for (var i = 0; i < indices.length; i += 1) {
             var color = colorForIndex(indices[i]);
@@ -2146,7 +2252,7 @@
         var grain = state.params.grain;
         var expandKey = stageE.version + "|" + grain;
         if (state.expandKey !== expandKey) {
-            state.resultExpanded = expandIndices(stageE.indices, stageE.W, grain);
+            state.resultExpanded = expandIndices(stageE.indices, stageE.W, stageE.H, grain);
             state.expandKey = expandKey;
             updateActionAvailability();
         }
@@ -2318,6 +2424,16 @@
         changed();
     });
 
+    bindToggleButtons(formatButtons, "data-postgen-format", function (name) {
+        if ((name !== "2x3" && name !== "1x1") || state.params.format === name) {
+            return;
+        }
+        state.params.format = name;
+        configureOutput();
+        resetPipelineCache();
+        changed();
+    });
+
     rotateButton.addEventListener("click", function () {
         if (!state.image) {
             state.params.rotate = (state.params.rotate + 90) % 360;
@@ -2449,9 +2565,19 @@
         var w = state.image.naturalWidth || state.image.width;
         var h = state.image.naturalHeight || state.image.height;
         var matrix = displayMatrix(w, h, state.params.rotate, state.params.flip);
-        var side = Math.min(matrix.Wr, matrix.Hr) / state.params.zoom;
-        state.params.cx -= (dx / rect.width) * side / matrix.Wr;
-        state.params.cy -= (dy / rect.height) * side / matrix.Hr;
+        var format = formatSpec(state.params.format);
+        var aspect = format.width / format.height;
+        var cropW;
+        var cropH;
+        if (matrix.Wr / matrix.Hr > aspect) {
+            cropH = matrix.Hr / state.params.zoom;
+            cropW = cropH * aspect;
+        } else {
+            cropW = matrix.Wr / state.params.zoom;
+            cropH = cropW / aspect;
+        }
+        state.params.cx -= (dx / rect.width) * cropW / matrix.Wr;
+        state.params.cy -= (dy / rect.height) * cropH / matrix.Hr;
         changed();
     });
     outputCanvas.addEventListener("pointerup", finishDrag);
@@ -2685,6 +2811,203 @@
         renderUserPresetOptions();
     });
 
+    // --- Превью афиши для Telegram ---
+
+    function shortWeekday(full) {
+        var map = {
+            "воскресенье": "ВС",
+            "понедельник": "ПН",
+            "вторник": "ВТ",
+            "среда": "СР",
+            "четверг": "ЧТ",
+            "пятница": "ПТ",
+            "суббота": "СБ"
+        };
+        var key = String(full || "").trim().toLowerCase();
+        return map[key] || key.slice(0, 2).toUpperCase();
+    }
+
+    function previewPlace(raw) {
+        var place = String(raw || "").trim();
+        if (!place) {
+            place = "Чердак Чая";
+        }
+        var comma = place.indexOf(",");
+        if (comma >= 0) {
+            place = place.slice(0, comma).trim();
+        }
+        if (!place) {
+            place = "Чердак Чая";
+        }
+        return place.toUpperCase();
+    }
+
+    function measureCanvasTracked(ctx, text, tracking) {
+        var chars = Array.from(text);
+        var width = 0;
+        for (var i = 0; i < chars.length; i += 1) {
+            if (i > 0) {
+                width += tracking;
+            }
+            width += ctx.measureText(chars[i]).width;
+        }
+        return width;
+    }
+
+    function drawCanvasTracked(ctx, text, x, baseline, tracking, colorFor) {
+        var chars = Array.from(text);
+        var pen = x;
+        for (var i = 0; i < chars.length; i += 1) {
+            if (i > 0) {
+                pen += tracking;
+            }
+            ctx.fillStyle = colorFor(chars[i]);
+            ctx.fillText(chars[i], pen, baseline);
+            pen += ctx.measureText(chars[i]).width;
+        }
+    }
+
+    function layoutCanvasTitle(ctx, raw) {
+        var words = String(raw || "").trim().toUpperCase().split(/\s+/).filter(function (word) {
+            return word.length > 0;
+        });
+        if (!words.length) {
+            return {lines: [], size: 150};
+        }
+        function measureLine(text, size) {
+            ctx.font = '900 ' + size + 'px "Sofia Sans Extra Condensed", "IBM Plex Mono", sans-serif';
+            return measureCanvasTracked(ctx, text, -0.01 * size);
+        }
+        var single = words.join(" ");
+        var size = 150;
+        while (size > 2 && measureLine(single, size) > 984) {
+            size -= 2;
+        }
+        if (size >= 93 || words.length === 1) {
+            return {lines: [single], size: size};
+        }
+        var bestSize = 0;
+        var bestLines = null;
+        for (var breakAt = 1; breakAt < words.length; breakAt += 1) {
+            var first = words.slice(0, breakAt).join(" ");
+            var second = words.slice(breakAt).join(" ");
+            var candidate = 86;
+            while (candidate > 2 && (measureLine(first, candidate) > 984 || measureLine(second, candidate) > 984)) {
+                candidate -= 2;
+            }
+            if (candidate > bestSize) {
+                bestSize = candidate;
+                bestLines = [first, second];
+            }
+        }
+        return {lines: bestLines || [single], size: bestSize || size};
+    }
+
+    function drawTelegramPreview() {
+        if (!tgCtx || !tgCanvas) {
+            return;
+        }
+        var ctx = tgCtx;
+        var width = 1080;
+        var height = 1350;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = "#050f04";
+        ctx.fillRect(0, 0, width, height);
+
+        var titleText = tgTitleInput ? tgTitleInput.value : "";
+        var titleLayout = layoutCanvasTitle(ctx, titleText);
+        var titleLines = titleLayout.lines;
+        var titleSize = titleLayout.size;
+        var titleHeight = titleLines.length * titleSize * 0.86;
+
+        var weekday = shortWeekday(root.getAttribute("data-preview-weekday"));
+        var date = String(root.getAttribute("data-preview-date") || "");
+        var time = String(root.getAttribute("data-preview-time") || "");
+        var place = previewPlace(root.getAttribute("data-preview-place"));
+        var dataLine = weekday + " " + date + " / " + time + " / " + place;
+        var dataSize = 52;
+        ctx.font = '400 ' + dataSize + 'px "IBM Plex Mono", monospace';
+        while (dataSize > 2 && measureCanvasTracked(ctx, dataLine, 0.04 * dataSize) > 984) {
+            dataSize -= 2;
+            ctx.font = '400 ' + dataSize + 'px "IBM Plex Mono", monospace';
+        }
+        var dataLineHeight = dataSize * 1.3;
+        var gap = titleLines.length ? 18 : 0;
+        var stripHeight = Math.floor(3 + 34 + titleHeight + gap + dataLineHeight + 38);
+        var stripTop = height - stripHeight;
+        if (stripTop < 0) {
+            stripTop = 0;
+        }
+
+        if (state.image && outputCanvas.width && outputCanvas.height) {
+            var outW = outputCanvas.width;
+            var outH = outputCanvas.height;
+            var side = Math.min(outW, outH);
+            var srcX = (outW - side) / 2;
+            var srcY = (outH - side) / 2;
+            var targetSide = Math.max(width, stripTop);
+            var offsetX = (width - targetSide) / 2;
+            var offsetY = (stripTop - targetSide) / 2;
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(outputCanvas, srcX, srcY, side, side, offsetX, offsetY, targetSide, targetSide);
+        }
+
+        ctx.fillStyle = "#050f04";
+        ctx.fillRect(0, stripTop, width, height - stripTop);
+        ctx.fillStyle = "#ee080e";
+        ctx.fillRect(0, stripTop, width, 3);
+
+        var contentTop = stripTop + 3 + 34;
+        var contentLeft = 48;
+        ctx.textBaseline = "alphabetic";
+        ctx.textAlign = "left";
+        if (titleLines.length) {
+            ctx.font = '900 ' + titleSize + 'px "Sofia Sans Extra Condensed", "IBM Plex Mono", sans-serif';
+            var lineHeight = titleSize * 0.86;
+            var ascent = titleSize * 0.9;
+            var descent = titleSize * 0.3;
+            var halfLeading = (lineHeight - (ascent + descent)) / 2;
+            for (var i = 0; i < titleLines.length; i += 1) {
+                var lineTop = contentTop + i * lineHeight;
+                var baseline = lineTop + halfLeading + ascent;
+                drawCanvasTracked(ctx, titleLines[i], contentLeft, baseline, -0.01 * titleSize, function () {
+                    return "#ffffff";
+                });
+            }
+        }
+
+        ctx.font = '400 ' + dataSize + 'px "IBM Plex Mono", monospace';
+        var dataTop = contentTop + titleHeight + gap;
+        var dataBaseline = dataTop + dataSize * 1.025;
+        drawCanvasTracked(ctx, dataLine, contentLeft, dataBaseline, 0.04 * dataSize, function (ch) {
+            return ch === "/" ? "#ffffff" : "#ff1e24";
+        });
+    }
+
+    function ensureTgFonts() {
+        if (tgFontsReady || !document.fonts || typeof document.fonts.load !== "function") {
+            tgFontsReady = true;
+            return;
+        }
+        Promise.all([
+            document.fonts.load('900 150px "Sofia Sans Extra Condensed"', "АСТРОЛЯБИЯ"),
+            document.fonts.load('400 52px "IBM Plex Mono"', "ЧТ 21.01 / 19:00 / ЧЕРДАК ЧАЯ")
+        ]).then(function () {
+            tgFontsReady = true;
+            drawTelegramPreview();
+        }, function () {
+            tgFontsReady = true;
+            drawTelegramPreview();
+        });
+    }
+
+    if (tgTitleInput) {
+        tgTitleInput.addEventListener("input", function () {
+            drawTelegramPreview();
+        });
+    }
+
     // --- Копирование и скачивание ---
 
     function copyText(text) {
@@ -2733,12 +3056,12 @@
         copyText(window.location.href);
     });
 
-    function renderIndicesToTempCanvas(indices) {
+    function renderIndicesToTempCanvas(indices, width, height) {
         var canvas = document.createElement("canvas");
-        canvas.width = OUTPUT_SIZE;
-        canvas.height = OUTPUT_SIZE;
+        canvas.width = width;
+        canvas.height = height;
         var ctx = canvas.getContext("2d");
-        var imageData = ctx.createImageData(OUTPUT_SIZE, OUTPUT_SIZE);
+        var imageData = ctx.createImageData(width, height);
         var data = imageData.data;
         for (var i = 0; i < indices.length; i += 1) {
             var color = colorForIndex(indices[i]);
@@ -2750,22 +3073,6 @@
         }
         ctx.putImageData(imageData, 0, 0);
         return canvas;
-    }
-
-    function indicesForGrain(grain) {
-        if (grain === state.params.grain && state.resultExpanded) {
-            return state.resultExpanded;
-        }
-        var stageA = state.stageA;
-        var stageC = state.stageC;
-        var W = OUTPUT_SIZE / grain;
-        var signalD = computeStageD(stageC.signal, stageA.N, W);
-        var warmMask = null;
-        if (state.params.ink === "mix" && state.params.yellowSource === "warm") {
-            warmMask = getWarmMask(stageA);
-        }
-        var indices = computeStageE(signalD, W, state.params, stageA.color, stageA.N, warmMask);
-        return expandIndices(indices, W, grain);
     }
 
     function saveBlob(blob, filename) {
@@ -2784,25 +3091,25 @@
         }, 1000);
     }
 
-    function downloadResult(telegram) {
+    function downloadResult() {
         if (!state.image || !state.resultExpanded) {
             return;
         }
-        var grain = telegram ? Math.max(state.params.grain, 3) : state.params.grain;
-        var indices = indicesForGrain(grain);
+        var size = outputSize();
+        var indices = state.resultExpanded;
         var colorCount = paletteColorCount(indices);
-        var filename = telegram ? "misk-poster-telegram.png" : "misk-poster.png";
+        var filename = "misk-poster.png";
         if (typeof CompressionStream === "undefined") {
-            var canvas = renderIndicesToTempCanvas(indices);
+            var canvas = renderIndicesToTempCanvas(indices, size.width, size.height);
             canvas.toBlob(function (blob) {
                 saveBlob(blob, filename);
             }, "image/png");
             return;
         }
-        encodeIndexedPNG(indices, colorCount).then(function (bytes) {
+        encodeIndexedPNG(indices, size.width, size.height, colorCount).then(function (bytes) {
             saveBlob(new Blob([bytes], {type: "image/png"}), filename);
         }).catch(function () {
-            var fallbackCanvas = renderIndicesToTempCanvas(indices);
+            var fallbackCanvas = renderIndicesToTempCanvas(indices, size.width, size.height);
             fallbackCanvas.toBlob(function (blob) {
                 saveBlob(blob, filename);
             }, "image/png");
@@ -2810,15 +3117,14 @@
     }
 
     downloadButton.addEventListener("click", function () {
-        downloadResult(false);
-    });
-    downloadTelegramButton.addEventListener("click", function () {
-        downloadResult(true);
+        downloadResult();
     });
 
     // --- Запуск ---
 
     loadUserPresets();
+    configureOutput();
+    ensureTgFonts();
     syncControls();
     drawHistogram(null);
     updateAttributionForSource();
@@ -2831,6 +3137,7 @@
         openCommonsLinkValue(initialHash.file, initialHash.params);
     } else if (initialHash && initialHash.hasParams) {
         state.params = initialHash.params;
+        configureOutput();
         syncControls();
         drawHistogram(null);
         scheduleRender();

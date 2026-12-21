@@ -1,5 +1,9 @@
 {{define "postgen"}}{{template "head" .}}
 <div class="tool" data-postgen
+ data-preview-weekday="{{.Preview.Weekday}}"
+ data-preview-date="{{.Preview.DayMonth}}"
+ data-preview-time="{{.Preview.Time}}"
+ data-preview-place="{{.Preview.Place}}"
  data-msg-loading="{{.PostgenLoading}}"
  data-msg-empty="{{.PostgenEmpty}}"
  data-msg-rate-limited="{{.PostgenRateLimited}}"
@@ -24,8 +28,9 @@
 <main class="tool-work">
 <section class="stage">
 <div class="stage__well" data-postgen-drop>
-<div class="stage__frame" data-postgen-frame data-empty="true">
-<canvas width="1080" height="1080" tabindex="0" role="img" aria-label="{{.PostgenStageLabel}}" data-postgen-output hidden></canvas>
+<div class="stage__frame" data-postgen-frame data-empty="true" data-format="2x3">
+<canvas width="1080" height="1620" tabindex="0" role="img" aria-label="{{.PostgenStageLabel}}" data-postgen-output hidden></canvas>
+<div class="stage__safe" aria-hidden="true" data-postgen-safe></div>
 <div class="stage__empty" data-postgen-stage-empty>
 <p>{{.PostgenStageEmpty}}</p>
 <p class="stage__error" role="status" data-postgen-stage-error hidden></p>
@@ -35,13 +40,17 @@
 </div>
 <div class="stage__bar">
 <label class="stage__zoom"><span class="label">{{.PostgenZoomLabel}}</span><input type="range" min="1" max="4" step="0.01" value="1" data-postgen-zoom><output data-postgen-zoom-value>100%</output></label>
+<div class="seg" role="group" aria-label="{{.PostgenFormatLabel}}">
+<button type="button" class="key" data-postgen-format="2x3" aria-pressed="true">{{.PostgenFormat2x3}}</button>
+<button type="button" class="key" data-postgen-format="1x1" aria-pressed="false">{{.PostgenFormat1x1}}</button>
+</div>
 <button type="button" class="key" data-postgen-rotate aria-label="{{.PostgenRotate}}">↻ 90°</button>
 <button type="button" class="key" data-postgen-flip aria-pressed="false">{{.PostgenFlip}}</button>
 <button type="button" class="key" data-postgen-reset-crop>{{.PostgenResetCropShort}}</button>
 <button type="button" class="key key--hold" data-postgen-compare disabled>{{.PostgenCompare}}</button>
 </div>
 <p class="stage__readout" data-postgen-readout hidden>
-<span>1080×1080</span>
+<span data-postgen-readout-size>1080×1620</span>
 <span>{{.PostgenReadoutGrain}} <b data-postgen-readout-grain>2×</b></span>
 <span>{{.PostgenReadoutRaster}} <b data-postgen-readout-raster></b></span>
 <span>{{.PostgenReadoutInk}} <b data-postgen-readout-ink>0 %</b></span>
@@ -228,8 +237,8 @@
 <div class="postgen__export-block">
 <p class="label">{{.PostgenPreviewHeading}}</p>
 <div class="meeting postgen__preview">
-<div class="meeting__poster postgen__poster" data-postgen-poster>
-<canvas width="1080" height="1080" data-postgen-preview-canvas hidden></canvas>
+<div class="meeting__poster meeting__poster--cover postgen__poster postgen__poster--cover" data-postgen-poster>
+<canvas width="1080" height="1620" data-postgen-preview-canvas hidden></canvas>
 </div>
 <div class="meeting__desc">
 {{template "meeting_head" .Preview}}
@@ -239,8 +248,15 @@
 </div>
 </div>
 </div>
+<div class="postgen__export-block">
+<p class="label">{{.PostgenPreviewTGHeading}}</p>
+<label class="postgen__tg-title">
+<span class="label">{{.PostgenPreviewTGTitleLabel}}</span>
+<input type="text" maxlength="120" value="{{.Preview.Title}}" placeholder="{{.PostgenPreviewTGTitlePlaceholder}}" data-postgen-tg-title>
+</label>
+<canvas class="postgen__tg-preview" width="1080" height="1350" data-postgen-tg-canvas></canvas>
+</div>
 <div class="postgen__export-row">
-<button type="button" class="key postgen__export-button" data-postgen-download-telegram disabled>{{.PostgenDownloadTelegram}}</button>
 <button type="button" class="key postgen__export-button" data-postgen-copy-link>{{.PostgenCopyLink}}</button>
 </div>
 <div class="postgen__export-block">
