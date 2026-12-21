@@ -46,6 +46,7 @@ type Server struct {
 	styles     template.CSS
 	appStyles  template.CSS
 	appJS      string
+	postgenJS  string
 	static     http.Handler
 	miniapp    MiniAppDependencies
 	membership *membershipCache
@@ -74,6 +75,11 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 		return nil, err
 	}
 	appJSSum := sha256.Sum256(appJS)
+	postgenJS, err := assets.ReadFile("static/postgen.js")
+	if err != nil {
+		return nil, err
+	}
+	postgenJSSum := sha256.Sum256(postgenJS)
 	staticFS, err := fs.Sub(assets, "static")
 	if err != nil {
 		return nil, err
@@ -90,6 +96,7 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 		styles:     template.CSS(css),
 		appStyles:  template.CSS(appCSS),
 		appJS:      "/static/miniapp.js?v=" + hex.EncodeToString(appJSSum[:4]),
+		postgenJS:  "/static/postgen.js?v=" + hex.EncodeToString(postgenJSSum[:4]),
 		static:     http.FileServer(http.FS(staticFS)),
 		miniapp:    miniapp,
 		membership: newMembershipCache(membershipCacheTTL, now),
@@ -150,6 +157,7 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/app/meetings/{slug}", s.appMeeting)
 		r.Get("/app/me", s.appMe)
 		r.Get("/app/survey/{id}", s.appSurvey)
+		r.Get("/postgen", s.postgen)
 		r.Group(func(r chi.Router) {
 			r.Use(noStore)
 			r.Get("/api/miniapp/me", s.miniAppMe)

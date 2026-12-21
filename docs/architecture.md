@@ -34,7 +34,7 @@
 - SQL есть только в `internal/store`. Запросы строятся через Squirrel и хелперы `getSelect`, `selectSelect`, `execSQL`, `insertRow`, `updateRow`, `updateRowBy`, транзакции — через `inTx`. Прямые вызовы `ExecContext`, `GetContext`, `SelectContext` запрещены линтером `forbidigo`; `//nolint:forbidigo` остаётся только в этих хелперах и для `VACUUM INTO`.
 - Обращения к Telegram есть только в `internal/telegram`. Пакеты `bot` и `site` работают с ним через интерфейс, в тестах подставляется фейковый клиент.
 - Пользовательские тексты берутся только из базы через `internal/texts`.
-- Шаблоны сайта лежат в `internal/site/templates/*.html`, CSS — в `internal/site/static/style.css`, JavaScript Mini App — в `internal/site/static/miniapp.js`. Всё это встроено в бинарник.
+- Шаблоны сайта лежат в `internal/site/templates/*.html`, CSS — в `internal/site/static/style.css`, JavaScript сайта — `internal/site/static/miniapp.js` (Mini App) и `internal/site/static/postgen.js` (генератор иллюстраций). Всё это встроено в бинарник.
 
 ## База данных
 
@@ -116,7 +116,7 @@
 
 ## Сайт и Mini App
 
-Страницы собираются на сервере из HTML-шаблонов и данных базы, поэтому поисковик получает готовый текст. CSS сайта и Mini App встраивается в HTML. Файл `miniapp.js` отдаётся с адреса `/static/miniapp.js?v=<хэш содержимого>`, с изменением файла адрес меняется и кэш сбрасывается.
+Страницы собираются на сервере из HTML-шаблонов и данных базы, поэтому поисковик получает готовый текст. CSS сайта и Mini App встраивается в HTML. Файлы `miniapp.js` и `postgen.js` отдаются с адресами `/static/miniapp.js?v=<хэш содержимого>` и `/static/postgen.js?v=<хэш содержимого>`: с изменением файла адрес меняется и кэш сбрасывается.
 
 | Что | Заголовок кэширования |
 |---|---|
@@ -124,7 +124,9 @@
 | `/media/posters/{id}` | `public, max-age=31536000, immutable` |
 | `/api/miniapp/*` | `no-store` |
 
-Маршруты `/app*` и `/api/miniapp/*` отдают `X-Robots-Tag: noindex, nofollow` в любой среде.
+Маршруты `/app*`, `/api/miniapp/*` и `/postgen` отдают `X-Robots-Tag: noindex, nofollow` в любой среде.
+
+`GET /postgen` отдаёт страницу генератора иллюстраций (`templates/postgen.html` и `postgen.js`). Сервер не ищет и не хранит картинки: запросы к Wikimedia Commons идут из браузера, обработка (кроп, светлость, контрастность, уровни и дизеринг с подмешиванием жёлтого в красный штрих) выполняется на canvas, результат скачивается там же. Маршрута нет в меню, `sitemap.xml` и `robots.txt`.
 
 Все ответы содержат `X-Content-Type-Options: nosniff` и `Referrer-Policy: strict-origin-when-cross-origin`. На маршрутах вне `/app*` выставляется `X-Frame-Options: DENY`; на `/app*` его нет, потому что Mini App открывается во фрейме web.telegram.org. Афиши отдаются с `Content-Type` только из белого списка (`image/png`, `image/jpeg`, `image/webp`), иначе `application/octet-stream`.
 

@@ -1,0 +1,261 @@
+{{define "postgen"}}{{template "head" .}}
+<div class="tool" data-postgen
+ data-msg-loading="{{.PostgenLoading}}"
+ data-msg-empty="{{.PostgenEmpty}}"
+ data-msg-rate-limited="{{.PostgenRateLimited}}"
+ data-msg-search-error="{{.PostgenSearchError}}"
+ data-msg-network-error="{{.PostgenNetworkError}}"
+ data-msg-query-required="{{.PostgenQueryRequired}}"
+ data-msg-image-loading="{{.PostgenImageLoading}}"
+ data-msg-image-error="{{.PostgenImageError}}"
+ data-msg-pick="{{.PostgenPick}}"
+ data-msg-copied="{{.PostgenCopied}}"
+ data-msg-copy-error="{{.PostgenCopyError}}"
+ data-msg-link-invalid="{{.PostgenLinkInvalid}}"
+ data-msg-link-not-found="{{.PostgenLinkNotFound}}"
+ data-msg-link-license="{{.PostgenLinkLicense}}"
+ data-msg-credit-local="{{.PostgenCreditLocal}}"
+ data-msg-off="{{.PostgenOff}}">
+<header class="tool-head">
+<a class="tool-head__logo" href="/" aria-label="{{.FooterText}}"><img src="/static/logo.png" alt="" width="52" height="52"></a>
+<h1 class="tool-head__title">{{.PostgenHeading}}</h1>
+<p class="tool-head__file" data-postgen-file-info></p>
+</header>
+<main class="tool-work">
+<section class="stage">
+<div class="stage__well" data-postgen-drop>
+<div class="stage__frame" data-postgen-frame data-empty="true">
+<canvas width="1080" height="1080" tabindex="0" role="img" aria-label="{{.PostgenStageLabel}}" data-postgen-output hidden></canvas>
+<div class="stage__empty" data-postgen-stage-empty>
+<p>{{.PostgenStageEmpty}}</p>
+<p class="stage__error" role="status" data-postgen-stage-error hidden></p>
+</div>
+<span class="stage__hint" data-postgen-drag-hint hidden>{{.PostgenDragHint}}</span>
+</div>
+</div>
+<div class="stage__bar">
+<label class="stage__zoom"><span class="label">{{.PostgenZoomLabel}}</span><input type="range" min="1" max="4" step="0.01" value="1" data-postgen-zoom><output data-postgen-zoom-value>100%</output></label>
+<button type="button" class="key" data-postgen-rotate aria-label="{{.PostgenRotate}}">↻ 90°</button>
+<button type="button" class="key" data-postgen-flip aria-pressed="false">{{.PostgenFlip}}</button>
+<button type="button" class="key" data-postgen-reset-crop>{{.PostgenResetCropShort}}</button>
+<button type="button" class="key key--hold" data-postgen-compare disabled>{{.PostgenCompare}}</button>
+</div>
+<p class="stage__readout" data-postgen-readout hidden>
+<span>1080×1080</span>
+<span>{{.PostgenReadoutGrain}} <b data-postgen-readout-grain>2×</b></span>
+<span>{{.PostgenReadoutRaster}} <b data-postgen-readout-raster></b></span>
+<span>{{.PostgenReadoutInk}} <b data-postgen-readout-ink>0 %</b></span>
+</p>
+</section>
+<section class="panel">
+<div class="tabs" role="tablist">
+<button type="button" role="tab" id="postgen-tab-source" aria-selected="true" aria-controls="postgen-pane-source" tabindex="0" data-postgen-tab="source">{{.PostgenSourceHeading}}</button>
+<button type="button" role="tab" id="postgen-tab-tone" aria-selected="false" aria-controls="postgen-pane-tone" tabindex="-1" data-postgen-tab="tone">{{.PostgenToneHeading}}</button>
+<button type="button" role="tab" id="postgen-tab-clean" aria-selected="false" aria-controls="postgen-pane-clean" tabindex="-1" data-postgen-tab="clean">{{.PostgenCleanHeading}}</button>
+<button type="button" role="tab" id="postgen-tab-raster" aria-selected="false" aria-controls="postgen-pane-raster" tabindex="-1" data-postgen-tab="raster">{{.PostgenRasterHeading}}</button>
+<button type="button" role="tab" id="postgen-tab-color" aria-selected="false" aria-controls="postgen-pane-color" tabindex="-1" data-postgen-tab="color">{{.PostgenInkLabel}}</button>
+<button type="button" role="tab" id="postgen-tab-export" aria-selected="false" aria-controls="postgen-pane-export" tabindex="-1" data-postgen-tab="export">{{.PostgenExportHeading}}</button>
+</div>
+<div class="panel__body">
+<section class="pane" role="tabpanel" id="postgen-pane-source" aria-labelledby="postgen-tab-source" data-postgen-pane="source">
+<p class="postgen__status" role="status" aria-live="polite" data-postgen-image-status hidden></p>
+<p class="postgen__status" role="status" aria-live="polite" data-postgen-search-status hidden></p>
+<p class="postgen__status" role="status" aria-live="polite" data-postgen-link-status hidden></p>
+<p class="postgen__block-label">{{.PostgenSearchHeading}}</p>
+<form class="field" data-postgen-form novalidate>
+<label class="visually-hidden" for="postgen-query">{{.PostgenQueryLabel}}</label>
+<input id="postgen-query" type="search" autocomplete="off" placeholder="{{.PostgenQueryPlaceholder}}" data-postgen-query>
+<button class="key" type="submit" data-postgen-search-submit>{{.PostgenSearchSubmit}}</button>
+</form>
+<div class="postgen__suggestions">
+<span class="postgen__meta">{{.PostgenSuggestionsLabel}}</span>
+<button type="button" class="key" data-postgen-suggestion="{{.PostgenSuggestionEngraving}}">{{.PostgenSuggestionEngraving}}</button>
+<button type="button" class="key" data-postgen-suggestion="{{.PostgenSuggestionEtching}}">{{.PostgenSuggestionEtching}}</button>
+<button type="button" class="key" data-postgen-suggestion="{{.PostgenSuggestionPlate}}">{{.PostgenSuggestionPlate}}</button>
+<button type="button" class="key" data-postgen-suggestion="{{.PostgenSuggestionWoodcut}}">{{.PostgenSuggestionWoodcut}}</button>
+<button type="button" class="key" data-postgen-suggestion="{{.PostgenSuggestionPhoto}}">{{.PostgenSuggestionPhoto}}</button>
+</div>
+<ul class="postgen__results" data-postgen-results hidden></ul>
+<button type="button" class="key postgen__more" data-postgen-more hidden>{{.PostgenMoreSubmit}}</button>
+<form class="field" data-postgen-link-form novalidate>
+<label class="visually-hidden" for="postgen-link">{{.PostgenLinkLabel}}</label>
+<input id="postgen-link" type="text" autocomplete="off" placeholder="{{.PostgenLinkPlaceholder}}" data-postgen-link>
+<button class="key" type="submit" data-postgen-link-submit>{{.PostgenLinkOpen}}</button>
+</form>
+<div class="postgen__file-block">
+<label class="key postgen__file-button">
+<span>{{.PostgenFileLabel}}</span>
+<input class="visually-hidden" type="file" accept="image/*" data-postgen-file>
+</label>
+<p class="postgen__hint">{{.PostgenFileHint}}</p>
+</div>
+</section>
+<section class="pane" role="tabpanel" id="postgen-pane-tone" aria-labelledby="postgen-tab-tone" data-postgen-pane="tone" hidden>
+<div class="row row--seg">
+<span class="label">{{.PostgenToneHeading}}</span>
+<div class="seg">
+<button type="button" class="key" data-postgen-preset="pale" aria-pressed="true">{{.PostgenPresetPale}}</button>
+<button type="button" class="key" data-postgen-preset="dark" aria-pressed="false">{{.PostgenPresetDark}}</button>
+<button type="button" class="key" data-postgen-preset="photo" aria-pressed="false">{{.PostgenPresetPhoto}}</button>
+</div>
+</div>
+<div class="row row--seg">
+<span class="label">{{.PostgenChannelLabel}}</span>
+<div class="seg">
+<button type="button" class="key" data-postgen-channel="luma" aria-pressed="true">{{.PostgenChannelLuma}}</button>
+<button type="button" class="key" data-postgen-channel="r" aria-pressed="false">{{.PostgenChannelR}}</button>
+<button type="button" class="key" data-postgen-channel="g" aria-pressed="false">{{.PostgenChannelG}}</button>
+<button type="button" class="key" data-postgen-channel="b" aria-pressed="false">{{.PostgenChannelB}}</button>
+</div>
+</div>
+<div class="row row--seg">
+<span class="label">{{.PostgenInvert}}</span>
+<div class="seg">
+<button type="button" class="key" data-postgen-invert="on" aria-pressed="true">{{.PostgenInvertOn}}</button>
+<button type="button" class="key" data-postgen-invert="off" aria-pressed="false">{{.PostgenInvertOff}}</button>
+</div>
+</div>
+<div class="hist">
+<p class="label">{{.PostgenHistogramLabel}}</p>
+<canvas class="postgen__histogram" width="256" height="56" data-postgen-histogram></canvas>
+</div>
+<label class="row">
+<span class="label">{{.PostgenBlackLabel}}</span>
+<input type="range" min="0" max="99" step="1" value="24" data-postgen-black>
+<output data-postgen-black-value>24%</output>
+</label>
+<label class="row">
+<span class="label">{{.PostgenWhiteLabel}}</span>
+<input type="range" min="1" max="100" step="1" value="50" data-postgen-white>
+<output data-postgen-white-value>50%</output>
+</label>
+<label class="row">
+<span class="label">{{.PostgenGammaLabel}}</span>
+<input type="range" min="0.3" max="3" step="0.05" value="1" data-postgen-gamma>
+<output data-postgen-gamma-value>1.00</output>
+</label>
+<div class="row row--seg">
+<span class="label"></span>
+<div class="seg">
+<button type="button" class="key" data-postgen-auto>{{.PostgenAuto}}</button>
+</div>
+</div>
+<div class="user-presets" data-postgen-user-presets>
+<p class="postgen__block-label">{{.PostgenUserPresetsLabel}}</p>
+<div class="field field--preset">
+<select class="postgen__select" aria-label="{{.PostgenUserPresetsLabel}}" data-postgen-preset-select></select>
+<button type="button" class="key" data-postgen-preset-apply>{{.PostgenPresetApply}}</button>
+<button type="button" class="key" data-postgen-preset-delete>{{.PostgenPresetDelete}}</button>
+</div>
+<div class="field">
+<input class="postgen__input postgen__input--compact" type="text" maxlength="40" placeholder="{{.PostgenPresetName}}" aria-label="{{.PostgenPresetName}}" data-postgen-preset-name>
+<button type="button" class="key" data-postgen-preset-save>{{.PostgenPresetSave}}</button>
+</div>
+</div>
+</section>
+<section class="pane" role="tabpanel" id="postgen-pane-clean" aria-labelledby="postgen-tab-clean" data-postgen-pane="clean" hidden>
+<label class="row">
+<span class="label">{{.PostgenBlurLabel}}</span>
+<input type="range" min="0" max="3" step="0.5" value="0" data-postgen-blur>
+<output data-postgen-blur-value>0.0</output>
+</label>
+<label class="row">
+<span class="label">{{.PostgenLocalLabel}}</span>
+<input type="range" min="0" max="100" step="1" value="0" data-postgen-local>
+<output data-postgen-local-value>0%</output>
+</label>
+<label class="row">
+<span class="label">{{.PostgenKnockLabel}}</span>
+<input type="range" min="0" max="30" step="1" value="0" data-postgen-knock>
+<output data-postgen-knock-value>{{.PostgenOff}}</output>
+</label>
+</section>
+<section class="pane" role="tabpanel" id="postgen-pane-raster" aria-labelledby="postgen-tab-raster" data-postgen-pane="raster" hidden>
+<div class="row row--select">
+<label class="label" for="postgen-dither">{{.PostgenDitherLabel}}</label>
+<select id="postgen-dither" data-postgen-dither>
+<option value="o2x2">{{.PostgenDitherO2x2}}</option>
+<option value="o4x4">{{.PostgenDitherO4x4}}</option>
+<option value="o8x8">{{.PostgenDitherO8x8}}</option>
+<option value="h4x4a">{{.PostgenDitherH4x4a}}</option>
+<option value="h6x6a">{{.PostgenDitherH6x6a}}</option>
+<option value="h8x8a">{{.PostgenDitherH8x8a}}</option>
+<option value="threshold">{{.PostgenDitherThreshold}}</option>
+<option value="atkinson">{{.PostgenDitherAtkinson}}</option>
+<option value="fs">{{.PostgenDitherFs}}</option>
+</select>
+</div>
+<div class="row row--seg">
+<span class="label">{{.PostgenGrainLabel}}</span>
+<div class="seg">
+<button type="button" class="key" data-postgen-grain="1" aria-pressed="false">1×</button>
+<button type="button" class="key" data-postgen-grain="2" aria-pressed="true">2×</button>
+<button type="button" class="key" data-postgen-grain="3" aria-pressed="false">3×</button>
+<button type="button" class="key" data-postgen-grain="4" aria-pressed="false">4×</button>
+</div>
+</div>
+<div class="row row--seg">
+<span class="label">{{.PostgenSpeckLabel}}</span>
+<div class="seg">
+<button type="button" class="key" data-postgen-speck="0" aria-pressed="true" disabled>{{.PostgenOff}}</button>
+<button type="button" class="key" data-postgen-speck="1" aria-pressed="false" disabled>1</button>
+<button type="button" class="key" data-postgen-speck="2" aria-pressed="false" disabled>2</button>
+</div>
+</div>
+</section>
+<section class="pane" role="tabpanel" id="postgen-pane-color" aria-labelledby="postgen-tab-color" data-postgen-pane="color" hidden>
+<div class="row row--seg">
+<span class="label">{{.PostgenInkLabel}}</span>
+<div class="seg">
+<button type="button" class="key" data-postgen-ink="red" aria-pressed="true"><span class="postgen__swatch postgen__swatch--red" aria-hidden="true"></span>{{.PostgenInkRed}}</button>
+<button type="button" class="key" data-postgen-ink="mix" aria-pressed="false"><span class="postgen__swatches" aria-hidden="true"><span class="postgen__swatch postgen__swatch--red"></span><span class="postgen__swatch postgen__swatch--yellow"></span></span>{{.PostgenInkMix}}</button>
+</div>
+</div>
+<div class="row row--seg" data-postgen-yellow-source-group hidden>
+<span class="label"></span>
+<div class="seg">
+<button type="button" class="key" data-postgen-yellow-source="tone" aria-pressed="true">{{.PostgenYellowTone}}</button>
+<button type="button" class="key" data-postgen-yellow-source="warm" aria-pressed="false">{{.PostgenYellowWarm}}</button>
+</div>
+</div>
+<label class="row" data-postgen-yellow-split-group hidden>
+<span class="label">{{.PostgenYellowSplitLabel}}</span>
+<input type="range" min="50" max="95" step="1" value="50" data-postgen-yellow-split>
+<output data-postgen-yellow-split-value>50%</output>
+</label>
+</section>
+<section class="pane" role="tabpanel" id="postgen-pane-export" aria-labelledby="postgen-tab-export" data-postgen-pane="export" hidden>
+<div class="postgen__export-block">
+<p class="label">{{.PostgenPreviewHeading}}</p>
+<div class="meeting postgen__preview">
+<div class="meeting__poster postgen__poster" data-postgen-poster>
+<canvas width="1080" height="1080" data-postgen-preview-canvas hidden></canvas>
+</div>
+<div class="meeting__desc">
+{{template "meeting_head" .Preview}}
+<section class="meeting__intro">
+<p class="meeting__title">{{.Preview.Title}}</p>
+</section>
+</div>
+</div>
+</div>
+<div class="postgen__export-row">
+<button type="button" class="key postgen__export-button" data-postgen-download-telegram disabled>{{.PostgenDownloadTelegram}}</button>
+<button type="button" class="key postgen__export-button" data-postgen-copy-link>{{.PostgenCopyLink}}</button>
+</div>
+<div class="postgen__export-block">
+<label class="label" for="postgen-credit">{{.PostgenCreditHeading}}</label>
+<textarea class="postgen__credit" id="postgen-credit" rows="3" readonly data-postgen-credit placeholder="{{.PostgenCreditEmpty}}"></textarea>
+<button type="button" class="key" data-postgen-copy disabled>{{.PostgenCopy}}</button>
+<p class="postgen__status" role="status" aria-live="polite" data-postgen-copy-status hidden></p>
+</div>
+</section>
+</div>
+<div class="panel__foot">
+<button type="button" class="bar bar--link" data-postgen-download disabled>{{.PostgenDownload}}</button>
+</div>
+</section>
+</main>
+</div>
+<script src="{{.PostgenJS}}" defer></script>
+{{template "foot" .}}{{end}}
