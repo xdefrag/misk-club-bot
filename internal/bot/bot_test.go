@@ -826,7 +826,12 @@ func TestEditTitleAndDescription(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Описание встречи", updated.Description)
 	assert.Contains(t, fake.captions[len(fake.captions)-1].caption, "Описание встречи")
-	assert.Contains(t, fake.lastText().text, "Описание встречи")
+	card := fake.lastText().text
+	assert.Contains(t, card, "Название встречи\n\n📅")
+	date := strings.Index(card, "📅")
+	place := strings.Index(card, "📍")
+	description := strings.Index(card, "Описание встречи")
+	assert.True(t, date < place && place < description)
 }
 
 func TestVisitorSubmitsApplication(t *testing.T) {

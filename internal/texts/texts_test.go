@@ -51,6 +51,7 @@ func TestSeedTemplatesParseAndRender(t *testing.T) {
 	description := strings.Index(announcement.Text, "Описание встречи")
 	topics := strings.Index(announcement.Text, "● Тема")
 	assert.True(t, title < date && date < place && place < description && description < topics)
+	assert.Contains(t, announcement.Text, "Тестовая встреча\n\n📅 12.12.2026 19:00")
 }
 
 func TestAnnouncementDefaults(t *testing.T) {
