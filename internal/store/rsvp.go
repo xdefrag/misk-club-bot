@@ -603,22 +603,6 @@ func (s *Store) PendingRoundClosure(ctx context.Context, meetingID int64) (bool,
 	return count > 0, err
 }
 
-// RequeueStoppedRoundClosures восстанавливает действия закрытия остановленных
-// раундов, ошибочно оставленные в cancelled до обновления. Возвращает число
-// восстановленных действий.
-func (s *Store) RequeueStoppedRoundClosures(ctx context.Context, now int64) (int64, error) {
-	res, err := execSQL(ctx, s.db, squirrel.Update("scheduled_action").
-		Set("state", "scheduled").
-		Set("run_at", now).
-		Set("updated_at", now).
-		Where(squirrel.Eq{"kind": "rsvp_close", "state": "cancelled"}).
-		Where("round_id IN (SELECT id FROM rsvp_round WHERE state = ? AND chat_id <> 0 AND message_id <> 0)", "stopped"))
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
 // ActiveRSVPRounds возвращает все запланированные и открытые раунды.
 func (s *Store) ActiveRSVPRounds(ctx context.Context) ([]RSVPRound, error) {
 	var list []RSVPRound

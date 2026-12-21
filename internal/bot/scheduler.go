@@ -46,11 +46,9 @@ func (s *Service) RunScheduler(ctx context.Context) {
 	}
 }
 
-// RunSchedulerOnce выполняет один полный проход планировщика: восстановление
-// прерванных действий, сверку раундов, создание расписаний и запуск
-// просроченных действий.
+// RunSchedulerOnce выполняет один полный проход планировщика: сверку раундов,
+// создание расписаний, очистку журналов и запуск просроченных действий.
 func (s *Service) RunSchedulerOnce(ctx context.Context) {
-	s.recoverStoppedRoundClosures(ctx)
 	s.reconcileRSVPRounds(ctx)
 	s.ensureUpcomingRounds(ctx)
 	s.recoverInterruptedActions(ctx)
@@ -78,19 +76,6 @@ func (s *Service) pruneHistory(ctx context.Context) {
 	}
 	if updates > 0 || errorsCount > 0 {
 		logx.From(ctx).Info("database.pruned", "updates", updates, "errors", errorsCount)
-	}
-}
-
-// recoverStoppedRoundClosures восстанавливает действия закрытия остановленных
-// раундов, ошибочно оставленные в cancelled до обновления.
-func (s *Service) recoverStoppedRoundClosures(ctx context.Context) {
-	count, err := s.store.RequeueStoppedRoundClosures(ctx, s.now().Unix())
-	if err != nil {
-		logx.Fail(ctx, s.store, "rsvp.recover_stopped_closures_failed", err, "attempts", 0, "recovery_state", "next_tick")
-		return
-	}
-	if count > 0 {
-		logx.From(ctx).Info("rsvp.stopped_closures_requeued", "count", count)
 	}
 }
 
