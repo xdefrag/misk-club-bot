@@ -39,14 +39,15 @@ body {
     background: var(--color-bg);
     border-right: var(--border);
     border-left: var(--border);
+    padding-top: var(--safe-top);
 }
 
-/* Шапки нет: сверху только отступ под системную шапку Telegram,
-   снизу — место под фиксированную навигацию. */
+/* Шапки нет: отступ под системную шапку Telegram — у рамки .app, под ним
+   красная линия — верхний край рамки; снизу место под навигацию. */
 .app-main {
     flex: 1 0 auto;
     min-width: 0;
-    padding-top: var(--safe-top);
+    border-top: var(--border);
     padding-bottom: calc(var(--app-nav-height) + var(--safe-bottom));
 }
 

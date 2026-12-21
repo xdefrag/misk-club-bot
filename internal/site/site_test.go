@@ -129,7 +129,7 @@ func TestHomePageShowsNextMeeting(t *testing.T) {
 	assert.Contains(t, body, "Участвовать →")
 	// Под превью архива — ссылка на весь архив с числом прошедших встреч.
 	assert.Contains(t, body, `<a class="home-archive__all" href="/archive" aria-label="Архив встреч">`)
-	assert.Contains(t, body, "001 →")
+	assert.Contains(t, body, "Все 001 →")
 	assert.NotContains(t, body, "Архив встреч →")
 	assert.Contains(t, body, `application/ld+json`)
 	assert.Contains(t, body, `https://misk.club/archive/`+m.Slug)

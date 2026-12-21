@@ -46,8 +46,8 @@
     border-top: var(--border);
 }
 
-/* Ссылка на весь архив под строками: справа общее число встреч и стрелка,
-   крупно акцидентным шрифтом — как даты в строках архива. */
+/* Ссылка на весь архив под строками: справа «ВСЕ 025 →» — общее число
+   встреч, крупно акцидентным шрифтом, как даты в строках архива. */
 .home-archive__all {
     display: flex;
     align-items: center;
@@ -62,6 +62,9 @@
     line-height: 1;
     font-variant-numeric: tabular-nums;
     text-decoration: none;
+    text-transform: uppercase;
+    /* Пробел узкого шрифта тесен между «ВСЕ» и числом. */
+    word-spacing: 0.15em;
 }
 
 .home-archive__all:hover,
