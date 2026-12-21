@@ -514,7 +514,7 @@ func TestEditMeetingUpdatesPublicationOnce(t *testing.T) {
 
 	oldPoster, err := st.TelegramPoster(ctx, m.ID)
 	require.NoError(t, err)
-	fake.callback(service, 100, fmt.Sprintf("mtg:poster:%d", m.ID))
+	fake.callback(service, 100, fmt.Sprintf("mtg:tgposter:%d", m.ID))
 	service.HandleUpdate(ctx, fake.photoUpdate(100))
 	require.Len(t, fake.medias, 1)
 	assert.Equal(t, "big", fake.medias[0].photo.FileID)

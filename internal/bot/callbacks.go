@@ -25,6 +25,8 @@ const (
 	cbMeetingDeleteTopic     = "mtg:dtopic:"
 	cbMeetingPlace           = "mtg:place:"
 	cbMeetingPoster          = "mtg:poster:"
+	cbMeetingTGPoster        = "mtg:tgposter:"
+	cbMeetingRebuildPoster   = "mtg:rebuildposter:"
 	cbMeetingSync            = "mtg:sync:"
 	cbMeetingCancel          = "mtg:cancel:"
 	cbMeetingCancelYes       = "mtg:cancelyes:"
@@ -148,7 +150,13 @@ func (s *Service) callbackRoutes() []callbackRoute {
 			return s.startStep(ctx, user.ID, args[0], "place")
 		}},
 		{prefix: cbMeetingPoster, arity: 1, handle: func(ctx context.Context, user models.User, args []int64) error {
-			return s.startStep(ctx, user.ID, args[0], "poster")
+			return s.startStep(ctx, user.ID, args[0], "illustration")
+		}},
+		{prefix: cbMeetingTGPoster, arity: 1, handle: func(ctx context.Context, user models.User, args []int64) error {
+			return s.startStep(ctx, user.ID, args[0], "tg_poster")
+		}},
+		{prefix: cbMeetingRebuildPoster, arity: 1, handle: func(ctx context.Context, user models.User, args []int64) error {
+			return s.rebuildTelegramPoster(ctx, user, args[0])
 		}},
 		{prefix: cbMeetingSync, arity: 1, handle: func(ctx context.Context, user models.User, args []int64) error {
 			return s.syncAction(ctx, user, args[0])

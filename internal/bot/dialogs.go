@@ -52,7 +52,7 @@ func (s *Service) handleMessage(ctx context.Context, msg *models.Message) error 
 		return fmt.Errorf("load dialog: %w", err)
 	}
 
-	if len(msg.Photo) > 0 && state.Step == "poster" {
+	if state.Flow == "meeting" && (state.Step == "illustration" || state.Step == "tg_poster" || state.Step == "poster") && (len(msg.Photo) > 0 || msg.Document != nil) {
 		return s.handlePhotoInput(ctx, user, state, msg)
 	}
 	if state.Flow == "application_review" && state.Step == "reject_reason" && text == "" {
@@ -190,11 +190,19 @@ func (s *Service) handleTextInput(ctx context.Context, user models.User, state s
 }
 
 func (s *Service) handlePhotoInput(ctx context.Context, user models.User, state store.DialogState, msg *models.Message) error {
-	if state.Flow != "meeting" || state.Step != "poster" {
+	if state.Flow != "meeting" {
 		s.sendKey(ctx, user.ID, "bot.meeting.ask_poster", nil, telegram.Markup{})
 		return nil
 	}
-	return s.replacePoster(ctx, user, state.MeetingID, msg)
+	switch state.Step {
+	case "illustration", "poster":
+		return s.uploadPoster(ctx, user, state.MeetingID, store.PosterRoleSite, msg)
+	case "tg_poster":
+		return s.uploadPoster(ctx, user, state.MeetingID, store.PosterRoleTelegram, msg)
+	default:
+		s.sendKey(ctx, user.ID, "bot.meeting.ask_poster", nil, telegram.Markup{})
+		return nil
+	}
 }
 
 func (s *Service) handleCallback(ctx context.Context, cq *models.CallbackQuery) error {
@@ -295,8 +303,10 @@ func (s *Service) startStep(ctx context.Context, chatID, meetingID int64, step s
 		s.sendInputKey(ctx, chatID, "bot.meeting.ask_topic", nil)
 	case "place":
 		s.sendInputKey(ctx, chatID, "bot.meeting.ask_place", nil)
-	case "poster":
+	case "illustration", "poster":
 		s.sendInputKey(ctx, chatID, "bot.meeting.ask_poster", nil)
+	case "tg_poster":
+		s.sendInputKey(ctx, chatID, "bot.meeting.ask_tg_poster", nil)
 	}
 	return nil
 }

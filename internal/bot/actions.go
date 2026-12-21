@@ -399,7 +399,7 @@ func (s *Service) updateDescription(ctx context.Context, user models.User, meeti
 	return nil
 }
 
-func (s *Service) replacePoster(ctx context.Context, user models.User, meetingID int64, msg *models.Message) error {
+func (s *Service) rebuildTelegramPoster(ctx context.Context, user models.User, meetingID int64) error {
 	who := actorFromUser(user)
 	m, err := s.store.Meeting(ctx, meetingID)
 	if err != nil {
@@ -408,42 +408,16 @@ func (s *Service) replacePoster(ctx context.Context, user models.User, meetingID
 	if !s.ensureEditable(ctx, user.ID, m) {
 		return nil
 	}
-	if len(msg.Photo) == 0 {
-		s.sendKey(ctx, user.ID, "bot.meeting.ask_poster", nil, telegram.Markup{})
-		return nil
+	if err := s.store.RemoveCurrentPoster(ctx, meetingID, store.PosterRoleTelegram, auditEntry(who, "meeting.poster_reset", "poster", 0, map[string]any{
+		"meeting_id": meetingID,
+	})); err != nil {
+		return fmt.Errorf("remove telegram poster: %w", err)
 	}
-	var largest models.PhotoSize
-	for _, size := range msg.Photo {
-		if size.Width*size.Height > largest.Width*largest.Height {
-			largest = size
-		}
-	}
-	current, err := s.store.TelegramPoster(ctx, meetingID)
-	if err != nil && !store.ErrNoRows(err) {
-		return fmt.Errorf("load current poster: %w", err)
-	}
-	if current.TGFileID != "" && current.TGFileID == largest.FileID {
-		s.finishAction(ctx, user.ID, meetingID)
-		return nil
-	}
-	data, err := s.tg.DownloadFile(ctx, largest.FileID)
+	asset, err := s.ensureTelegramPoster(ctx, m)
 	if err != nil {
-		s.failTelegram(ctx, "download_poster", err)
-		s.sendCommonErrorCause(ctx, user.ID, err)
-		return nil
+		return fmt.Errorf("ensure telegram poster: %w", err)
 	}
-	asset, err := s.store.ReplacePoster(ctx, meetingID, store.PosterAsset{
-		Role:     store.PosterRoleTelegram,
-		Source:   "uploaded",
-		MimeType: "image/jpeg",
-		Data:     data,
-		TGFileID: largest.FileID,
-	}, auditEntry(who, "meeting.poster_replaced", "poster", 0, map[string]any{"meeting_id": meetingID}))
-	if err != nil {
-		return fmt.Errorf("replace poster: %w", err)
-	}
-	logx.From(ctx).Info("meeting.poster_replaced", "meeting_id", meetingID, "poster_id", asset.ID)
-
+	logx.From(ctx).Info("meeting.poster_rebuilt", "meeting_id", meetingID, "poster_id", asset.ID, "role", asset.Role)
 	s.syncPublication(ctx, m, who, "")
 	s.finishAction(ctx, user.ID, meetingID)
 	return nil

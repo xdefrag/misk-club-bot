@@ -97,7 +97,13 @@ func (s *Service) meetingMenu(ctx context.Context, chatID, meetingID int64) bool
 		s.failDB(ctx, "latest_rsvp_round", err)
 	}
 
-	rows, ok := s.meetingButtons(ctx, meetingID, m, len(topics) > 0, active, hasRSVP)
+	manualTelegram := false
+	if p, err := s.store.TelegramPoster(ctx, meetingID); err == nil {
+		manualTelegram = p.Role == store.PosterRoleTelegram && p.Source == "uploaded" && p.RenderKey == ""
+	} else if !store.ErrNoRows(err) {
+		s.failDB(ctx, "telegram_poster", err)
+	}
+	rows, ok := s.meetingButtons(ctx, meetingID, m, len(topics) > 0, active, hasRSVP, manualTelegram)
 	if !ok {
 		return false
 	}
@@ -108,7 +114,7 @@ func (s *Service) meetingMenu(ctx context.Context, chatID, meetingID int64) bool
 	return true
 }
 
-func (s *Service) meetingButtons(ctx context.Context, meetingID int64, m store.Meeting, hasTopics, active, hasRSVP bool) ([][]telegram.Button, bool) {
+func (s *Service) meetingButtons(ctx context.Context, meetingID int64, m store.Meeting, hasTopics, active, hasRSVP, manualTelegram bool) ([][]telegram.Button, bool) {
 	add := func(key, data string, row *[]telegram.Button) bool {
 		text, ok := s.button(ctx, key)
 		if !ok {
@@ -156,6 +162,20 @@ func (s *Service) meetingButtons(ctx context.Context, meetingID int64, m store.M
 		return nil, false
 	}
 	rows = append(rows, row)
+
+	row = nil
+	if !add("bot.btn.tg_poster", fmt.Sprintf(cbMeetingTGPoster+"%d", meetingID), &row) {
+		return nil, false
+	}
+	rows = append(rows, row)
+
+	if manualTelegram {
+		row = nil
+		if !add("bot.btn.rebuild_poster", fmt.Sprintf(cbMeetingRebuildPoster+"%d", meetingID), &row) {
+			return nil, false
+		}
+		rows = append(rows, row)
+	}
 
 	row = nil
 	if active {
