@@ -86,11 +86,18 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Configure SSH
+        env:
+          KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
         run: |
           install -m 0700 -d ~/.ssh
           printf '%s\n' "${{ secrets.SSH_DEPLOY_KEY }}" > ~/.ssh/id_ed25519
           chmod 0600 ~/.ssh/id_ed25519
-          ssh-keyscan -H "${{ secrets.SSH_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
+          if [ -z "$KNOWN_HOSTS" ]; then
+            echo "SSH_KNOWN_HOSTS secret is required" >&2
+            exit 1
+          fi
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 0600 ~/.ssh/known_hosts
 
       - name: Deploy
         run: ssh -o BatchMode=yes "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" "deploy staging"
