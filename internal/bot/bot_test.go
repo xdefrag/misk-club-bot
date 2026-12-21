@@ -561,14 +561,22 @@ func TestNextMeetingShowsUnpublishedMeeting(t *testing.T) {
 }
 
 func TestAdminCheckErrorShowsCommonError(t *testing.T) {
-	_, fake, service := newService(t)
+	st, fake, service := newService(t)
 	fake.adminErr = errors.New("forbidden")
 	fake.send(service, 100, "/start")
 	assert.Equal(t, "Не удалось выполнить действие. Ошибка записана в журнал.", fake.lastText().text)
+	entries, err := st.ErrorEntries(context.Background(), 10)
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "на один сбой создаётся одна запись error_entry")
+	assert.Equal(t, "update.processing_failed", entries[0].Operation)
 
 	service.SetEnvironment("test")
 	fake.send(service, 100, "/start")
 	assert.Equal(t, "Не удалось выполнить действие. Ошибка записана в журнал.\n\nforbidden", fake.lastText().text)
+	entries, err = st.ErrorEntries(context.Background(), 10)
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+	assert.Equal(t, "update.processing_failed", entries[0].Operation)
 }
 
 func TestPendingUpdateIsProcessedAfterRestart(t *testing.T) {

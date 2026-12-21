@@ -23,7 +23,7 @@ func (s *Service) surveysMenu(ctx context.Context, chatID int64) {
 	meetings, err := s.store.PastMeetings(ctx, s.now().Unix(), 10)
 	if err != nil {
 		s.failDB(ctx, "past_meetings", err)
-		s.sendCommonError(ctx, chatID)
+		s.sendCommonErrorCause(ctx, chatID, err)
 		return
 	}
 	heading, ok := s.render(ctx, "bot.survey.menu", nil)
@@ -136,8 +136,7 @@ func (s *Service) launchSurvey(ctx context.Context, user models.User, meetingID 
 			s.sendKey(ctx, user.ID, "bot.survey.not_found", nil, telegram.Markup{})
 			return nil
 		}
-		s.failDB(ctx, "meeting", err)
-		return err
+		return fmt.Errorf("load meeting: %w", err)
 	}
 	if meeting.Status != "scheduled" || meeting.StartsAt > now {
 		s.sendKey(ctx, user.ID, "bot.survey.not_found", nil, telegram.Markup{})
@@ -145,8 +144,7 @@ func (s *Service) launchSurvey(ctx context.Context, user models.User, meetingID 
 	}
 	topics, err := s.store.Topics(ctx, meetingID)
 	if err != nil {
-		s.failDB(ctx, "topics", err)
-		return err
+		return fmt.Errorf("load topics: %w", err)
 	}
 	if len(topics) == 0 {
 		s.sendKey(ctx, user.ID, "bot.survey.no_topics", nil, telegram.Markup{})
@@ -156,8 +154,7 @@ func (s *Service) launchSurvey(ctx context.Context, user models.User, meetingID 
 		s.sendKey(ctx, user.ID, "bot.survey.already_open", nil, telegram.Markup{})
 		return nil
 	} else if err != nil && !store.ErrNoRows(err) {
-		s.failDB(ctx, "survey_by_meeting", err)
-		return err
+		return fmt.Errorf("load survey by meeting: %w", err)
 	}
 	if s.clubChatID == 0 {
 		s.sendCommonError(ctx, user.ID)
@@ -202,9 +199,7 @@ func (s *Service) launchSurvey(ctx context.Context, user models.User, meetingID 
 		"topics":     len(topics),
 	}))
 	if err != nil {
-		s.failDB(ctx, "create_survey", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("create survey: %w", err)
 	}
 
 	message, ok := s.render(ctx, "survey.chat.message", map[string]any{
@@ -264,8 +259,7 @@ func (s *Service) closeSurveyAfterFailure(ctx context.Context, surveyID int64) e
 func (s *Service) surveyList(ctx context.Context, chatID int64) error {
 	surveys, err := s.store.SurveysPage(ctx, 10, 0)
 	if err != nil {
-		s.failDB(ctx, "surveys_page", err)
-		return err
+		return fmt.Errorf("list surveys: %w", err)
 	}
 	if len(surveys) == 0 {
 		s.sendKey(ctx, chatID, "bot.survey.empty_list", nil, telegram.Markup{})
@@ -303,8 +297,7 @@ func (s *Service) surveyList(ctx context.Context, chatID int64) error {
 		rows = append(rows, []telegram.Button{{Text: back, Data: "srv:menu"}})
 	}
 	if _, err := s.tg.SendMessage(ctx, chatID, heading.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
-		s.failTelegram(ctx, "send_survey_list", err)
-		return err
+		return fmt.Errorf("send survey list: %w", err)
 	}
 	return nil
 }
@@ -317,18 +310,15 @@ func (s *Service) surveyCard(ctx context.Context, chatID, surveyID int64) error 
 			s.sendKey(ctx, chatID, "bot.survey.not_found", nil, telegram.Markup{})
 			return nil
 		}
-		s.failDB(ctx, "survey", err)
-		return err
+		return fmt.Errorf("load survey: %w", err)
 	}
 	meeting, err := s.store.Meeting(ctx, survey.MeetingID)
 	if err != nil {
-		s.failDB(ctx, "meeting", err)
-		return err
+		return fmt.Errorf("load survey meeting: %w", err)
 	}
 	count, err := s.store.CountSurveyResponses(ctx, surveyID)
 	if err != nil {
-		s.failDB(ctx, "count_survey_responses", err)
-		return err
+		return fmt.Errorf("count survey responses: %w", err)
 	}
 	statusKey := "bot.survey.status.closed"
 	if survey.State == "open" {
@@ -360,8 +350,7 @@ func (s *Service) surveyCard(ctx context.Context, chatID, surveyID int64) error 
 		{{Text: back, Data: "srv:list"}},
 	}
 	if _, err := s.tg.SendMessage(ctx, chatID, card.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
-		s.failTelegram(ctx, "send_survey_card", err)
-		return err
+		return fmt.Errorf("send survey card: %w", err)
 	}
 	return nil
 }
@@ -374,13 +363,11 @@ func (s *Service) surveyResponses(ctx context.Context, chatID, surveyID int64, o
 			s.sendKey(ctx, chatID, "bot.survey.not_found", nil, telegram.Markup{})
 			return nil
 		}
-		s.failDB(ctx, "survey", err)
-		return err
+		return fmt.Errorf("load survey: %w", err)
 	}
 	count, err := s.store.CountSurveyResponses(ctx, surveyID)
 	if err != nil {
-		s.failDB(ctx, "count_survey_responses", err)
-		return err
+		return fmt.Errorf("count survey responses: %w", err)
 	}
 	heading, ok := s.render(ctx, "bot.survey.responses_heading", map[string]any{
 		"ID":    survey.ID,
@@ -401,17 +388,16 @@ func (s *Service) surveyResponses(ctx context.Context, chatID, surveyID int64, o
 		rows := [][]telegram.Button{{{Text: back, Data: fmt.Sprintf("srv:open:%d", surveyID)}}}
 		_, err := s.tg.SendMessage(ctx, chatID, heading.Text+"\n\n"+empty.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}})
 		if err != nil {
-			s.failTelegram(ctx, "send_survey_responses", err)
+			return fmt.Errorf("send survey responses: %w", err)
 		}
-		return err
+		return nil
 	}
 	if offset < 0 {
 		offset = 0
 	}
 	responses, err := s.store.SurveyResponsesPage(ctx, surveyID, surveyPageSize, offset)
 	if err != nil {
-		s.failDB(ctx, "survey_responses_page", err)
-		return err
+		return fmt.Errorf("load survey responses: %w", err)
 	}
 	var rows [][]telegram.Button
 	for _, response := range responses {
@@ -454,8 +440,7 @@ func (s *Service) surveyResponses(ctx context.Context, chatID, surveyID int64, o
 		rows = append(rows, []telegram.Button{{Text: back, Data: fmt.Sprintf("srv:open:%d", surveyID)}})
 	}
 	if _, err := s.tg.SendMessage(ctx, chatID, heading.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
-		s.failTelegram(ctx, "send_survey_responses", err)
-		return err
+		return fmt.Errorf("send survey responses: %w", err)
 	}
 	return nil
 }
@@ -468,13 +453,11 @@ func (s *Service) surveyResponseCard(ctx context.Context, chatID, responseID int
 			s.sendKey(ctx, chatID, "bot.survey.not_found", nil, telegram.Markup{})
 			return nil
 		}
-		s.failDB(ctx, "survey_response", err)
-		return err
+		return fmt.Errorf("load survey response: %w", err)
 	}
 	options, err := s.store.ResponseOptions(ctx, responseID)
 	if err != nil {
-		s.failDB(ctx, "response_options", err)
-		return err
+		return fmt.Errorf("load response options: %w", err)
 	}
 	topicLines := make([]string, 0, len(options))
 	for _, option := range options {
@@ -511,8 +494,7 @@ func (s *Service) surveyResponseCard(ctx context.Context, chatID, responseID int
 		{Text: back, Data: fmt.Sprintf("srv:resp:%d:0", response.SurveyID)},
 	}}}}
 	if err := s.sendMessageChunks(ctx, chatID, card.Text, markup); err != nil {
-		s.failTelegram(ctx, "send_survey_response_card", err)
-		return err
+		return fmt.Errorf("send survey response card: %w", err)
 	}
 	return nil
 }

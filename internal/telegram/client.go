@@ -511,6 +511,9 @@ func (e *redactedError) Error() string { return e.message }
 
 func (e *redactedError) Unwrap() error { return e.err }
 
+// Redacted сообщает, что текст ошибки уже очищен от токена.
+func (e *redactedError) Redacted() bool { return true }
+
 func (c *Client) redact(err error) error {
 	if err == nil {
 		return nil

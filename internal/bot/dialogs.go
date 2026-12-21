@@ -22,8 +22,7 @@ func (s *Service) handleMessage(ctx context.Context, msg *models.Message) error 
 	}
 	user := *msg.From
 	if err := s.store.SaveUser(ctx, clubUser(user)); err != nil {
-		s.failDB(ctx, "save_user", err)
-		return err
+		return fmt.Errorf("save user: %w", err)
 	}
 
 	text := strings.TrimSpace(msg.Text)
@@ -33,9 +32,7 @@ func (s *Service) handleMessage(ctx context.Context, msg *models.Message) error 
 
 	admin, err := s.isAdmin(ctx, user.ID)
 	if err != nil {
-		s.failTelegram(ctx, "get_chat_administrators", err)
-		s.sendCommonError(ctx, user.ID)
-		return nil
+		return fmt.Errorf("get chat administrators: %w", err)
 	}
 	if !admin {
 		return s.handleVisitorMessage(ctx, user, text)
@@ -53,8 +50,7 @@ func (s *Service) handleMessage(ctx context.Context, msg *models.Message) error 
 
 	state, err := s.store.Dialog(ctx, user.ID)
 	if err != nil {
-		s.failDB(ctx, "dialog", err)
-		return err
+		return fmt.Errorf("load dialog: %w", err)
 	}
 
 	if len(msg.Photo) > 0 && state.Step == "poster" {
@@ -98,9 +94,7 @@ func (s *Service) handleStart(ctx context.Context, user models.User, payload str
 	}
 	admin, err := s.isAdmin(ctx, user.ID)
 	if err != nil {
-		s.failTelegram(ctx, "get_chat_administrators", err)
-		s.sendCommonError(ctx, user.ID)
-		return nil
+		return fmt.Errorf("get chat administrators: %w", err)
 	}
 	if !admin {
 		if payload == "apply" {
@@ -134,8 +128,7 @@ func startPayload(text string) (string, bool) {
 func (s *Service) handleVisitorMessage(ctx context.Context, user models.User, text string) error {
 	state, err := s.store.Dialog(ctx, user.ID)
 	if err != nil {
-		s.failDB(ctx, "dialog", err)
-		return err
+		return fmt.Errorf("load dialog: %w", err)
 	}
 	cancelText, _ := s.button(ctx, "bot.btn.cancel")
 	if text != "" && text == cancelText && state.Flow != "" {
@@ -211,14 +204,11 @@ func (s *Service) handleCallback(ctx context.Context, cq *models.CallbackQuery) 
 	}
 	user := cq.From
 	if err := s.store.SaveUser(ctx, clubUser(user)); err != nil {
-		s.failDB(ctx, "save_user", err)
-		return err
+		return fmt.Errorf("save user: %w", err)
 	}
 	admin, err := s.isAdmin(ctx, user.ID)
 	if err != nil {
-		s.failTelegram(ctx, "get_chat_administrators", err)
-		s.sendCommonError(ctx, user.ID)
-		return nil
+		return fmt.Errorf("get chat administrators: %w", err)
 	}
 	if !admin {
 		if cq.Data == "mtg:cancelinput" {
@@ -244,8 +234,7 @@ func (s *Service) handleCallback(ctx context.Context, cq *models.CallbackQuery) 
 	case data == "mtg:cancelinput":
 		state, err := s.store.Dialog(ctx, user.ID)
 		if err != nil {
-			s.failDB(ctx, "dialog", err)
-			return err
+			return fmt.Errorf("load dialog: %w", err)
 		}
 		if err := s.resetDialog(ctx, user.ID); err != nil {
 			return err
@@ -436,12 +425,10 @@ func (s *Service) startNewMeeting(ctx context.Context, chatID int64) error {
 		Flow:     "new_meeting",
 		Step:     "datetime",
 	}); err != nil {
-		s.failDB(ctx, "save_dialog", err)
-		return err
+		return fmt.Errorf("save dialog: %w", err)
 	}
 	defaultTime, err := s.setting(ctx, "meeting.default_time", "19:00")
 	if err != nil {
-		s.sendCommonError(ctx, chatID)
 		return err
 	}
 	s.sendInputKey(ctx, chatID, "bot.meeting.ask_datetime", map[string]any{"DefaultTime": defaultTime})
@@ -455,8 +442,7 @@ func (s *Service) startStep(ctx context.Context, chatID, meetingID int64, step s
 			s.sendKey(ctx, chatID, "bot.meeting.not_found", nil, telegram.Markup{})
 			return nil
 		}
-		s.failDB(ctx, "meeting", err)
-		return err
+		return fmt.Errorf("load meeting: %w", err)
 	}
 	if m.Status != "scheduled" || m.StartsAt <= s.now().Unix() {
 		s.sendCommonError(ctx, chatID)
@@ -468,14 +454,12 @@ func (s *Service) startStep(ctx context.Context, chatID, meetingID int64, step s
 		Step:      step,
 		MeetingID: meetingID,
 	}); err != nil {
-		s.failDB(ctx, "save_dialog", err)
-		return err
+		return fmt.Errorf("save dialog: %w", err)
 	}
 	switch step {
 	case "datetime":
 		defaultTime, err := s.setting(ctx, "meeting.default_time", "19:00")
 		if err != nil {
-			s.sendCommonError(ctx, chatID)
 			return err
 		}
 		s.sendInputKey(ctx, chatID, "bot.meeting.ask_datetime", map[string]any{"DefaultTime": defaultTime})
@@ -496,8 +480,7 @@ func (s *Service) startStep(ctx context.Context, chatID, meetingID int64, step s
 func (s *Service) skipDescription(ctx context.Context, user models.User) error {
 	state, err := s.store.Dialog(ctx, user.ID)
 	if err != nil {
-		s.failDB(ctx, "dialog", err)
-		return err
+		return fmt.Errorf("load dialog: %w", err)
 	}
 	if state.Flow == "meeting" && state.Step == "description" && state.MeetingID != 0 {
 		s.finishAction(ctx, user.ID, state.MeetingID)
@@ -513,8 +496,7 @@ func (s *Service) openMeeting(ctx context.Context, chatID, meetingID int64) erro
 		Flow:      "meeting",
 		MeetingID: meetingID,
 	}); err != nil {
-		s.failDB(ctx, "save_dialog", err)
-		return err
+		return fmt.Errorf("save dialog: %w", err)
 	}
 	s.meetingMenu(ctx, chatID, meetingID)
 	return nil
@@ -522,8 +504,7 @@ func (s *Service) openMeeting(ctx context.Context, chatID, meetingID int64) erro
 
 func (s *Service) resetDialog(ctx context.Context, chatID int64) error {
 	if err := s.store.ResetDialog(ctx, chatID); err != nil {
-		s.failDB(ctx, "reset_dialog", err)
-		return err
+		return fmt.Errorf("reset dialog: %w", err)
 	}
 	return nil
 }
@@ -535,8 +516,7 @@ func (s *Service) confirmCancel(ctx context.Context, chatID, meetingID int64) er
 			s.sendKey(ctx, chatID, "bot.meeting.not_found", nil, telegram.Markup{})
 			return nil
 		}
-		s.failDB(ctx, "meeting", err)
-		return err
+		return fmt.Errorf("load meeting: %w", err)
 	}
 	yes, ok := s.button(ctx, "bot.btn.yes")
 	if !ok {

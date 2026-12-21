@@ -84,9 +84,7 @@ func (s *Service) startApplication(ctx context.Context, user models.User) error 
 		s.sendApplicationStatusMessage(ctx, user.ID, app)
 		return nil
 	case !store.ErrNoRows(err):
-		s.failDB(ctx, "active_application", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("load active application: %w", err)
 	}
 
 	latest, err := s.store.LatestApplication(ctx, user.ID)
@@ -99,9 +97,7 @@ func (s *Service) startApplication(ctx context.Context, user models.User) error 
 			return nil
 		}
 	case !store.ErrNoRows(err):
-		s.failDB(ctx, "latest_application", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("load latest application: %w", err)
 	}
 
 	if err := s.store.SaveDialog(ctx, store.DialogState{
@@ -109,8 +105,7 @@ func (s *Service) startApplication(ctx context.Context, user models.User) error 
 		Flow:     "application",
 		Step:     "message",
 	}); err != nil {
-		s.failDB(ctx, "save_dialog", err)
-		return err
+		return fmt.Errorf("save dialog: %w", err)
 	}
 	s.sendInputKey(ctx, user.ID, "bot.app.ask_text", nil)
 	return nil
@@ -154,9 +149,7 @@ func (s *Service) submitApplication(ctx context.Context, user models.User, text 
 			s.sendApplicationStatusMessage(ctx, user.ID, active)
 			return nil
 		}
-		s.failDB(ctx, "active_application", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("submit application: %w", err)
 	case errors.As(err, &tooEarly):
 		_ = s.resetDialog(ctx, user.ID)
 		s.sendKey(ctx, user.ID, "bot.app.repeat_too_early", map[string]any{
@@ -164,9 +157,7 @@ func (s *Service) submitApplication(ctx context.Context, user models.User, text 
 		}, telegram.Markup{})
 		return nil
 	default:
-		s.failDB(ctx, "submit_application", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("submit application: %w", err)
 	}
 
 	logx.From(ctx).Info("application.submitted", "application_id", app.ID, "user_id", user.ID)

@@ -57,7 +57,7 @@ func (s *Service) handlePoll(ctx context.Context, poll *models.Poll) error {
 			logx.From(ctx).Debug("rsvp.unknown_poll", "poll_id", poll.ID)
 			return nil
 		}
-		return err
+		return fmt.Errorf("find rsvp round: %w", err)
 	}
 	logx.From(ctx).Debug("rsvp.poll_update", "poll_id", poll.ID, "is_closed", poll.IsClosed)
 	return nil
@@ -79,7 +79,7 @@ func (s *Service) handlePollAnswer(ctx context.Context, answer *models.PollAnswe
 			logx.From(ctx).Debug("rsvp.unknown_poll", "poll_id", answer.PollID)
 			return nil
 		}
-		return err
+		return fmt.Errorf("find rsvp round: %w", err)
 	}
 	if round.State != "open" {
 		logx.From(ctx).Debug("rsvp.answer_ignored", "poll_id", answer.PollID, "state", round.State)
@@ -106,8 +106,7 @@ func (s *Service) handlePollAnswer(ctx context.Context, answer *models.PollAnswe
 
 	user := *answer.User
 	if err := s.store.SaveUser(ctx, clubUser(user)); err != nil {
-		s.failDB(ctx, "save_user", err)
-		return err
+		return fmt.Errorf("save user: %w", err)
 	}
 	updateID, _ := updateIDFromContext(ctx)
 	changed, err := s.store.ApplyPollAnswer(ctx, round.ID, user.ID, state, actorFromUser(user).Name, updateID, now, store.AuditEntry{})
@@ -116,7 +115,7 @@ func (s *Service) handlePollAnswer(ctx context.Context, answer *models.PollAnswe
 			logx.From(ctx).Debug("rsvp.answer_round_closed", "round_id", round.ID)
 			return nil
 		}
-		return err
+		return fmt.Errorf("apply poll answer: %w", err)
 	}
 	if changed {
 		logx.From(ctx).Info("rsvp.answer_applied", "round_id", round.ID, "user_id", user.ID, "state", state)
@@ -298,7 +297,7 @@ func (s *Service) rsvpCorrectionStarted(ctx context.Context, chatID, meetingID i
 			return false
 		}
 		s.failDB(ctx, "meeting", err)
-		s.sendCommonError(ctx, chatID)
+		s.sendCommonErrorCause(ctx, chatID, err)
 		return false
 	}
 	if s.now().Unix() < meeting.StartsAt {
@@ -316,8 +315,7 @@ func (s *Service) sendRSVPList(ctx context.Context, chatID, meetingID int64) err
 			s.sendKey(ctx, chatID, "bot.rsvp.not_found", nil, telegram.Markup{})
 			return nil
 		}
-		s.failDB(ctx, "latest_rsvp_round", err)
-		return err
+		return fmt.Errorf("load latest rsvp round: %w", err)
 	}
 	if round.State != "open" && round.State != "closed" {
 		s.sendKey(ctx, chatID, "bot.rsvp.not_found", nil, telegram.Markup{})
@@ -328,8 +326,7 @@ func (s *Service) sendRSVPList(ctx context.Context, chatID, meetingID int64) err
 	}
 	marks, err := s.store.AttendanceMarkList(ctx, round.ID, "yes")
 	if err != nil {
-		s.failDB(ctx, "attendance_marks", err)
-		return err
+		return fmt.Errorf("load attendance marks: %w", err)
 	}
 	start := time.Unix(round.StartsAt, 0).In(texts.Location())
 	heading, ok := s.render(ctx, "bot.rsvp.list", map[string]any{
@@ -367,8 +364,7 @@ func (s *Service) sendRSVPList(ctx context.Context, chatID, meetingID int64) err
 		text = text + "\n\n" + empty.Text
 	}
 	if _, err := s.tg.SendMessage(ctx, chatID, text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
-		s.failTelegram(ctx, "send_rsvp_list", err)
-		return err
+		return fmt.Errorf("send rsvp list: %w", err)
 	}
 	return nil
 }
@@ -381,16 +377,14 @@ func (s *Service) confirmRemoveRSVPMark(ctx context.Context, chatID, roundID, us
 			s.sendKey(ctx, chatID, "bot.rsvp.not_found", nil, telegram.Markup{})
 			return nil
 		}
-		s.failDB(ctx, "rsvp_round", err)
-		return err
+		return fmt.Errorf("load rsvp round: %w", err)
 	}
 	if !s.rsvpCorrectionStarted(ctx, chatID, round.MeetingID) {
 		return nil
 	}
 	marks, err := s.store.AttendanceMarkList(ctx, roundID, "yes")
 	if err != nil {
-		s.failDB(ctx, "attendance_marks", err)
-		return err
+		return fmt.Errorf("load attendance marks: %w", err)
 	}
 	name := ""
 	for _, mark := range marks {
@@ -420,8 +414,7 @@ func (s *Service) confirmRemoveRSVPMark(ctx context.Context, chatID, roundID, us
 		{{Text: no, Data: fmt.Sprintf("rsvp:list:%d", round.MeetingID)}},
 	}
 	if _, err := s.tg.SendMessage(ctx, chatID, heading.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
-		s.failTelegram(ctx, "send_rsvp_confirm", err)
-		return err
+		return fmt.Errorf("send rsvp confirmation: %w", err)
 	}
 	return nil
 }
@@ -444,14 +437,12 @@ func (s *Service) removeRSVPMark(ctx context.Context, user models.User, roundID,
 			s.sendKey(ctx, user.ID, "bot.rsvp.too_early", nil, telegram.Markup{})
 			return nil
 		default:
-			s.failDB(ctx, "admin_remove_mark", err)
-			return err
+			return fmt.Errorf("remove attendance mark: %w", err)
 		}
 	}
 	round, err := s.store.RSVPRound(ctx, roundID)
 	if err != nil {
-		s.failDB(ctx, "rsvp_round", err)
-		return err
+		return fmt.Errorf("load rsvp round: %w", err)
 	}
 	name := fmt.Sprintf("%d", targetID)
 	if marks, err := s.store.AttendanceMarkList(ctx, roundID, ""); err == nil {

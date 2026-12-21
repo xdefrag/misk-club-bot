@@ -58,7 +58,7 @@ func (s *Service) applicationList(ctx context.Context, chatID int64, kind string
 	total, err := s.store.CountApplications(ctx, statuses)
 	if err != nil {
 		s.failDB(ctx, "count_applications", err)
-		s.sendCommonError(ctx, chatID)
+		s.sendCommonErrorCause(ctx, chatID, err)
 		return false
 	}
 	if offset < 0 {
@@ -68,7 +68,7 @@ func (s *Service) applicationList(ctx context.Context, chatID int64, kind string
 	apps, err := s.store.ApplicationsPage(ctx, statuses, applicationPageSize+1, offset)
 	if err != nil {
 		s.failDB(ctx, "applications_page", err)
-		s.sendCommonError(ctx, chatID)
+		s.sendCommonErrorCause(ctx, chatID, err)
 		return false
 	}
 	hasNext := len(apps) > applicationPageSize
@@ -159,7 +159,7 @@ func (s *Service) openApplication(ctx context.Context, chatID, id int64) bool {
 			return false
 		}
 		s.failDB(ctx, "application", err)
-		s.sendCommonError(ctx, chatID)
+		s.sendCommonErrorCause(ctx, chatID, err)
 		return false
 	}
 	note := ""

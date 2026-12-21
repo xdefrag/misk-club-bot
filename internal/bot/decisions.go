@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/go-telegram/bot/models"
@@ -23,9 +24,7 @@ func (s *Service) approveApplication(ctx context.Context, user models.User, id i
 			s.sendKey(ctx, user.ID, "bot.app.not_found", nil, telegram.Markup{})
 			return nil
 		}
-		s.failDB(ctx, "application", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("load application: %w", err)
 	}
 	if app.Status != "pending" {
 		s.sendDecisionAlready(ctx, user.ID, app)
@@ -41,9 +40,7 @@ func (s *Service) approveApplication(ctx context.Context, user models.User, id i
 			s.sendDecisionAlready(ctx, user.ID, app)
 			return nil
 		}
-		s.failDB(ctx, "approve_application", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("approve application: %w", err)
 	}
 	logx.From(ctx).Info("application.approved", "application_id", updated.ID, "user_id", updated.UserTGID, "admin_id", who.ID)
 
@@ -66,9 +63,7 @@ func (s *Service) startRejection(ctx context.Context, user models.User, id int64
 			s.sendKey(ctx, user.ID, "bot.app.not_found", nil, telegram.Markup{})
 			return nil
 		}
-		s.failDB(ctx, "application", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("load application: %w", err)
 	}
 	if app.Status != "pending" {
 		s.sendDecisionAlready(ctx, user.ID, app)
@@ -80,8 +75,7 @@ func (s *Service) startRejection(ctx context.Context, user models.User, id int64
 		Step:          "reject_reason",
 		ApplicationID: app.ID,
 	}); err != nil {
-		s.failDB(ctx, "save_dialog", err)
-		return err
+		return fmt.Errorf("save dialog: %w", err)
 	}
 	s.sendInputKey(ctx, user.ID, "bot.app.ask_reason", nil)
 	return nil
@@ -101,9 +95,7 @@ func (s *Service) submitRejection(ctx context.Context, user models.User, applica
 			s.sendKey(ctx, user.ID, "bot.app.not_found", nil, telegram.Markup{})
 			return nil
 		}
-		s.failDB(ctx, "application", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("load application: %w", err)
 	}
 	if app.Status != "pending" {
 		_ = s.resetDialog(ctx, user.ID)
@@ -113,9 +105,7 @@ func (s *Service) submitRejection(ctx context.Context, user models.User, applica
 
 	delay, err := s.store.ResubmissionDelay(ctx, defaultResubmissionDelay)
 	if err != nil {
-		s.failDB(ctx, "resubmission_delay", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("load resubmission delay: %w", err)
 	}
 	now := s.now().Unix()
 	who := actorFromUser(user)
@@ -131,9 +121,7 @@ func (s *Service) submitRejection(ctx context.Context, user models.User, applica
 			s.sendDecisionAlready(ctx, user.ID, app)
 			return nil
 		}
-		s.failDB(ctx, "reject_application", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("reject application: %w", err)
 	}
 	logx.From(ctx).Info("application.rejected", "application_id", updated.ID, "user_id", updated.UserTGID, "admin_id", who.ID)
 

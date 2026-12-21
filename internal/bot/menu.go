@@ -42,19 +42,19 @@ func (s *Service) meetingMenu(ctx context.Context, chatID, meetingID int64) bool
 			return false
 		}
 		s.failDB(ctx, "meeting", err)
-		s.sendCommonError(ctx, chatID)
+		s.sendCommonErrorCause(ctx, chatID, err)
 		return false
 	}
 	topics, err := s.store.Topics(ctx, meetingID)
 	if err != nil {
 		s.failDB(ctx, "topics", err)
-		s.sendCommonError(ctx, chatID)
+		s.sendCommonErrorCause(ctx, chatID, err)
 		return false
 	}
 	publication, err := s.store.Publication(ctx, meetingID)
 	if err != nil && !store.ErrNoRows(err) {
 		s.failDB(ctx, "publication", err)
-		s.sendCommonError(ctx, chatID)
+		s.sendCommonErrorCause(ctx, chatID, err)
 		return false
 	}
 	active := publication.ID != 0 && publication.State == "active"
@@ -197,7 +197,7 @@ func (s *Service) nextMeetingList(ctx context.Context, chatID int64) bool {
 	meetings, err := s.store.UpcomingScheduled(ctx, s.now().Unix())
 	if err != nil {
 		s.failDB(ctx, "upcoming_meetings", err)
-		s.sendCommonError(ctx, chatID)
+		s.sendCommonErrorCause(ctx, chatID, err)
 		return false
 	}
 	if len(meetings) == 0 {
@@ -228,7 +228,7 @@ func (s *Service) topicsList(ctx context.Context, chatID, meetingID int64) bool 
 	topics, err := s.store.Topics(ctx, meetingID)
 	if err != nil {
 		s.failDB(ctx, "topics", err)
-		s.sendCommonError(ctx, chatID)
+		s.sendCommonErrorCause(ctx, chatID, err)
 		return false
 	}
 	if len(topics) == 0 {

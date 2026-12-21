@@ -169,33 +169,10 @@ func (s *Service) ProcessPending(ctx context.Context) error {
 
 type updateIDKey struct{}
 
-type lastErrorKey struct{}
-
-type lastErrorHolder struct {
-	err error
-}
-
 func (s *Service) requestContext(ctx context.Context, u *models.Update) context.Context {
 	ctx = context.WithValue(ctx, updateIDKey{}, u.ID)
-	ctx = context.WithValue(ctx, lastErrorKey{}, &lastErrorHolder{})
 	logger := logx.From(ctx).With("request_id", fmt.Sprintf("tg-%d", u.ID))
 	return logx.With(ctx, logger)
-}
-
-func recordLastError(ctx context.Context, err error) {
-	if err == nil {
-		return
-	}
-	if holder, ok := ctx.Value(lastErrorKey{}).(*lastErrorHolder); ok {
-		holder.err = err
-	}
-}
-
-func lastError(ctx context.Context) error {
-	if holder, ok := ctx.Value(lastErrorKey{}).(*lastErrorHolder); ok {
-		return holder.err
-	}
-	return nil
 }
 
 func updateIDFromContext(ctx context.Context) (int64, bool) {
@@ -203,6 +180,9 @@ func updateIDFromContext(ctx context.Context) (int64, bool) {
 	return id, ok
 }
 
+// processStored обрабатывает одно сохранённое обновление. Ошибка обработчика
+// журналируется здесь один раз; в тестовом окружении её текст добавляется к
+// общему сообщению пользователю.
 func (s *Service) processStored(ctx context.Context, u *models.Update) {
 	// Обработка одного обновления, уже сохранённого в базе, должна завершиться
 	// и записать состояние даже при остановке процесса.
@@ -216,11 +196,25 @@ func (s *Service) processStored(ctx context.Context, u *models.Update) {
 		if finishErr := s.store.FinishUpdate(ctx, u.ID, "failed", id); finishErr != nil {
 			logx.Fail(ctx, s.store, "database.request_failed", finishErr, "operation", "finish_update")
 		}
+		if chatID := updateAuthorChatID(u); chatID != 0 {
+			s.sendCommonErrorCause(ctx, chatID, err)
+		}
 		return
 	}
 	if err := s.store.FinishUpdate(ctx, u.ID, "done", 0); err != nil {
 		logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "finish_update")
 	}
+}
+
+// updateAuthorChatID возвращает личный чат автора обновления, если он известен.
+func updateAuthorChatID(u *models.Update) int64 {
+	if u.Message != nil && u.Message.Chat.Type == models.ChatTypePrivate {
+		return u.Message.Chat.ID
+	}
+	if u.CallbackQuery != nil && u.CallbackQuery.From.ID != 0 {
+		return u.CallbackQuery.From.ID
+	}
+	return 0
 }
 
 func (s *Service) processSafely(ctx context.Context, u *models.Update) (err error) {
@@ -265,8 +259,7 @@ func (s *Service) handleChatMember(ctx context.Context, update *models.ChatMembe
 		return nil
 	}
 	if err := s.store.SaveUser(ctx, clubUser(*member)); err != nil {
-		logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "save_user")
-		return err
+		return fmt.Errorf("save user: %w", err)
 	}
 	state := membershipState(update.NewChatMember)
 	oldState := membershipState(update.OldChatMember)
@@ -288,8 +281,7 @@ func (s *Service) handleChatMember(ctx context.Context, update *models.ChatMembe
 		audit.ActorType = "system"
 		closed, err := s.store.CloseActiveApplicationMembership(ctx, member.ID, obs, now, audit)
 		if err != nil {
-			logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "close_application_membership")
-			return err
+			return fmt.Errorf("close application by membership: %w", err)
 		}
 		if closed {
 			logx.From(ctx).Info("application.closed_membership", "user_id", member.ID, "resource", resource)
@@ -304,8 +296,7 @@ func (s *Service) handleChatMember(ctx context.Context, update *models.ChatMembe
 			State:    state,
 			Source:   "event",
 		}); err != nil {
-			logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "save_membership")
-			return err
+			return fmt.Errorf("save membership observation: %w", err)
 		}
 	}
 	logx.From(ctx).Debug("membership.observed", "user_id", member.ID, "resource", resource, "state", state)

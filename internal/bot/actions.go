@@ -27,15 +27,12 @@ func (s *Service) createMeeting(ctx context.Context, user models.User, raw strin
 			return nil
 		}
 		if !store.ErrNoRows(err) {
-			s.failDB(ctx, "meeting_by_origin_update", err)
-			s.sendCommonError(ctx, user.ID)
-			return err
+			return fmt.Errorf("find meeting by origin update: %w", err)
 		}
 	}
 
 	defaultTime, err := s.setting(ctx, "meeting.default_time", "19:00")
 	if err != nil {
-		s.sendCommonError(ctx, user.ID)
 		return err
 	}
 	start, err := parseMeetingTime(raw, defaultTime, s.now())
@@ -47,13 +44,13 @@ func (s *Service) createMeeting(ctx context.Context, user models.User, raw strin
 	image, err := poster.Generate(start)
 	if err != nil {
 		s.failDB(ctx, "poster_generate", err)
-		s.sendCommonError(ctx, user.ID)
+		s.sendCommonErrorCause(ctx, user.ID, err)
 		return nil
 	}
 	slug, err := s.uniqueSlug(ctx, s.now())
 	if err != nil {
 		s.failDB(ctx, "unique_slug", err)
-		s.sendCommonError(ctx, user.ID)
+		s.sendCommonErrorCause(ctx, user.ID, err)
 		return nil
 	}
 	m := store.Meeting{
@@ -71,7 +68,6 @@ func (s *Service) createMeeting(ctx context.Context, user models.User, raw strin
 	}
 	caption, err := s.renderAnnouncement(ctx, m, nil, "")
 	if err != nil {
-		s.sendCommonError(ctx, user.ID)
 		return err
 	}
 	if !captionFits(caption.Text) {
@@ -98,17 +94,13 @@ func (s *Service) createMeeting(ctx context.Context, user models.User, raw strin
 				return nil
 			}
 		}
-		s.failDB(ctx, "create_meeting", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("create meeting: %w", err)
 	}
 	logx.From(ctx).Info("meeting.created", "meeting_id", created.ID, "slug", created.Slug, "admin_id", who.ID)
 
 	posterAsset, err := s.store.CurrentPoster(ctx, created.ID)
 	if err != nil {
-		s.failDB(ctx, "current_poster", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("load current poster: %w", err)
 	}
 
 	s.publishNew(ctx, created, posterAsset, caption, who, "announcement.published")
@@ -129,7 +121,7 @@ func (s *Service) publishNew(ctx context.Context, m store.Meeting, p store.Poste
 	sent, err := s.sendPhoto(ctx, p, caption.Text)
 	if err != nil {
 		s.failTelegram(ctx, "send_announcement", err)
-		s.sendCommonError(ctx, who.ID)
+		s.sendCommonErrorCause(ctx, who.ID, err)
 		return false
 	}
 	if sent.FileID != "" {
@@ -148,7 +140,7 @@ func (s *Service) publishNew(ctx context.Context, m store.Meeting, p store.Poste
 		PosterID:          p.ID,
 	}, auditEntry(who, auditAction, "publication", 0, mergeTemplate(map[string]any{"meeting_id": m.ID}, caption))); err != nil {
 		s.failDB(ctx, "save_publication", err)
-		s.sendCommonError(ctx, who.ID)
+		s.sendCommonErrorCause(ctx, who.ID, err)
 		return false
 	}
 	logx.From(ctx).Info(auditAction, "meeting_id", m.ID, "message_id", sent.ID)
@@ -175,15 +167,13 @@ func (s *Service) changeDatetime(ctx context.Context, user models.User, meetingI
 	who := actorFromUser(user)
 	m, err := s.store.Meeting(ctx, meetingID)
 	if err != nil {
-		s.failDB(ctx, "meeting", err)
-		return err
+		return fmt.Errorf("load meeting: %w", err)
 	}
 	if !s.ensureEditable(ctx, user.ID, m) {
 		return nil
 	}
 	defaultTime, err := s.setting(ctx, "meeting.default_time", "19:00")
 	if err != nil {
-		s.sendCommonError(ctx, user.ID)
 		return err
 	}
 	start, err := parseMeetingTime(raw, defaultTime, s.now())
@@ -199,12 +189,10 @@ func (s *Service) changeDatetime(ctx context.Context, user models.User, meetingI
 	updated.TZ = loc.String()
 	topics, err := s.store.Topics(ctx, meetingID)
 	if err != nil {
-		s.failDB(ctx, "topics", err)
-		return err
+		return fmt.Errorf("load topics: %w", err)
 	}
 	caption, err := s.renderAnnouncement(ctx, updated, topicTexts(topics), updated.Place)
 	if err != nil {
-		s.sendCommonError(ctx, user.ID)
 		return err
 	}
 	if !captionFits(caption.Text) {
@@ -220,9 +208,7 @@ func (s *Service) changeDatetime(ctx context.Context, user models.User, meetingI
 		"old_starts_at": m.StartsAt,
 		"new_starts_at": updated.StartsAt,
 	}, caption))); err != nil {
-		s.failDB(ctx, "update_datetime", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("update meeting datetime: %w", err)
 	}
 	logx.From(ctx).Info("meeting.datetime_changed",
 		"meeting_id", meetingID, "old_starts_at", m.StartsAt, "new_starts_at", updated.StartsAt)
@@ -241,16 +227,14 @@ func (s *Service) addTopic(ctx context.Context, user models.User, meetingID int6
 	who := actorFromUser(user)
 	m, err := s.store.Meeting(ctx, meetingID)
 	if err != nil {
-		s.failDB(ctx, "meeting", err)
-		return err
+		return fmt.Errorf("load meeting: %w", err)
 	}
 	if !s.ensureEditable(ctx, user.ID, m) {
 		return nil
 	}
 	topics, err := s.store.Topics(ctx, meetingID)
 	if err != nil {
-		s.failDB(ctx, "topics", err)
-		return err
+		return fmt.Errorf("load topics: %w", err)
 	}
 	for _, topic := range topics {
 		if topic.Text == text {
@@ -261,7 +245,6 @@ func (s *Service) addTopic(ctx context.Context, user models.User, meetingID int6
 	names := append(topicTexts(topics), text)
 	caption, err := s.renderAnnouncement(ctx, m, names, m.Place)
 	if err != nil {
-		s.sendCommonError(ctx, user.ID)
 		return err
 	}
 	if !captionFits(caption.Text) {
@@ -270,9 +253,7 @@ func (s *Service) addTopic(ctx context.Context, user models.User, meetingID int6
 	}
 	topic, err := s.store.AddTopic(ctx, meetingID, text, auditEntry(who, "meeting.topic_added", "topic", 0, mergeTemplate(map[string]any{"meeting_id": meetingID}, caption)))
 	if err != nil {
-		s.failDB(ctx, "add_topic", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("add topic: %w", err)
 	}
 	logx.From(ctx).Info("meeting.topic_added", "meeting_id", meetingID, "topic_id", topic.ID)
 	s.syncPublication(ctx, m, who, "")
@@ -284,16 +265,14 @@ func (s *Service) deleteTopic(ctx context.Context, user models.User, meetingID, 
 	who := actorFromUser(user)
 	m, err := s.store.Meeting(ctx, meetingID)
 	if err != nil {
-		s.failDB(ctx, "meeting", err)
-		return err
+		return fmt.Errorf("load meeting: %w", err)
 	}
 	if !s.ensureEditable(ctx, user.ID, m) {
 		return nil
 	}
 	topics, err := s.store.Topics(ctx, meetingID)
 	if err != nil {
-		s.failDB(ctx, "topics", err)
-		return err
+		return fmt.Errorf("load topics: %w", err)
 	}
 	names := make([]string, 0, len(topics))
 	for _, topic := range topics {
@@ -303,7 +282,6 @@ func (s *Service) deleteTopic(ctx context.Context, user models.User, meetingID, 
 	}
 	caption, err := s.renderAnnouncement(ctx, m, names, m.Place)
 	if err != nil {
-		s.sendCommonError(ctx, user.ID)
 		return err
 	}
 	if !captionFits(caption.Text) {
@@ -311,9 +289,7 @@ func (s *Service) deleteTopic(ctx context.Context, user models.User, meetingID, 
 		return nil
 	}
 	if err := s.store.DeleteTopic(ctx, topicID, auditEntry(who, "meeting.topic_removed", "topic", topicID, mergeTemplate(map[string]any{"meeting_id": meetingID}, caption))); err != nil {
-		s.failDB(ctx, "delete_topic", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("delete topic: %w", err)
 	}
 	logx.From(ctx).Info("meeting.topic_removed", "meeting_id", meetingID, "topic_id", topicID)
 	s.syncPublication(ctx, m, who, "")
@@ -325,22 +301,19 @@ func (s *Service) changePlace(ctx context.Context, user models.User, meetingID i
 	who := actorFromUser(user)
 	m, err := s.store.Meeting(ctx, meetingID)
 	if err != nil {
-		s.failDB(ctx, "meeting", err)
-		return err
+		return fmt.Errorf("load meeting: %w", err)
 	}
 	if !s.ensureEditable(ctx, user.ID, m) {
 		return nil
 	}
 	topics, err := s.store.Topics(ctx, meetingID)
 	if err != nil {
-		s.failDB(ctx, "topics", err)
-		return err
+		return fmt.Errorf("load topics: %w", err)
 	}
 	updated := m
 	updated.Place = place
 	caption, err := s.renderAnnouncement(ctx, updated, topicTexts(topics), place)
 	if err != nil {
-		s.sendCommonError(ctx, user.ID)
 		return err
 	}
 	if !captionFits(caption.Text) {
@@ -348,9 +321,7 @@ func (s *Service) changePlace(ctx context.Context, user models.User, meetingID i
 		return nil
 	}
 	if err := s.store.UpdateMeeting(ctx, meetingID, map[string]any{"place": place}, auditEntry(who, "meeting.place_changed", "meeting", meetingID, mergeTemplate(nil, caption))); err != nil {
-		s.failDB(ctx, "update_place", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("update meeting place: %w", err)
 	}
 	logx.From(ctx).Info("meeting.place_changed", "meeting_id", meetingID)
 	s.syncPublication(ctx, updated, who, "")
@@ -367,22 +338,19 @@ func (s *Service) updateTitle(ctx context.Context, user models.User, meetingID i
 	who := actorFromUser(user)
 	m, err := s.store.Meeting(ctx, meetingID)
 	if err != nil {
-		s.failDB(ctx, "meeting", err)
-		return err
+		return fmt.Errorf("load meeting: %w", err)
 	}
 	if !s.ensureEditable(ctx, user.ID, m) {
 		return nil
 	}
 	topics, err := s.store.Topics(ctx, meetingID)
 	if err != nil {
-		s.failDB(ctx, "topics", err)
-		return err
+		return fmt.Errorf("load topics: %w", err)
 	}
 	updated := m
 	updated.Title = title
 	caption, err := s.renderAnnouncement(ctx, updated, topicTexts(topics), updated.Place)
 	if err != nil {
-		s.sendCommonError(ctx, user.ID)
 		return err
 	}
 	if !captionFits(caption.Text) {
@@ -390,9 +358,7 @@ func (s *Service) updateTitle(ctx context.Context, user models.User, meetingID i
 		return nil
 	}
 	if err := s.store.UpdateMeeting(ctx, meetingID, map[string]any{"title": title}, auditEntry(who, "meeting.title_changed", "meeting", meetingID, mergeTemplate(nil, caption))); err != nil {
-		s.failDB(ctx, "update_title", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("update meeting title: %w", err)
 	}
 	logx.From(ctx).Info("meeting.title_changed", "meeting_id", meetingID)
 	s.syncPublication(ctx, updated, who, "")
@@ -405,22 +371,19 @@ func (s *Service) updateDescription(ctx context.Context, user models.User, meeti
 	who := actorFromUser(user)
 	m, err := s.store.Meeting(ctx, meetingID)
 	if err != nil {
-		s.failDB(ctx, "meeting", err)
-		return err
+		return fmt.Errorf("load meeting: %w", err)
 	}
 	if !s.ensureEditable(ctx, user.ID, m) {
 		return nil
 	}
 	topics, err := s.store.Topics(ctx, meetingID)
 	if err != nil {
-		s.failDB(ctx, "topics", err)
-		return err
+		return fmt.Errorf("load topics: %w", err)
 	}
 	updated := m
 	updated.Description = description
 	caption, err := s.renderAnnouncement(ctx, updated, topicTexts(topics), updated.Place)
 	if err != nil {
-		s.sendCommonError(ctx, user.ID)
 		return err
 	}
 	if !captionFits(caption.Text) {
@@ -428,9 +391,7 @@ func (s *Service) updateDescription(ctx context.Context, user models.User, meeti
 		return nil
 	}
 	if err := s.store.UpdateMeeting(ctx, meetingID, map[string]any{"description": description}, auditEntry(who, "meeting.description_changed", "meeting", meetingID, mergeTemplate(nil, caption))); err != nil {
-		s.failDB(ctx, "update_description", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("update meeting description: %w", err)
 	}
 	logx.From(ctx).Info("meeting.description_changed", "meeting_id", meetingID)
 	s.syncPublication(ctx, updated, who, "")
@@ -442,8 +403,7 @@ func (s *Service) replacePoster(ctx context.Context, user models.User, meetingID
 	who := actorFromUser(user)
 	m, err := s.store.Meeting(ctx, meetingID)
 	if err != nil {
-		s.failDB(ctx, "meeting", err)
-		return err
+		return fmt.Errorf("load meeting: %w", err)
 	}
 	if !s.ensureEditable(ctx, user.ID, m) {
 		return nil
@@ -460,9 +420,7 @@ func (s *Service) replacePoster(ctx context.Context, user models.User, meetingID
 	}
 	current, err := s.store.CurrentPoster(ctx, meetingID)
 	if err != nil && !store.ErrNoRows(err) {
-		s.failDB(ctx, "current_poster", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("load current poster: %w", err)
 	}
 	if current.TGFileID != "" && current.TGFileID == largest.FileID {
 		s.finishAction(ctx, user.ID, meetingID)
@@ -471,7 +429,7 @@ func (s *Service) replacePoster(ctx context.Context, user models.User, meetingID
 	data, err := s.tg.DownloadFile(ctx, largest.FileID)
 	if err != nil {
 		s.failTelegram(ctx, "download_poster", err)
-		s.sendCommonError(ctx, user.ID)
+		s.sendCommonErrorCause(ctx, user.ID, err)
 		return nil
 	}
 	asset, err := s.store.ReplacePoster(ctx, meetingID, store.PosterAsset{
@@ -481,9 +439,7 @@ func (s *Service) replacePoster(ctx context.Context, user models.User, meetingID
 		TGFileID: largest.FileID,
 	}, auditEntry(who, "meeting.poster_replaced", "poster", 0, map[string]any{"meeting_id": meetingID}))
 	if err != nil {
-		s.failDB(ctx, "replace_poster", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("replace poster: %w", err)
 	}
 	logx.From(ctx).Info("meeting.poster_replaced", "meeting_id", meetingID, "poster_id", asset.ID)
 
@@ -496,19 +452,15 @@ func (s *Service) cancelMeeting(ctx context.Context, user models.User, meetingID
 	who := actorFromUser(user)
 	m, err := s.store.Meeting(ctx, meetingID)
 	if err != nil {
-		s.failDB(ctx, "meeting", err)
-		return err
+		return fmt.Errorf("load meeting: %w", err)
 	}
 	caption, err := s.cancelledCaption(ctx, m)
 	if err != nil {
-		s.sendCommonError(ctx, user.ID)
 		return err
 	}
 	if m.Status != "cancelled" {
 		if err := s.store.UpdateMeeting(ctx, meetingID, map[string]any{"status": "cancelled"}, auditEntry(who, "meeting.cancelled", "meeting", meetingID, mergeTemplate(nil, caption))); err != nil {
-			s.failDB(ctx, "cancel_meeting", err)
-			s.sendCommonError(ctx, user.ID)
-			return err
+			return fmt.Errorf("cancel meeting: %w", err)
 		}
 		logx.From(ctx).Info("meeting.cancelled", "meeting_id", meetingID)
 		m.Status = "cancelled"
@@ -521,15 +473,13 @@ func (s *Service) cancelMeeting(ctx context.Context, user models.User, meetingID
 	publication, err := s.store.Publication(ctx, meetingID)
 	if err != nil {
 		if !store.ErrNoRows(err) {
-			s.failDB(ctx, "publication", err)
-			s.sendCommonError(ctx, user.ID)
-			return err
+			return fmt.Errorf("load publication: %w", err)
 		}
 	} else if publication.State == "active" {
 		if err := s.tg.EditMessageCaption(ctx, publication.TGChatID, publication.TGMessageID, caption.Text); err != nil {
 			if !telegram.IsMessageNotModified(err) {
 				s.failTelegram(ctx, "edit_cancelled_caption", err)
-				s.sendCommonError(ctx, user.ID)
+				s.sendCommonErrorCause(ctx, user.ID, err)
 				_ = s.resetDialog(ctx, user.ID)
 				s.meetingMenu(ctx, user.ID, meetingID)
 				return nil
@@ -540,9 +490,7 @@ func (s *Service) cancelMeeting(ctx context.Context, user models.User, meetingID
 			"template_key":        caption.TemplateKey,
 			"template_version_id": caption.TemplateVersionID,
 		}, store.AuditEntry{}); err != nil {
-			s.failDB(ctx, "update_publication", err)
-			s.sendCommonError(ctx, user.ID)
-			return err
+			return fmt.Errorf("update publication: %w", err)
 		}
 	}
 
@@ -559,8 +507,7 @@ func (s *Service) deleteAnnouncement(ctx context.Context, user models.User, meet
 			_ = s.openMeeting(ctx, user.ID, meetingID)
 			return nil
 		}
-		s.failDB(ctx, "publication", err)
-		return err
+		return fmt.Errorf("load publication: %w", err)
 	}
 	if publication.State != "active" {
 		_ = s.openMeeting(ctx, user.ID, meetingID)
@@ -568,16 +515,14 @@ func (s *Service) deleteAnnouncement(ctx context.Context, user models.User, meet
 	}
 	if err := s.tg.DeleteMessage(ctx, publication.TGChatID, publication.TGMessageID); err != nil && !telegram.IsMessageGone(err) {
 		s.failTelegram(ctx, "delete_announcement", err)
-		s.sendCommonError(ctx, user.ID)
+		s.sendCommonErrorCause(ctx, user.ID, err)
 		return nil
 	}
 	if err := s.store.UpdatePublication(ctx, publication.ID, map[string]any{
 		"state":      "deleted",
 		"deleted_at": s.now().Unix(),
 	}, auditEntry(who, "announcement.deleted", "publication", publication.ID, map[string]any{"meeting_id": meetingID})); err != nil {
-		s.failDB(ctx, "mark_publication_deleted", err)
-		s.sendCommonError(ctx, user.ID)
-		return err
+		return fmt.Errorf("mark publication deleted: %w", err)
 	}
 	logx.From(ctx).Info("announcement.deleted", "meeting_id", meetingID)
 	s.sendKey(ctx, user.ID, "bot.meeting.announcement_deleted", nil, telegram.Markup{})
@@ -589,8 +534,7 @@ func (s *Service) publishAnnouncement(ctx context.Context, user models.User, mee
 	who := actorFromUser(user)
 	publication, err := s.store.Publication(ctx, meetingID)
 	if err != nil && !store.ErrNoRows(err) {
-		s.failDB(ctx, "publication", err)
-		return err
+		return fmt.Errorf("load publication: %w", err)
 	}
 	if err == nil && publication.State == "active" {
 		_ = s.openMeeting(ctx, user.ID, meetingID)
@@ -598,22 +542,18 @@ func (s *Service) publishAnnouncement(ctx context.Context, user models.User, mee
 	}
 	m, err := s.store.Meeting(ctx, meetingID)
 	if err != nil {
-		s.failDB(ctx, "meeting", err)
-		return err
+		return fmt.Errorf("load meeting: %w", err)
 	}
 	topics, err := s.store.Topics(ctx, meetingID)
 	if err != nil {
-		s.failDB(ctx, "topics", err)
-		return err
+		return fmt.Errorf("load topics: %w", err)
 	}
 	asset, err := s.store.CurrentPoster(ctx, meetingID)
 	if err != nil {
-		s.failDB(ctx, "current_poster", err)
-		return err
+		return fmt.Errorf("load current poster: %w", err)
 	}
 	caption, err := s.renderAnnouncement(ctx, m, topicTexts(topics), m.Place)
 	if err != nil {
-		s.sendCommonError(ctx, user.ID)
 		return err
 	}
 	if !captionFits(caption.Text) {
@@ -639,8 +579,7 @@ func (s *Service) syncAction(ctx context.Context, user models.User, meetingID in
 	who := actorFromUser(user)
 	m, err := s.store.Meeting(ctx, meetingID)
 	if err != nil {
-		s.failDB(ctx, "meeting", err)
-		return err
+		return fmt.Errorf("load meeting: %w", err)
 	}
 	s.syncPublication(ctx, m, who, "announcement.updated")
 	s.finishAction(ctx, user.ID, meetingID)
@@ -674,7 +613,7 @@ func (s *Service) syncPublication(ctx context.Context, m store.Meeting, who acto
 	}
 	caption, err := s.renderAnnouncement(ctx, m, topicTexts(topics), m.Place)
 	if err != nil {
-		s.sendCommonError(ctx, who.ID)
+		s.sendCommonErrorCause(ctx, who.ID, err)
 		return
 	}
 	if !captionFits(caption.Text) {

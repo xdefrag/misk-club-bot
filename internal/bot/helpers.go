@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -140,29 +141,46 @@ func (s *Service) descriptionMarkup(ctx context.Context) telegram.Markup {
 }
 
 func (s *Service) sendCommonError(ctx context.Context, chatID int64) {
+	s.sendCommonErrorCause(ctx, chatID, nil)
+}
+
+// sendCommonErrorCause отправляет общее сообщение об ошибке. В тестовом
+// окружении к нему добавляется текст исходной ошибки.
+func (s *Service) sendCommonErrorCause(ctx context.Context, chatID int64, cause error) {
 	out, err := s.texts.Render(ctx, "bot.common.error", nil)
 	if err != nil {
 		logx.Fail(ctx, s.store, "template.render_failed", err, "template_key", "bot.common.error")
 		return
 	}
 	text := out.Text
-	if s.env == "test" {
-		if cause := lastError(ctx); cause != nil {
-			text += "\n\n" + cause.Error()
-		}
+	if s.env == "test" && cause != nil {
+		text += "\n\n" + rootCause(cause).Error()
 	}
 	if _, err := s.tg.SendMessage(ctx, chatID, text, telegram.Markup{}); err != nil {
 		s.failTelegram(ctx, "send_common_error", err)
 	}
 }
 
+// rootCause возвращает исходную ошибку без обёрток форматирования, но не
+// раскрывает ошибки, уже очищенные от токена Telegram.
+func rootCause(err error) error {
+	for {
+		if _, ok := err.(interface{ Redacted() bool }); ok {
+			return err
+		}
+		next := errors.Unwrap(err)
+		if next == nil {
+			return err
+		}
+		err = next
+	}
+}
+
 func (s *Service) failTelegram(ctx context.Context, operation string, err error) {
-	recordLastError(ctx, err)
 	logx.Fail(ctx, s.store, "telegram.request_failed", err, "operation", operation)
 }
 
 func (s *Service) failDB(ctx context.Context, operation string, err error) {
-	recordLastError(ctx, err)
 	logx.Fail(ctx, s.store, "database.request_failed", err, "operation", operation)
 }
 
@@ -178,8 +196,7 @@ func (s *Service) finishAction(ctx context.Context, chatID, meetingID int64) {
 func (s *Service) setting(ctx context.Context, key, fallback string) (string, error) {
 	value, err := s.store.SettingOr(ctx, key, fallback)
 	if err != nil {
-		logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "setting", "key", key)
-		return "", err
+		return "", fmt.Errorf("setting %s: %w", key, err)
 	}
 	return value, nil
 }
