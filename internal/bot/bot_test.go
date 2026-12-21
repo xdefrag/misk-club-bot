@@ -806,6 +806,26 @@ func TestMeetingCardIsMultiline(t *testing.T) {
 	assert.Contains(t, text, "Чердак Чая")
 }
 
+func TestSyncPublicationRepublishesMissingMessage(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	m := createMeeting(t, st, fake, service)
+	require.Len(t, fake.photos, 1)
+	publication, err := st.Publication(ctx, m.ID)
+	require.NoError(t, err)
+	oldMessageID := publication.TGMessageID
+
+	fake.captionErr = fmt.Errorf("%w, message to edit not found", tgbot.ErrorBadRequest)
+	fake.callback(service, 100, fmt.Sprintf("mtg:sync:%d", m.ID))
+
+	require.Len(t, fake.photos, 2)
+	publication, err = st.Publication(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "active", publication.State)
+	assert.NotEqual(t, oldMessageID, publication.TGMessageID)
+	assert.Contains(t, fake.photos[1].caption, "TBD")
+}
+
 func TestEditTitleAndDescription(t *testing.T) {
 	st, fake, service := newService(t)
 	ctx := context.Background()

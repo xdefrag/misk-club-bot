@@ -111,6 +111,8 @@ func TestRedactPreservesTelegramErrorChain(t *testing.T) {
 	assert.NotContains(t, redactedGone.Error(), "123:secret")
 	assert.True(t, errors.Is(redactedGone, tgbot.ErrorBadRequest))
 	assert.True(t, IsMessageGone(redactedGone))
+	editGone := fmt.Errorf("%w, message to edit not found", tgbot.ErrorBadRequest)
+	assert.True(t, IsMessageGone(editGone))
 
 	notModified := fmt.Errorf("%w, message is not modified", tgbot.ErrorBadRequest)
 	redactedNotModified := client.redact(notModified)

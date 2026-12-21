@@ -603,5 +603,6 @@ func IsMessageGone(err error) bool {
 	}
 	message := err.Error()
 	return strings.Contains(message, "message to delete not found") ||
+		strings.Contains(message, "message to edit not found") ||
 		strings.Contains(message, "message not found")
 }

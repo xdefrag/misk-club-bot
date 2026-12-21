@@ -670,22 +670,33 @@ func (s *Service) syncPublication(ctx context.Context, m store.Meeting, who acto
 		return
 	}
 	changed := false
+	forceCheck := auditAction != ""
 	if publication.PosterID != asset.ID {
 		if err := s.tg.EditMessageMedia(ctx, publication.TGChatID, publication.TGMessageID, telegram.Photo{
 			Data:     asset.Data,
 			Filename: filenameFor(asset),
 			FileID:   asset.TGFileID,
 		}, caption.Text); err != nil && !telegram.IsMessageNotModified(err) {
+			if telegram.IsMessageGone(err) {
+				s.republishMissing(ctx, m, asset, caption, who, auditAction)
+				return
+			}
 			s.failTelegram(ctx, "edit_message_media", err)
 			return
 		}
 		changed = true
-	} else if publication.Caption != caption.Text {
+	} else if publication.Caption != caption.Text || forceCheck {
+		// Принудительное обновление проверяет наличие сообщения в канале:
+		// если его удалили, edit вернёт «message to edit not found».
 		if err := s.tg.EditMessageCaption(ctx, publication.TGChatID, publication.TGMessageID, caption.Text); err != nil && !telegram.IsMessageNotModified(err) {
+			if telegram.IsMessageGone(err) {
+				s.republishMissing(ctx, m, asset, caption, who, auditAction)
+				return
+			}
 			s.failTelegram(ctx, "edit_message_caption", err)
 			return
 		}
-		changed = true
+		changed = publication.Caption != caption.Text
 	}
 	if !changed {
 		return
@@ -704,6 +715,16 @@ func (s *Service) syncPublication(ctx context.Context, m store.Meeting, who acto
 		return
 	}
 	logx.From(ctx).Info("announcement.updated", "meeting_id", m.ID, "message_id", publication.TGMessageID)
+}
+
+// republishMissing публикует анонс заново, если сохранённое сообщение канала
+// уже удалено.
+func (s *Service) republishMissing(ctx context.Context, m store.Meeting, asset store.PosterAsset, caption texts.Rendered, who actor, auditAction string) {
+	action := auditAction
+	if action == "" {
+		action = "announcement.republished"
+	}
+	s.publishNew(ctx, m, asset, caption, who, action)
 }
 
 func (s *Service) renderAnnouncement(ctx context.Context, m store.Meeting, topics []string, place string) (texts.Rendered, error) {
