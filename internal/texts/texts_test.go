@@ -2,6 +2,7 @@ package texts_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,6 +45,12 @@ func TestSeedTemplatesParseAndRender(t *testing.T) {
 	assert.Contains(t, announcement.Text, "Белград")
 	assert.Contains(t, announcement.Text, "● Тема")
 	assert.Contains(t, announcement.Text, "Цена: 500rsd")
+	title := strings.Index(announcement.Text, "Тестовая встреча")
+	date := strings.Index(announcement.Text, "12.12.2026")
+	place := strings.Index(announcement.Text, "Белград")
+	description := strings.Index(announcement.Text, "Описание встречи")
+	topics := strings.Index(announcement.Text, "● Тема")
+	assert.True(t, title < date && date < place && place < description && description < topics)
 }
 
 func TestAnnouncementDefaults(t *testing.T) {
