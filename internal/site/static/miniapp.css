@@ -3,8 +3,6 @@
 :root {
     --app-max-width: 720px;
     --app-nav-height: 56px;
-    --app-header-height: 64px;
-    --app-logo-size: 40px;
     --bar-min-height: 52px;
     --font-size-headline: clamp(2rem, 1.4rem + 3vw, 2.75rem);
     --font-size-display: 1.375rem;
@@ -43,26 +41,12 @@ body {
     border-left: var(--border);
 }
 
-/* Шапка как у сайта — один логотип по центру, но компактнее:
-   в Telegram место по высоте дороже. Сверху — отступ под системную шапку. */
-.app-header {
-    display: grid;
-    place-items: center;
-    min-height: calc(var(--app-header-height) + var(--safe-top));
-    padding-top: var(--safe-top);
-    border-bottom: var(--border);
-}
-
-.app-logo {
-    display: block;
-    width: var(--app-logo-size);
-    height: calc(var(--app-logo-size) * 111 / 110);
-    background: var(--color-accent);
-}
-
+/* Шапки нет: сверху только отступ под системную шапку Telegram,
+   снизу — место под фиксированную навигацию. */
 .app-main {
     flex: 1 0 auto;
     min-width: 0;
+    padding-top: var(--safe-top);
     padding-bottom: calc(var(--app-nav-height) + var(--safe-bottom));
 }
 
@@ -267,6 +251,11 @@ body {
 }
 
 /* Архив: блоки из base.css, одна колонка. */
+
+/* Годовая строка прилипает под системной шапкой Telegram, а не под краем окна. */
+.archive__year {
+    top: var(--safe-top);
+}
 
 .archive__item {
     grid-template-columns: minmax(0, 1fr);

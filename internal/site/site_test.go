@@ -127,8 +127,10 @@ func TestHomePageShowsNextMeeting(t *testing.T) {
 	assert.Contains(t, body, "https://misk.club/")
 	assert.Contains(t, body, "https://t.me/misk_bot")
 	assert.Contains(t, body, "Участвовать →")
-	assert.Contains(t, body, `href="/archive"`)
-	assert.Contains(t, body, "Архив встреч →")
+	// Под превью архива — ссылка на весь архив с числом прошедших встреч.
+	assert.Contains(t, body, `<a class="home-archive__all" href="/archive" aria-label="Архив встреч">`)
+	assert.Contains(t, body, "001 →")
+	assert.NotContains(t, body, "Архив встреч →")
 	assert.Contains(t, body, `application/ld+json`)
 	assert.Contains(t, body, `https://misk.club/archive/`+m.Slug)
 	// Превью архива: последние прошедшие встречи со ссылками на их страницы.
@@ -886,7 +888,7 @@ func TestHomeArchivePreviewShowsLatestThree(t *testing.T) {
 	base := time.Now().In(loc).Truncate(time.Minute)
 	slugs := []string{"2025-01-01", "2025-02-01", "2025-03-01", "2025-04-01"}
 	for i, slug := range slugs {
-		seedMeeting(t, st, tx, slug, base.AddDate(0, -(len(slugs) - i), 0), "manual", false, []string{"Тема " + slug})
+		seedMeeting(t, st, tx, slug, base.AddDate(0, -(len(slugs)-i), 0), "manual", false, []string{"Тема " + slug})
 	}
 
 	rec := request(t, handler, http.MethodGet, "/")

@@ -43,21 +43,20 @@ type meetingView struct {
 const homeArchivePreview = 3
 
 type homePage struct {
-	Title           string
-	Description     string
-	Canonical       string
-	CSS             template.CSS
-	PageHeading     string
-	FooterText      string
-	TopicsHeading   string
-	JoinText        string
-	JoinURL         string
-	BotURL          string
-	ArchiveLinkText string
-	WaitingText     string
-	ArchiveHeading  string
-	NoTopics        string
-	Next            *meetingView
+	Title          string
+	Description    string
+	Canonical      string
+	CSS            template.CSS
+	PageHeading    string
+	FooterText     string
+	TopicsHeading  string
+	JoinText       string
+	JoinURL        string
+	BotURL         string
+	WaitingText    string
+	ArchiveHeading string
+	NoTopics       string
+	Next           *meetingView
 	// Recent — превью архива: последние прошедшие встречи.
 	Recent  []meetingView
 	OGImage string
@@ -111,7 +110,6 @@ type appTexts struct {
 	NavAfisha        string
 	NavArchive       string
 	NavMe            string
-	FooterText       string
 	ArchiveHeading   string
 	NoTopics         string
 	TimeHeading      string
@@ -194,7 +192,6 @@ func (s *Server) loadAppTexts(ctx context.Context) (appTexts, error) {
 		{"site.miniapp.nav.afisha", &texts.NavAfisha},
 		{"site.miniapp.nav.archive", &texts.NavArchive},
 		{"site.miniapp.nav.me", &texts.NavMe},
-		{"site.footer_text", &texts.FooterText},
 		{"site.archive_heading", &texts.ArchiveHeading},
 		{"site.archive.no_topics", &texts.NoTopics},
 		{"site.time_heading", &texts.TimeHeading},
@@ -299,7 +296,6 @@ func (s *Server) homeData(ctx context.Context, now time.Time, next store.Meeting
 		textSpec{key: "site.footer_text"},
 		textSpec{key: "site.topics_heading"},
 		textSpec{key: "site.join_link_text"},
-		textSpec{key: "site.archive_link_text"},
 		textSpec{key: "site.waiting_link_text"},
 		textSpec{key: "site.archive_heading"},
 		textSpec{key: "site.archive.no_topics"},
@@ -308,20 +304,19 @@ func (s *Server) homeData(ctx context.Context, now time.Time, next store.Meeting
 		return homePage{}, err
 	}
 	page := homePage{
-		Title:           loaded["site.meta.home.title"],
-		Description:     loaded["site.meta.home.description"],
-		Canonical:       s.canonical("/"),
-		CSS:             s.styles,
-		PageHeading:     loaded["site.home.heading"],
-		FooterText:      loaded["site.footer_text"],
-		TopicsHeading:   loaded["site.topics_heading"],
-		JoinText:        loaded["site.join_link_text"],
-		JoinURL:         s.botURL(),
-		BotURL:          s.botURL(),
-		ArchiveLinkText: loaded["site.archive_link_text"],
-		WaitingText:     loaded["site.waiting_link_text"],
-		ArchiveHeading:  loaded["site.archive_heading"],
-		NoTopics:        loaded["site.archive.no_topics"],
+		Title:          loaded["site.meta.home.title"],
+		Description:    loaded["site.meta.home.description"],
+		Canonical:      s.canonical("/"),
+		CSS:            s.styles,
+		PageHeading:    loaded["site.home.heading"],
+		FooterText:     loaded["site.footer_text"],
+		TopicsHeading:  loaded["site.topics_heading"],
+		JoinText:       loaded["site.join_link_text"],
+		JoinURL:        s.botURL(),
+		BotURL:         s.botURL(),
+		WaitingText:    loaded["site.waiting_link_text"],
+		ArchiveHeading: loaded["site.archive_heading"],
+		NoTopics:       loaded["site.archive.no_topics"],
 	}
 	recent, err := s.pastViews(ctx, now, visible, homeArchivePreview, func(v meetingView) string { return v.URL })
 	if err != nil {

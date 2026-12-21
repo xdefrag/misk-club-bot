@@ -46,11 +46,8 @@
     border-top: var(--border);
 }
 
-/* Год в превью не нужен: дата в строке полная. */
-.home-archive .archive__year {
-    display: none;
-}
-
+/* Ссылка на весь архив под строками: справа общее число встреч и стрелка,
+   крупно акцидентным шрифтом — как даты в строках архива. */
 .home-archive__all {
     display: flex;
     align-items: center;
@@ -58,17 +55,25 @@
     min-height: var(--bar-min-height);
     padding: var(--space-2) var(--space-3);
     border-top: var(--border);
-    color: var(--color-accent-text);
-    font-size: var(--font-size-meta);
-    letter-spacing: var(--tracking-meta);
+    color: var(--color-accent);
+    font-family: var(--font-display);
+    font-size: var(--font-size-bar);
+    font-weight: 900;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
     text-decoration: none;
-    text-transform: uppercase;
 }
 
 .home-archive__all:hover,
-.home-archive__all:active {
+.home-archive__all:active,
+.home-archive__all:focus-visible {
     background: var(--color-accent);
     color: var(--color-ink);
+}
+
+/* Год в превью не нужен: дата в строке полная. */
+.home-archive .archive__year {
+    display: none;
 }
 
 /* Афиша и правая колонка. */

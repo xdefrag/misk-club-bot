@@ -13,9 +13,6 @@
 </head>
 <body data-section="{{.Active}}">
 <div class="app" data-app-content>
-<header class="app-header">
-<a class="app-logo" href="/app"><img class="logo-img" src="/static/logo.png" alt="{{.FooterText}}" width="40" height="41"></a>
-</header>
 <main class="app-main">
 {{end}}
 
@@ -67,7 +64,7 @@
 {{template "app_nav" .}}{{end}}
 
 {{define "app_archive"}}{{template "app_head" .}}
-<h1 class="bar">{{.ArchiveHeading}}</h1>
+<h1 class="visually-hidden">{{.ArchiveHeading}}</h1>
 {{if .Meetings}}{{template "archive_list" .}}{{else}}<p class="archive__empty">{{.ArchiveEmpty}}</p>{{end}}
 {{template "app_nav" .}}{{end}}
 
@@ -81,7 +78,7 @@
 
 {{define "app_me"}}{{template "app_head" .}}
 <div class="app-me" data-miniapp-me>
-<h1 class="bar">{{.MeHeading}}</h1>
+<h1 class="visually-hidden">{{.MeHeading}}</h1>
 <p class="app-muted" data-state="checking" hidden>{{.CheckingText}}</p>
 <section class="app-card" data-state="guest">
 <p>{{.GuestText}}</p>
