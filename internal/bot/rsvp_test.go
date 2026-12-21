@@ -20,8 +20,8 @@ import (
 	"misk-club-bot/internal/texts"
 )
 
-func setClock(service *botpkg.Service, at *time.Time) {
-	service.SetNow(func() time.Time { return *at })
+func setClock(_ *botpkg.Service, at *time.Time) {
+	testNow = func() time.Time { return *at }
 }
 
 func latestScheduledMeeting(t *testing.T, st *store.Store) store.Meeting {
@@ -99,7 +99,6 @@ func TestSchedulerPublishesLateRecoveryAndPins(t *testing.T) {
 	st, fake, service := newService(t)
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
 	setClock(service, &now)
-	service.SetBotUsername("misk_bot")
 
 	meeting := createMeetingAt(t, st, fake, service, now.Add(40*time.Hour))
 	round, err := st.LatestRSVPRound(context.Background(), meeting.ID)
@@ -537,7 +536,6 @@ func TestLaunchSurveySendsDirectLinkAndViewsResponses(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
 	setClock(service, &now)
-	service.SetBotUsername("misk_bot")
 
 	past := seedPastMeeting(t, st, now.Add(-24*time.Hour), []string{"Тема A", "Тема B"})
 	fake.callback(service, 100, fmt.Sprintf("srv:launch:%d", past.ID))
@@ -632,7 +630,6 @@ func TestLaunchSurveyLinkFailureClosesSurveyAndAudits(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
 	setClock(service, &now)
-	service.SetBotUsername("misk_bot")
 	fake.urlErr = errors.New("chat unavailable")
 	past := seedPastMeeting(t, st, now.Add(-24*time.Hour), []string{"Тема"})
 
@@ -662,7 +659,6 @@ func TestLaunchSurveyRequiresTopicsAndAdmin(t *testing.T) {
 	st, fake, service := newService(t)
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
 	setClock(service, &now)
-	service.SetBotUsername("misk_bot")
 
 	past := seedPastMeeting(t, st, now.Add(-24*time.Hour), nil)
 	fake.callback(service, 100, fmt.Sprintf("srv:launch:%d", past.ID))

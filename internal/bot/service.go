@@ -56,34 +56,34 @@ type Service struct {
 	lastPrune    time.Time
 }
 
+// Options — зависимости и настройки службы бота.
+type Options struct {
+	Store         *store.Store
+	Texts         *texts.Texts
+	Telegram      Telegram
+	ClubChatID    int64
+	ClubChannelID int64
+	Env           string
+	BotUsername   string
+	Now           func() time.Time
+}
+
 // New создаёт службу бота.
-func New(st *store.Store, tx *texts.Texts, tg Telegram, clubChatID, clubChannelID int64) *Service {
-	return &Service{
-		store:         st,
-		texts:         tx,
-		tg:            tg,
-		clubChatID:    clubChatID,
-		clubChannelID: clubChannelID,
-		admins:        newAdminCache(5*time.Minute, time.Now),
-		now:           time.Now,
+func New(opts Options) *Service {
+	now := opts.Now
+	if now == nil {
+		now = time.Now
 	}
-}
-
-// SetBotUsername сохраняет имя бота для Direct Link Mini App.
-func (s *Service) SetBotUsername(name string) {
-	s.botUsername = name
-}
-
-// SetEnvironment задаёт окружение; в тестовом окружении текст ошибки
-// показывается администратору в сообщении.
-func (s *Service) SetEnvironment(env string) {
-	s.env = env
-}
-
-// SetNow подменяет текущее время; используется внедряемыми часами в тестах.
-func (s *Service) SetNow(now func() time.Time) {
-	if now != nil {
-		s.now = now
+	return &Service{
+		store:         opts.Store,
+		texts:         opts.Texts,
+		tg:            opts.Telegram,
+		clubChatID:    opts.ClubChatID,
+		clubChannelID: opts.ClubChannelID,
+		env:           opts.Env,
+		botUsername:   opts.BotUsername,
+		admins:        newAdminCache(5*time.Minute, now),
+		now:           now,
 	}
 }
 
@@ -258,7 +258,7 @@ func (s *Service) handleChatMember(ctx context.Context, update *models.ChatMembe
 	if member == nil {
 		return nil
 	}
-	if err := s.store.SaveUser(ctx, clubUser(*member)); err != nil {
+	if err := s.store.SaveUser(ctx, s.clubUser(*member)); err != nil {
 		return fmt.Errorf("save user: %w", err)
 	}
 	state := membershipState(update.NewChatMember)
@@ -419,13 +419,13 @@ func actorFromUser(user models.User) actor {
 	return actor{ID: user.ID, Name: name}
 }
 
-func clubUser(user models.User) store.ClubUser {
+func (s *Service) clubUser(user models.User) store.ClubUser {
 	return store.ClubUser{
 		TGID:      user.ID,
 		Username:  user.Username,
 		FirstName: user.FirstName,
 		LastName:  user.LastName,
-		SeenAt:    time.Now().Unix(),
+		SeenAt:    s.now().Unix(),
 	}
 }
 

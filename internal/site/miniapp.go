@@ -60,7 +60,7 @@ func (s *Server) verifiedMiniAppUser(r *http.Request) (VerifiedTelegramUser, err
 		Username:  user.Username,
 		FirstName: user.FirstName,
 		LastName:  user.LastName,
-		SeenAt:    time.Now().Unix(),
+		SeenAt:    s.now().Unix(),
 	}); err != nil {
 		return VerifiedTelegramUser{}, err
 	}

@@ -209,6 +209,8 @@ func (f *fakeTelegram) SendGroupURLMessage(_ context.Context, chatID int64, text
 	return telegram.SentMessage{ID: f.nextID}, nil
 }
 
+var testNow = time.Now
+
 func newService(t *testing.T) (*store.Store, *fakeTelegram, *botpkg.Service) {
 	t.Helper()
 	st, fake, service, _ := newServiceWithPath(t)
@@ -218,6 +220,7 @@ func newService(t *testing.T) (*store.Store, *fakeTelegram, *botpkg.Service) {
 func newServiceWithClubs(t *testing.T, chatID, channelID int64) (*store.Store, *fakeTelegram, *botpkg.Service) {
 	t.Helper()
 	ctx := context.Background()
+	testNow = time.Now
 	st, err := store.Open(ctx, t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, st.Close()) })
@@ -225,13 +228,22 @@ func newServiceWithClubs(t *testing.T, chatID, channelID int64) (*store.Store, *
 		admins:  map[int64][]int64{},
 		members: map[int64]map[int64]telegram.MemberState{},
 	}
-	service := botpkg.New(st, texts.New(st), fake, chatID, channelID)
+	service := botpkg.New(botpkg.Options{
+		Store:         st,
+		Texts:         texts.New(st),
+		Telegram:      fake,
+		ClubChatID:    chatID,
+		ClubChannelID: channelID,
+		BotUsername:   "misk_bot",
+		Now:           func() time.Time { return testNow() },
+	})
 	return st, fake, service
 }
 
 func newServiceWithPath(t *testing.T) (*store.Store, *fakeTelegram, *botpkg.Service, string) {
 	t.Helper()
 	ctx := context.Background()
+	testNow = time.Now
 	dir := t.TempDir()
 	st, err := store.Open(ctx, dir)
 	require.NoError(t, err)
@@ -240,7 +252,15 @@ func newServiceWithPath(t *testing.T) (*store.Store, *fakeTelegram, *botpkg.Serv
 		admins:  map[int64][]int64{-100: {100}, -200: {100}},
 		members: map[int64]map[int64]telegram.MemberState{},
 	}
-	service := botpkg.New(st, texts.New(st), fake, -100, -200)
+	service := botpkg.New(botpkg.Options{
+		Store:         st,
+		Texts:         texts.New(st),
+		Telegram:      fake,
+		ClubChatID:    -100,
+		ClubChannelID: -200,
+		BotUsername:   "misk_bot",
+		Now:           func() time.Time { return testNow() },
+	})
 	return st, fake, service, filepath.Join(dir, "misk.db")
 }
 
@@ -570,7 +590,16 @@ func TestAdminCheckErrorShowsCommonError(t *testing.T) {
 	require.Len(t, entries, 1, "на один сбой создаётся одна запись error_entry")
 	assert.Equal(t, "update.processing_failed", entries[0].Operation)
 
-	service.SetEnvironment("test")
+	service = botpkg.New(botpkg.Options{
+		Store:         st,
+		Texts:         texts.New(st),
+		Telegram:      fake,
+		ClubChatID:    -100,
+		ClubChannelID: -200,
+		Env:           "test",
+		BotUsername:   "misk_bot",
+		Now:           func() time.Time { return testNow() },
+	})
 	fake.send(service, 100, "/start")
 	assert.Equal(t, "Не удалось выполнить действие. Ошибка записана в журнал.\n\nforbidden", fake.lastText().text)
 	entries, err = st.ErrorEntries(context.Background(), 10)

@@ -105,7 +105,7 @@ func (s *Service) handlePollAnswer(ctx context.Context, answer *models.PollAnswe
 	}
 
 	user := *answer.User
-	if err := s.store.SaveUser(ctx, clubUser(user)); err != nil {
+	if err := s.store.SaveUser(ctx, s.clubUser(user)); err != nil {
 		return fmt.Errorf("save user: %w", err)
 	}
 	updateID, _ := updateIDFromContext(ctx)

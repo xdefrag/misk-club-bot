@@ -70,7 +70,7 @@ type miniAppSurveySubmitPayload struct {
 
 // memberPersonalData собирает личные отметки и безопасное состояние анкеты.
 func (s *Server) memberPersonalData(ctx context.Context, userID int64) (*miniAppRSVPState, *miniAppSurveyState) {
-	now := time.Now()
+	now := s.now()
 	var rsvp *miniAppRSVPState
 	round, err := s.store.NextRSVPRound(ctx, now.Unix())
 	switch {
@@ -291,7 +291,7 @@ func (s *Server) miniAppSurveySubmit(w http.ResponseWriter, r *http.Request) {
 		UserTGID: user.ID,
 		Rating:   sqlNullInt(*payload.Rating),
 		Comment:  payload.Comment,
-	}, payload.OptionIDs, time.Now().Unix(), store.AuditEntry{
+	}, payload.OptionIDs, s.now().Unix(), store.AuditEntry{
 		Action:     "survey.response_submitted",
 		EntityType: "survey_response",
 		ActorType:  "member",

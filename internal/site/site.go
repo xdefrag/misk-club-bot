@@ -32,6 +32,7 @@ type Options struct {
 	Env         string
 	PublicURL   string
 	BotUsername string
+	Now         func() time.Time
 }
 
 // Server — HTTP-обработчики сайта.
@@ -46,6 +47,7 @@ type Server struct {
 	static     http.Handler
 	miniapp    MiniAppDependencies
 	membership *membershipCache
+	now        func() time.Time
 }
 
 // New создаёт сайт. Закрытые зависимости Mini App остаются только в памяти сервера.
@@ -71,6 +73,10 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 	if err != nil {
 		return nil, err
 	}
+	now := opts.Now
+	if now == nil {
+		now = time.Now
+	}
 	return &Server{
 		store:      st,
 		texts:      tx,
@@ -81,7 +87,8 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 		appJS:      "/static/miniapp.js?v=" + hex.EncodeToString(appJSSum[:4]),
 		static:     http.FileServer(http.FS(staticFS)),
 		miniapp:    miniapp,
-		membership: newMembershipCache(membershipCacheTTL, time.Now),
+		membership: newMembershipCache(membershipCacheTTL, now),
+		now:        now,
 	}, nil
 }
 
@@ -157,7 +164,7 @@ func noStore(next http.Handler) http.Handler {
 
 func (s *Server) withLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
+		start := s.now()
 		reqID := middleware.GetReqID(r.Context())
 		w.Header().Set("X-Request-Id", reqID)
 		logger := logx.From(r.Context()).With("request_id", reqID)
@@ -172,7 +179,7 @@ func (s *Server) withLogger(next http.Handler) http.Handler {
 			"method", r.Method,
 			"path", r.URL.Path,
 			"status", rec.status,
-			"duration_ms", time.Since(start).Milliseconds(),
+			"duration_ms", s.now().Sub(start).Milliseconds(),
 		)
 	})
 }
@@ -201,7 +208,7 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
-	now := time.Now()
+	now := s.now()
 	next, err := s.store.NextScheduledMeeting(r.Context(), now.Unix())
 	if err != nil && !store.ErrNoRows(err) {
 		s.fail(w, r, "site.next_meeting", err)
@@ -220,7 +227,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) archive(w http.ResponseWriter, r *http.Request) {
-	now := time.Now()
+	now := s.now()
 	visible, err := s.store.VisibleMeetings(r.Context())
 	if err != nil {
 		s.fail(w, r, "site.visible_meetings", err)
@@ -245,7 +252,7 @@ func (s *Server) meeting(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, "site.meeting", err)
 		return
 	}
-	now := time.Now()
+	now := s.now()
 	view, err := s.meetingView(r.Context(), m, now)
 	if err != nil {
 		s.fail(w, r, "site.meeting_view", err)
@@ -314,7 +321,7 @@ func (s *Server) meeting(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) appHome(w http.ResponseWriter, r *http.Request) {
-	now := time.Now()
+	now := s.now()
 	next, err := s.store.NextScheduledMeeting(r.Context(), now.Unix())
 	if err != nil && !store.ErrNoRows(err) {
 		s.fail(w, r, "site.app_next_meeting", err)
@@ -347,7 +354,7 @@ func (s *Server) appHome(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) appArchive(w http.ResponseWriter, r *http.Request) {
-	now := time.Now()
+	now := s.now()
 	visible, err := s.store.VisibleMeetings(r.Context())
 	if err != nil {
 		s.fail(w, r, "site.app_visible_meetings", err)
@@ -388,7 +395,7 @@ func (s *Server) appMeeting(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, "site.app_meeting", err)
 		return
 	}
-	now := time.Now()
+	now := s.now()
 	view, err := s.meetingView(r.Context(), m, now)
 	if err != nil {
 		s.fail(w, r, "site.app_meeting_view", err)

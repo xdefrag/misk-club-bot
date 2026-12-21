@@ -21,7 +21,7 @@ func (s *Service) handleMessage(ctx context.Context, msg *models.Message) error 
 		return nil
 	}
 	user := *msg.From
-	if err := s.store.SaveUser(ctx, clubUser(user)); err != nil {
+	if err := s.store.SaveUser(ctx, s.clubUser(user)); err != nil {
 		return fmt.Errorf("save user: %w", err)
 	}
 
@@ -203,7 +203,7 @@ func (s *Service) handleCallback(ctx context.Context, cq *models.CallbackQuery) 
 		s.failTelegram(ctx, "answer_callback_query", err)
 	}
 	user := cq.From
-	if err := s.store.SaveUser(ctx, clubUser(user)); err != nil {
+	if err := s.store.SaveUser(ctx, s.clubUser(user)); err != nil {
 		return fmt.Errorf("save user: %w", err)
 	}
 	admin, err := s.isAdmin(ctx, user.ID)

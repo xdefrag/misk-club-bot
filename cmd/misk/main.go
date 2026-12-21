@@ -102,16 +102,24 @@ func runServe(ctx context.Context, _ *cli.Command) error {
 		return err
 	}
 
-	botService := bot.New(st, textsService, tg, cfg.ClubChatID, cfg.ClubChannelID)
-	botService.SetEnvironment(cfg.Env)
-	botService.Install(tg)
-
 	botUsername, err := tg.GetMe(ctx)
 	if err != nil {
 		logx.Fail(ctx, st, "telegram.request_failed", err, "request_id", "app", "operation", "get_me")
 		return err
 	}
-	botService.SetBotUsername(botUsername)
+
+	now := time.Now
+	botService := bot.New(bot.Options{
+		Store:         st,
+		Texts:         textsService,
+		Telegram:      tg,
+		ClubChatID:    cfg.ClubChatID,
+		ClubChannelID: cfg.ClubChannelID,
+		Env:           cfg.Env,
+		BotUsername:   botUsername,
+		Now:           now,
+	})
+	botService.Install(tg)
 
 	if err := botService.ProcessPending(ctx); err != nil {
 		logx.Fail(ctx, st, "database.request_failed", err, "request_id", "app", "operation", "process_pending")
@@ -121,8 +129,9 @@ func runServe(ctx context.Context, _ *cli.Command) error {
 		Env:         cfg.Env,
 		PublicURL:   cfg.PublicURL,
 		BotUsername: botUsername,
+		Now:         now,
 	}, site.MiniAppDependencies{
-		Verifier:   site.NewInitDataVerifier(cfg.BotToken, time.Now),
+		Verifier:   site.NewInitDataVerifier(cfg.BotToken, now),
 		Membership: tg,
 		ChatID:     cfg.ClubChatID,
 		ChannelID:  cfg.ClubChannelID,
