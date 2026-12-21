@@ -14,8 +14,7 @@
 <body data-section="{{.Active}}">
 <div class="app" data-app-content>
 <header class="app-header">
-<a class="app-logo" href="/app" aria-label="{{.FooterText}}"><img class="logo-img" src="/static/logo.png" alt="" width="36" height="36"></a>
-<a class="app-title" href="/app">{{.FooterText}}</a>
+<a class="app-logo" href="/app"><img class="logo-img" src="/static/logo.png" alt="{{.FooterText}}" width="40" height="41"></a>
 </header>
 <main class="app-main">
 {{end}}
@@ -47,7 +46,7 @@
 </section>
 {{if .ApplyURL}}<a class="bar bar--link app-cta" href="{{.ApplyURL}}" data-telegram-link data-apply hidden target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
 {{if .M.Topics}}<section class="topics" aria-labelledby="app-topics-heading">
-<h2 class="bar" id="app-topics-heading">{{.TopicsHeading}}</h2>
+<h2 class="section-head" id="app-topics-heading"><span>{{.TopicsHeading}}</span><span class="section-head__count" aria-hidden="true">{{printf "%02d" (len .M.Topics)}}</span></h2>
 <ol class="topics__list">{{range .M.Topics}}<li>{{.}}</li>{{end}}</ol>
 </section>{{end}}
 {{if .M.Status}}<p class="app-status status">{{.M.Status}}</p>{{end}}

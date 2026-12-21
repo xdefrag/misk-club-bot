@@ -46,19 +46,6 @@
     border-top: var(--border);
 }
 
-.home-archive__head {
-    padding: var(--space-1) var(--space-3);
-    color: var(--color-accent);
-    border-bottom: var(--border);
-    font-size: var(--font-size-meta);
-    letter-spacing: var(--tracking-meta);
-    text-transform: uppercase;
-}
-
-.home-archive__head::before {
-    content: "// ";
-}
-
 /* Год в превью не нужен: дата в строке полная. */
 .home-archive .archive__year {
     display: none;
@@ -71,7 +58,7 @@
     min-height: var(--bar-min-height);
     padding: var(--space-2) var(--space-3);
     border-top: var(--border);
-    color: var(--color-accent);
+    color: var(--color-accent-text);
     font-size: var(--font-size-meta);
     letter-spacing: var(--tracking-meta);
     text-decoration: none;
@@ -128,6 +115,12 @@
     gap: var(--space-2);
     padding: var(--space-3);
     border-bottom: var(--border);
+    container-type: inline-size;
+}
+
+/* Дата во всю ширину колонки: «23.12» с годом ≈ 2.15 кегля. */
+.meeting__head .dateline {
+    font-size: 46cqi;
 }
 
 .meeting__intro {
@@ -139,11 +132,13 @@
 }
 
 .meeting__title {
-    font-size: var(--font-size-display);
-    line-height: var(--line-height-display);
-    letter-spacing: var(--tracking-caps);
+    font-family: var(--font-display);
+    font-size: var(--font-size-headline);
+    font-weight: 900;
+    line-height: 0.95;
+    letter-spacing: 0.01em;
     text-transform: uppercase;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
 }
 
 .meeting__text {
@@ -224,11 +219,22 @@
 
 /* Футер: служебная строка и вордмарк во всю ширину, обрезанный снизу. */
 
+/* Тёмный зазор сверху: красные плашки и строки при наведении
+   не сливаются с красным футером. */
 .site-footer {
     container-type: inline-size;
     overflow: clip;
     background: var(--color-accent);
     color: var(--color-ink);
+}
+
+/* Лента-штриховка над футером: отделяет красные плашки и строки
+   при наведении от красного футера линиями, а не пустотой. */
+.site-footer::before {
+    content: "";
+    display: block;
+    height: var(--space-2);
+    background: var(--color-bg) var(--hatch-dense);
 }
 
 .site-footer__meta {

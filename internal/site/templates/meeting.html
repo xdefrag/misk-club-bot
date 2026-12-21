@@ -9,7 +9,7 @@
 {{if .Meeting.DescriptionHTML}}<p class="meeting__text">{{.Meeting.DescriptionHTML}}</p>{{end}}
 </section>
 {{if .Meeting.Topics}}<section class="topics" aria-labelledby="topics-heading">
-<h2 class="bar" id="topics-heading">{{.TopicsHeading}}</h2>
+<h2 class="section-head" id="topics-heading"><span>{{.TopicsHeading}}</span><span class="section-head__count" aria-hidden="true">{{printf "%02d" (len .Meeting.Topics)}}</span></h2>
 <ol class="topics__list">{{range .Meeting.Topics}}<li>{{.}}</li>{{end}}</ol>
 </section>{{end}}
 {{if .Meeting.Status}}<p class="meeting__status status">{{.Meeting.Status}}</p>{{end}}

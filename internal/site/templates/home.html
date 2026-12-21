@@ -11,7 +11,7 @@
 {{if .Next.DescriptionHTML}}<p class="meeting__text">{{.Next.DescriptionHTML}}</p>{{end}}
 </section>{{end}}
 {{if .Next.Topics}}<section class="topics" aria-labelledby="topics-heading">
-<h2 class="bar" id="topics-heading">{{.TopicsHeading}}</h2>
+<h2 class="section-head" id="topics-heading"><span>{{.TopicsHeading}}</span><span class="section-head__count" aria-hidden="true">{{printf "%02d" (len .Next.Topics)}}</span></h2>
 <ol class="topics__list">{{range .Next.Topics}}<li>{{.}}</li>{{end}}</ol>
 </section>{{end}}
 <div class="meeting__spacer"></div>
@@ -24,7 +24,7 @@
 </section>
 {{end}}
 <section class="home-archive" aria-labelledby="home-archive-heading">
-<h2 class="home-archive__head" id="home-archive-heading">{{.ArchiveHeading}}</h2>
+<h2 class="section-head" id="home-archive-heading"><span>{{.ArchiveHeading}}</span></h2>
 {{if .Recent}}{{template "archive_list" (dict "Meetings" .Recent "NoTopics" .NoTopics)}}{{end}}
 <a class="home-archive__all" href="/archive">{{.ArchiveLinkText}}</a>
 </section>

@@ -28,6 +28,26 @@
     unicode-range: U+2190-21FF;
 }
 
+/* Акцидентный шрифт: узкий гротеск 900 для даты, названий встреч и плашек-ссылок. */
+@font-face {
+    font-family: "Sofia Sans Extra Condensed";
+    font-style: normal;
+    font-weight: 900;
+    font-display: swap;
+    src: url("/static/sofia-sans-xcond-900-cyrillic.woff2") format("woff2");
+    unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+    font-family: "Sofia Sans Extra Condensed";
+    font-style: normal;
+    font-weight: 900;
+    font-display: swap;
+    src: url("/static/sofia-sans-xcond-900-latin.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+        U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
+        U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
     color-scheme: dark;
 
@@ -35,16 +55,23 @@
     --color-bg: #050f04;
     --color-accent: #ee080e;
     --color-ink: #ffffff;
+    /* Тот же красный чуть светлее — для мелкого текста на фоне (5.07:1).
+       Заливки и крупные элементы остаются --color-accent: белый на нём 4.49:1. */
+    --color-accent-text: #ff1e24;
 
     /* Типографика. Начертание одно — Regular; иерархия строится размером,
        регистром и цветом. Кегли тянутся между мобильным и десктопом. */
     --font-site: "IBM Plex Mono", "SFMono-Regular", Menlo, Consolas, monospace;
-    --font-size-giant: clamp(4rem, 2.6rem + 6vw, 8.5rem);
+    --font-display: "Sofia Sans Extra Condensed", "IBM Plex Mono", "Arial Narrow",
+        sans-serif;
+    --font-size-giant: clamp(6.5rem, 2rem + 16vw, 15rem);
+    --font-size-headline: clamp(2.25rem, 1.6rem + 2.4vw, 3.5rem);
+    --font-size-bar: clamp(1.75rem, 1.4rem + 1.2vw, 2.5rem);
     --font-size-display: clamp(1.5rem, 1.2rem + 0.9vw, 2rem);
     --font-size-body: clamp(1.0625rem, 0.95rem + 0.45vw, 1.3125rem);
     --font-size-meta: 1rem;
     --font-size-micro: 0.75rem;
-    --line-height-giant: 0.9;
+    --line-height-giant: 0.8;
     --line-height-display: 1.2;
     --line-height-body: 1.6;
     --line-height-list: 1.4;
@@ -58,6 +85,12 @@
         -45deg,
         rgb(238 8 14 / 0.22) 0 1px,
         transparent 1px 14px
+    );
+    /* Частая штриховка для узких полос-разделителей. */
+    --hatch-dense: repeating-linear-gradient(
+        -45deg,
+        rgb(238 8 14 / 0.6) 0 1px,
+        transparent 1px 6px
     );
 
     /* Ритм. */
@@ -110,7 +143,8 @@ legend {
     margin: 0;
 }
 
-/* Только Regular: браузерный жирный подменяет шрифт фолбэком. */
+/* Моноширинный — только Regular: браузерный жирный подменяет шрифт фолбэком.
+   Акцидентный шрифт задаёт свой вес 900 явно. */
 h1,
 h2,
 h3,
@@ -147,7 +181,7 @@ img {
 }
 
 a {
-    color: var(--color-accent);
+    color: var(--color-accent-text);
     text-decoration: underline;
     text-decoration-thickness: var(--border-width);
     text-underline-offset: 0.2em;
@@ -200,14 +234,19 @@ a:hover {
     padding: var(--space-2) var(--space-3);
     background: var(--color-accent);
     color: var(--color-ink);
-    font-size: var(--font-size-display);
-    line-height: var(--line-height-display);
-    letter-spacing: var(--tracking-caps);
+    font-family: var(--font-display);
+    font-size: var(--font-size-bar);
+    font-weight: 900;
+    line-height: 1;
+    letter-spacing: 0.04em;
     text-align: center;
     text-transform: uppercase;
 }
 
+/* Плашка-ссылка крупнее плашки-заголовка: это главное действие страницы. */
 .bar--link {
+    font-size: var(--font-size-headline);
+    letter-spacing: 0.02em;
     text-decoration: none;
 }
 
@@ -230,26 +269,66 @@ a:hover {
     overflow-wrap: anywhere;
 }
 
-.meta > * + *::before {
+/* Разделитель в конце части: при переносе «/» не начинает строку. */
+.meta > :not(:last-child)::after {
     content: "/";
-    margin-right: 0.6em;
-    color: var(--color-accent);
+    margin-left: 0.6em;
+    color: var(--color-accent-text);
+}
+
+/* Заголовок раздела: служебная строка «// ТЕМЫ ··· 03» над линией. */
+
+.section-head {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-3);
+    color: var(--color-accent-text);
+    border-bottom: var(--border);
+    font-size: var(--font-size-meta);
+    line-height: 1.4;
+    letter-spacing: var(--tracking-meta);
+    text-transform: uppercase;
+}
+
+.section-head > :first-child::before {
+    content: "// ";
+}
+
+.section-head__count {
+    color: var(--color-ink);
+    font-variant-numeric: tabular-nums;
 }
 
 /* Гигантская дата: главный акцент страницы встречи. */
 
 .dateline {
     color: var(--color-accent);
+    font-family: var(--font-display);
     font-size: var(--font-size-giant);
+    font-weight: 900;
     line-height: var(--line-height-giant);
-    letter-spacing: -0.04em;
+    letter-spacing: -0.01em;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
 
+.dateline time {
+    display: inline-flex;
+    align-items: flex-start;
+}
+
+/* Год — служебная надпись, повёрнутая вдоль цифр. */
 .dateline__year {
-    font-size: 0.28em;
-    letter-spacing: 0;
+    margin-top: 0.06em;
+    margin-left: 0.12em;
+    color: var(--color-ink);
+    font-family: var(--font-site);
+    font-size: max(0.75rem, 0.09em);
+    font-weight: 400;
+    line-height: 1;
+    letter-spacing: var(--tracking-meta);
+    writing-mode: vertical-rl;
 }
 
 /* Нумерованный список тем: индекс 01, 02… красным. */
@@ -274,7 +353,7 @@ a:hover {
 
 .topics__list li::before {
     content: counter(topic, decimal-leading-zero);
-    color: var(--color-accent);
+    color: var(--color-accent-text);
     font-variant-numeric: tabular-nums;
 }
 
@@ -290,7 +369,7 @@ a:hover {
     z-index: 1;
     padding: var(--space-1) var(--space-3);
     background: var(--color-bg);
-    color: var(--color-accent);
+    color: var(--color-accent-text);
     border-bottom: var(--border);
     font-size: var(--font-size-meta);
     letter-spacing: var(--tracking-meta);
@@ -333,21 +412,27 @@ a:hover {
 }
 
 .archive__no {
-    color: var(--color-accent);
-    font-size: 0.8125rem;
+    color: var(--color-ink);
+    font-size: var(--font-size-micro);
     letter-spacing: var(--tracking-meta);
+}
+
+.archive__no::before {
+    content: "■ ";
+    color: var(--color-accent);
 }
 
 .archive__date {
     color: var(--color-accent);
-    font-size: var(--font-size-display);
-    line-height: 1;
+    font-family: var(--font-display);
+    font-size: var(--font-size-headline);
+    font-weight: 900;
+    line-height: 0.85;
     font-variant-numeric: tabular-nums;
 }
 
-.archive__item:hover :is(.archive__no, .archive__date),
-.archive__item:active :is(.archive__no, .archive__date),
-.archive__item:focus-visible :is(.archive__no, .archive__date) {
+.archive__item:is(:hover, :active, :focus-visible) :is(.archive__no, .archive__date),
+.archive__item:is(:hover, :active, :focus-visible) .archive__no::before {
     color: var(--color-ink);
 }
 
@@ -360,12 +445,14 @@ a:hover {
 }
 
 .archive__title {
-    font-size: var(--font-size-display);
-    line-height: var(--line-height-display);
+    letter-spacing: var(--tracking-caps);
+    line-height: var(--line-height-list);
+    text-transform: uppercase;
     text-wrap: balance;
 }
 
 .archive__topics {
+    font-size: var(--font-size-meta);
     line-height: var(--line-height-list);
 }
 
