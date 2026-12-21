@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"misk-club-bot/internal/logx"
@@ -44,11 +45,15 @@ type miniAppMeResponse struct {
 	Survey                *miniAppSurveyState `json:"survey,omitempty"`
 }
 
-// verifiedMiniAppUser проверяет подпись initData и сохраняет профиль.
+// verifiedMiniAppUser проверяет подпись initData и сохраняет профиль при
+// промахе кэша членства.
 func (s *Server) verifiedMiniAppUser(r *http.Request) (VerifiedTelegramUser, error) {
 	user, err := s.miniapp.Verifier.Verify(r.Header.Get("X-Telegram-Init-Data"))
 	if err != nil {
 		return VerifiedTelegramUser{}, err
+	}
+	if _, cached := s.membership.get(user.ID); cached {
+		return user, nil
 	}
 	if err := s.store.SaveUser(r.Context(), store.ClubUser{
 		TGID:      user.ID,
@@ -67,7 +72,7 @@ func (s *Server) verifiedMiniAppUser(r *http.Request) (VerifiedTelegramUser, err
 func (s *Server) miniAppMe(w http.ResponseWriter, r *http.Request) {
 	user, err := s.verifiedMiniAppUser(r)
 	if err != nil {
-		logx.Error(r.Context(), "mini_app.auth_failed", "reason", err.Error())
+		logx.From(r.Context()).Debug("mini_app.auth_failed", "reason", err.Error())
 		s.writeMiniAppAuthError(w, r, err)
 		return
 	}
@@ -101,6 +106,9 @@ func (s *Server) writeMiniAppAuthError(w http.ResponseWriter, r *http.Request, e
 // ресурса не отменяет подтверждение другого, но неопределённый статус не
 // превращается в подтверждённое отсутствие членства.
 func (s *Server) miniAppMember(ctx context.Context, userID int64) miniAppMemberStatus {
+	if status, ok := s.membership.get(userID); ok {
+		return status
+	}
 	if s.miniapp.Membership == nil {
 		logx.Fail(ctx, s.store, "mini_app.membership_not_configured",
 			errors.New("telegram membership client is not configured"), "user_id", userID)
@@ -151,14 +159,66 @@ func (s *Server) miniAppMember(ctx context.Context, userID int64) miniAppMemberS
 			confirmed = true
 		}
 	}
+	var status miniAppMemberStatus
 	switch {
 	case confirmed:
-		return miniAppMember
+		status = miniAppMember
 	case failed:
-		return miniAppUnavailable
+		status = miniAppUnavailable
 	default:
-		return miniAppNonMember
+		status = miniAppNonMember
 	}
+	s.membership.set(userID, status)
+	return status
+}
+
+// membershipCache кэширует окончательное членство пользователя Mini App.
+type membershipCache struct {
+	mu      sync.Mutex
+	ttl     time.Duration
+	now     func() time.Time
+	entries map[int64]membershipCacheEntry
+}
+
+type membershipCacheEntry struct {
+	status  miniAppMemberStatus
+	expires time.Time
+}
+
+const (
+	// membershipCacheTTL — срок жизни записи о членстве в памяти.
+	membershipCacheTTL = 2 * time.Minute
+	// membershipCacheMaxEntries — при превышении кэш очищается целиком.
+	membershipCacheMaxEntries = 10000
+)
+
+func newMembershipCache(ttl time.Duration, now func() time.Time) *membershipCache {
+	if now == nil {
+		now = time.Now
+	}
+	return &membershipCache{ttl: ttl, now: now, entries: map[int64]membershipCacheEntry{}}
+}
+
+func (c *membershipCache) get(userID int64) (miniAppMemberStatus, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.entries[userID]
+	if !ok || !c.now().Before(entry.expires) {
+		return "", false
+	}
+	return entry.status, true
+}
+
+func (c *membershipCache) set(userID int64, status miniAppMemberStatus) {
+	if status != miniAppMember && status != miniAppNonMember {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.entries) >= membershipCacheMaxEntries {
+		clear(c.entries)
+	}
+	c.entries[userID] = membershipCacheEntry{status: status, expires: c.now().Add(c.ttl)}
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

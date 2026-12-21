@@ -722,6 +722,44 @@ func TestMiniAppMeMembershipRules(t *testing.T) {
 		assert.Empty(t, observations)
 	})
 
+	t.Run("membership cache avoids repeated Telegram calls and writes", func(t *testing.T) {
+		ctx := context.Background()
+		checker := &fakeMembership{states: map[int64]map[int64]telegram.MemberState{
+			-100: {42: telegram.MemberStateMember},
+			-200: {},
+		}}
+		st, _, handler := newSiteWithMiniApp(t, "test", "misk_bot", miniAppDeps(checker, -100, -200))
+
+		first := miniAppMeRequest(t, handler, "/api/miniapp/me", validInitData(t))
+		require.Equal(t, http.StatusOK, first.Code)
+		require.Len(t, checker.calls, 2)
+		observations, err := st.MembershipObservations(ctx, 10)
+		require.NoError(t, err)
+		require.Len(t, observations, 2)
+
+		second := miniAppMeRequest(t, handler, "/api/miniapp/me", validInitData(t))
+		require.Equal(t, http.StatusOK, second.Code)
+		status, _ := decodeMiniAppState(t, second)
+		assert.Equal(t, "member", status)
+		assert.Len(t, checker.calls, 2, "второй запрос в пределах TTL не вызывает GetChatMember")
+		observations, err = st.MembershipObservations(ctx, 10)
+		require.NoError(t, err)
+		assert.Len(t, observations, 2, "повторного наблюдения при попадании в кэш нет")
+	})
+
+	t.Run("unavailable membership is not cached", func(t *testing.T) {
+		checker := &fakeMembership{errs: map[int64]error{
+			-100: errors.New("telegram unavailable"),
+			-200: errors.New("telegram unavailable"),
+		}}
+		_, _, handler := newSiteWithMiniApp(t, "test", "misk_bot", miniAppDeps(checker, -100, -200))
+		for range 2 {
+			rec := miniAppMeRequest(t, handler, "/api/miniapp/me", validInitData(t))
+			require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		}
+		assert.Len(t, checker.calls, 4, "неопределённый статус не кэшируется")
+	})
+
 	t.Run("missing club ids is unavailable", func(t *testing.T) {
 		checker := &fakeMembership{}
 		_, _, handler := newSiteWithMiniApp(t, "test", "misk_bot", miniAppDeps(checker, 0, 0))

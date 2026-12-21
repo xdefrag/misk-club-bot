@@ -149,7 +149,7 @@ func (s *Server) summaryResponse(ctx context.Context, summary store.SurveySummar
 func (s *Server) miniappSurveyMember(w http.ResponseWriter, r *http.Request) (VerifiedTelegramUser, bool) {
 	user, err := s.verifiedMiniAppUser(r)
 	if err != nil {
-		logx.Error(r.Context(), "mini_app.auth_failed", "reason", err.Error())
+		logx.From(r.Context()).Debug("mini_app.auth_failed", "reason", err.Error())
 		s.writeMiniAppAuthError(w, r, err)
 		return VerifiedTelegramUser{}, false
 	}

@@ -36,15 +36,16 @@ type Options struct {
 
 // Server — HTTP-обработчики сайта.
 type Server struct {
-	store     *store.Store
-	texts     *texts.Texts
-	opts      Options
-	tmpl      *template.Template
-	styles    template.CSS
-	appStyles template.CSS
-	appJS     string
-	static    http.Handler
-	miniapp   MiniAppDependencies
+	store      *store.Store
+	texts      *texts.Texts
+	opts       Options
+	tmpl       *template.Template
+	styles     template.CSS
+	appStyles  template.CSS
+	appJS      string
+	static     http.Handler
+	miniapp    MiniAppDependencies
+	membership *membershipCache
 }
 
 // New создаёт сайт. Закрытые зависимости Mini App остаются только в памяти сервера.
@@ -71,15 +72,16 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 		return nil, err
 	}
 	return &Server{
-		store:     st,
-		texts:     tx,
-		opts:      opts,
-		tmpl:      tmpl,
-		styles:    template.CSS(css),
-		appStyles: template.CSS(appCSS),
-		appJS:     "/static/miniapp.js?v=" + hex.EncodeToString(appJSSum[:4]),
-		static:    http.FileServer(http.FS(staticFS)),
-		miniapp:   miniapp,
+		store:      st,
+		texts:      tx,
+		opts:       opts,
+		tmpl:       tmpl,
+		styles:     template.CSS(css),
+		appStyles:  template.CSS(appCSS),
+		appJS:      "/static/miniapp.js?v=" + hex.EncodeToString(appJSSum[:4]),
+		static:     http.FileServer(http.FS(staticFS)),
+		miniapp:    miniapp,
+		membership: newMembershipCache(membershipCacheTTL, time.Now),
 	}, nil
 }
 
