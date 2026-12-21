@@ -49,6 +49,8 @@ type Service struct {
 	now           func() time.Time
 	botUsername   string
 	telegramGate  sync.Mutex
+	pruneMu       sync.Mutex
+	lastPrune     time.Time
 }
 
 // New создаёт службу бота.

@@ -95,6 +95,107 @@ func TestAcceptUpdateIgnoresDuplicates(t *testing.T) {
 	assert.Equal(t, "expired", record.Status)
 }
 
+func TestPruneUpdatesUsesTerminalStatusesAndTimeBoundary(t *testing.T) {
+	st, path := openStore(t)
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", "file:"+path+"?_foreign_keys=1")
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	const cutoff = int64(1_800_000_000)
+	cases := []struct {
+		id         int64
+		status     string
+		receivedAt int64
+	}{
+		{1, "done", cutoff - 1},
+		{2, "failed", cutoff - 1},
+		{3, "expired", cutoff - 1},
+		{4, "new", cutoff - 1},
+		{5, "done", cutoff},
+		{6, "done", cutoff + 1},
+	}
+	for _, tc := range cases {
+		_, err := st.AcceptUpdate(ctx, tc.id, "message", []byte(`{}`))
+		require.NoError(t, err)
+		_, err = db.Exec("UPDATE inbound_update SET status = ?, received_at = ? WHERE update_id = ?",
+			tc.status, tc.receivedAt, tc.id)
+		require.NoError(t, err)
+	}
+
+	deleted, err := st.PruneUpdates(ctx, cutoff)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), deleted)
+
+	for _, id := range []int64{1, 2, 3} {
+		_, err := st.InboundUpdate(ctx, id)
+		assert.True(t, store.ErrNoRows(err), "update %d должен быть удалён", id)
+	}
+	for _, id := range []int64{4, 5, 6} {
+		_, err := st.InboundUpdate(ctx, id)
+		assert.NoError(t, err, "update %d должен остаться", id)
+	}
+}
+
+func TestPruneErrorsKeepsReferencedAndBoundaryEntries(t *testing.T) {
+	st, path := openStore(t)
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", "file:"+path+"?_foreign_keys=1")
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	const cutoff = int64(1_800_000_000)
+	insertError := func(at int64) int64 {
+		id, err := st.LogError(ctx, "test", assert.AnError, nil)
+		require.NoError(t, err)
+		_, err = db.Exec("UPDATE error_entry SET at = ? WHERE id = ?", at, id)
+		require.NoError(t, err)
+		return id
+	}
+
+	unreferenced := insertError(cutoff - 1)
+	referencedByUpdate := insertError(cutoff - 1)
+	referencedByAction := insertError(cutoff - 1)
+	atBoundary := insertError(cutoff)
+	fresh := insertError(cutoff + 1)
+
+	_, err = st.AcceptUpdate(ctx, 500, "message", []byte(`{}`))
+	require.NoError(t, err)
+	require.NoError(t, st.FinishUpdate(ctx, 500, "failed", referencedByUpdate))
+
+	m, err := st.CreateMeeting(ctx, store.Meeting{
+		Slug:      "prune-errors",
+		StartsAt:  cutoff,
+		LocalDate: "2027-01-15",
+		LocalTime: "19:00",
+		TZ:        "Europe/Belgrade",
+		Status:    "scheduled",
+		Source:    "manual",
+	}, nil, store.PosterAsset{Source: "placeholder", MimeType: "image/png", Data: []byte("png")},
+		store.AuditEntry{Action: "meeting.created"})
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO scheduled_action (meeting_id, round_id, kind, run_at, state, attempts, error_id, created_at, updated_at)
+		VALUES (?, NULL, 'rsvp_publish', ?, 'needs_attention', 1, ?, ?, ?)`,
+		m.ID, cutoff, referencedByAction, cutoff, cutoff)
+	require.NoError(t, err)
+
+	deleted, err := st.PruneErrors(ctx, cutoff)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), deleted)
+
+	entries, err := st.ErrorEntries(ctx, 100)
+	require.NoError(t, err)
+	remaining := map[int64]bool{}
+	for _, entry := range entries {
+		remaining[entry.ID] = true
+	}
+	assert.False(t, remaining[unreferenced])
+	assert.True(t, remaining[referencedByUpdate])
+	assert.True(t, remaining[referencedByAction])
+	assert.True(t, remaining[atBoundary])
+	assert.True(t, remaining[fresh])
+}
+
 func TestCreateMeetingWritesAuditAndTopics(t *testing.T) {
 	st, _ := openStore(t)
 	ctx := context.Background()
@@ -208,8 +309,7 @@ func TestAppendOnlyTriggers(t *testing.T) {
 		"DELETE FROM audit_entry",
 		"UPDATE template_version SET text = 'changed'",
 		"DELETE FROM template_version",
-		"DELETE FROM error_entry",
-		"DELETE FROM inbound_update",
+		"DELETE FROM audit_entry",
 		"DELETE FROM membership_observation",
 	} {
 		_, err := db.Exec(query)

@@ -37,6 +37,7 @@ func (s *Store) FinishUpdate(ctx context.Context, updateID int64, status string,
 		Set("status", status).
 		Set("error_id", nullInt(errorID)).
 		Set("attempts", squirrel.Expr("attempts + ?", increment)).
+		Set("payload", "").
 		Where(squirrel.Eq{"update_id": updateID}).
 		PlaceholderFormat(squirrel.Question).
 		ToSql()
@@ -64,6 +65,7 @@ func (s *Store) PendingUpdates(ctx context.Context) ([]InboundUpdate, error) {
 func (s *Store) ExpireUpdates(ctx context.Context, before int64) (int64, error) {
 	query, args, err := squirrel.Update("inbound_update").
 		Set("status", "expired").
+		Set("payload", "").
 		Where("status = ? AND received_at < ?", "new", before).
 		PlaceholderFormat(squirrel.Question).
 		ToSql()
@@ -71,6 +73,45 @@ func (s *Store) ExpireUpdates(ctx context.Context, before int64) (int64, error) 
 		return 0, err
 	}
 	//nolint:forbidigo // inbound_update has no numeric id key; the query itself is built with Squirrel.
+	res, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// PruneUpdates удаляет обработанные, сбойные и просроченные обновления
+// старше указанного момента.
+func (s *Store) PruneUpdates(ctx context.Context, before int64) (int64, error) {
+	query, args, err := squirrel.Delete("inbound_update").
+		Where("status IN (?, ?, ?)", "done", "failed", "expired").
+		Where("received_at < ?", before).
+		PlaceholderFormat(squirrel.Question).
+		ToSql()
+	if err != nil {
+		return 0, err
+	}
+	//nolint:forbidigo // inbound_update has no numeric id key; the query itself is built with Squirrel.
+	res, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// PruneErrors удаляет записи журнала ошибок старше указанного момента,
+// на которые не ссылаются обновления и отложенные действия.
+func (s *Store) PruneErrors(ctx context.Context, before int64) (int64, error) {
+	query, args, err := squirrel.Delete("error_entry").
+		Where("at < ?", before).
+		Where("NOT EXISTS (SELECT 1 FROM inbound_update u WHERE u.error_id = error_entry.id)").
+		Where("NOT EXISTS (SELECT 1 FROM scheduled_action a WHERE a.error_id = error_entry.id)").
+		PlaceholderFormat(squirrel.Question).
+		ToSql()
+	if err != nil {
+		return 0, err
+	}
+	//nolint:forbidigo // error_entry deletion uses a Squirrel-built query with subqueries.
 	res, err := s.db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, err

@@ -19,6 +19,12 @@ const (
 	// backgroundActionTimeout — сколько времени даётся уже взятой работе
 	// после отмены контекста остановки, чтобы она завершилась и записала результат.
 	backgroundActionTimeout = 60 * time.Second
+	// updateRetention — срок хранения обработанных обновлений Telegram.
+	updateRetention = 30 * 24 * time.Hour
+	// errorRetention — срок хранения записей журнала ошибок.
+	errorRetention = 90 * 24 * time.Hour
+	// pruneInterval — очистка технических журналов выполняется не чаще раза в сутки.
+	pruneInterval = 24 * time.Hour
 )
 
 // RunScheduler запускает фоновую обработку отложенных действий и переживает
@@ -48,7 +54,31 @@ func (s *Service) RunSchedulerOnce(ctx context.Context) {
 	s.reconcileRSVPRounds(ctx)
 	s.ensureUpcomingRounds(ctx)
 	s.recoverInterruptedActions(ctx)
+	s.pruneHistory(ctx)
 	s.RunDueActions(ctx)
+}
+
+// pruneHistory удаляет устаревшие обновления и записи журнала ошибок
+// не чаще раза в сутки; первый вызов при старте выполняется сразу.
+func (s *Service) pruneHistory(ctx context.Context) {
+	s.pruneMu.Lock()
+	defer s.pruneMu.Unlock()
+	now := s.now()
+	if !s.lastPrune.IsZero() && now.Sub(s.lastPrune) < pruneInterval {
+		return
+	}
+	s.lastPrune = now
+	updates, err := s.store.PruneUpdates(ctx, now.Add(-updateRetention).Unix())
+	if err != nil {
+		logx.Fail(ctx, s.store, "database.cleanup_failed", err, "table", "inbound_update")
+	}
+	errorsCount, err := s.store.PruneErrors(ctx, now.Add(-errorRetention).Unix())
+	if err != nil {
+		logx.Fail(ctx, s.store, "database.cleanup_failed", err, "table", "error_entry")
+	}
+	if updates > 0 || errorsCount > 0 {
+		logx.From(ctx).Info("database.pruned", "updates", updates, "errors", errorsCount)
+	}
 }
 
 // recoverStoppedRoundClosures восстанавливает действия закрытия остановленных
