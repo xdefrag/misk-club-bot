@@ -348,12 +348,12 @@ func (s *Service) sendRSVPList(ctx context.Context, chatID, meetingID int64) err
 		}
 		rows = append(rows, []telegram.Button{{
 			Text: truncate(label.Text, 60),
-			Data: fmt.Sprintf("rsvp:rm:%d:%d", round.ID, mark.UserTGID),
+			Data: fmt.Sprintf("%s%d:%d", cbRSVPRemove, round.ID, mark.UserTGID),
 		}})
 	}
 	back, ok := s.button(ctx, "bot.btn.back")
 	if ok {
-		rows = append(rows, []telegram.Button{{Text: back, Data: fmt.Sprintf("rsvp:back:%d", meetingID)}})
+		rows = append(rows, []telegram.Button{{Text: back, Data: fmt.Sprintf(cbRSVPBack+"%d", meetingID)}})
 	}
 	text := heading.Text
 	if len(marks) == 0 {
@@ -410,8 +410,8 @@ func (s *Service) confirmRemoveRSVPMark(ctx context.Context, chatID, roundID, us
 		return nil
 	}
 	rows := [][]telegram.Button{
-		{{Text: yes, Data: fmt.Sprintf("rsvp:rmyes:%d:%d", roundID, userID)}},
-		{{Text: no, Data: fmt.Sprintf("rsvp:list:%d", round.MeetingID)}},
+		{{Text: yes, Data: fmt.Sprintf("%s%d:%d", cbRSVPRemoveYes, roundID, userID)}},
+		{{Text: no, Data: fmt.Sprintf(cbRSVPList+"%d", round.MeetingID)}},
 	}
 	if _, err := s.tg.SendMessage(ctx, chatID, heading.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
 		return fmt.Errorf("send rsvp confirmation: %w", err)

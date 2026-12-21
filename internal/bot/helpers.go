@@ -117,7 +117,7 @@ func (s *Service) inputCancelMarkup(ctx context.Context) telegram.Markup {
 		return telegram.Markup{}
 	}
 	return telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: [][]telegram.Button{{
-		{Text: text, Data: "mtg:cancelinput"},
+		{Text: text, Data: cbMeetingCancelInput},
 	}}}}
 }
 
@@ -135,8 +135,8 @@ func (s *Service) descriptionMarkup(ctx context.Context) telegram.Markup {
 		return telegram.Markup{}
 	}
 	return telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: [][]telegram.Button{{
-		{Text: skip, Data: "mtg:skipdescription"},
-		{Text: cancel, Data: "mtg:cancelinput"},
+		{Text: skip, Data: cbMeetingSkipDescription},
+		{Text: cancel, Data: cbMeetingCancelInput},
 	}}}}
 }
 

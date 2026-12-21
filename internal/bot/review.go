@@ -34,8 +34,8 @@ func (s *Service) applicationsMenu(ctx context.Context, chatID int64) bool {
 	}
 	rows := [][]telegram.Button{
 		{
-			{Text: active, Data: "app:list:active:0"},
-			{Text: history, Data: "app:list:history:0"},
+			{Text: active, Data: cbAppList + "active:0"},
+			{Text: history, Data: cbAppList + "history:0"},
 		},
 	}
 	if _, err := s.tg.SendMessage(ctx, chatID, title.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
@@ -95,7 +95,7 @@ func (s *Service) applicationList(ctx context.Context, chatID int64, kind string
 		}
 		rows = append(rows, []telegram.Button{{
 			Text: truncate(label.Text, 60),
-			Data: fmt.Sprintf("app:open:%d", app.ID),
+			Data: fmt.Sprintf(cbAppOpen+"%d", app.ID),
 		}})
 	}
 
@@ -111,7 +111,7 @@ func (s *Service) applicationList(ctx context.Context, chatID int64, kind string
 		}
 		paging = append(paging, telegram.Button{
 			Text: prev,
-			Data: fmt.Sprintf("app:list:%s:%d", kind, before),
+			Data: fmt.Sprintf("%s%s:%d", cbAppList, kind, before),
 		})
 	}
 	if hasNext {
@@ -121,7 +121,7 @@ func (s *Service) applicationList(ctx context.Context, chatID int64, kind string
 		}
 		paging = append(paging, telegram.Button{
 			Text: next,
-			Data: fmt.Sprintf("app:list:%s:%d", kind, offset+applicationPageSize),
+			Data: fmt.Sprintf("%s%s:%d", cbAppList, kind, offset+applicationPageSize),
 		})
 	}
 	if len(paging) > 0 {
@@ -131,7 +131,7 @@ func (s *Service) applicationList(ctx context.Context, chatID int64, kind string
 	if !ok {
 		return false
 	}
-	rows = append(rows, []telegram.Button{{Text: back, Data: "app:menu"}})
+	rows = append(rows, []telegram.Button{{Text: back, Data: cbAppMenu}})
 
 	if _, err := s.tg.SendMessage(ctx, chatID, heading.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
 		s.failTelegram(ctx, "send_application_list", err)
@@ -146,7 +146,7 @@ func (s *Service) applicationsBackMarkup(ctx context.Context) telegram.Markup {
 		return telegram.Markup{}
 	}
 	return telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: [][]telegram.Button{{
-		{Text: back, Data: "app:menu"},
+		{Text: back, Data: cbAppMenu},
 	}}}}
 }
 
@@ -204,8 +204,8 @@ func (s *Service) applicationCardButtons(ctx context.Context, app store.Applicat
 			return nil, false
 		}
 		rows = append(rows, []telegram.Button{
-			{Text: approve, Data: fmt.Sprintf("app:approve:%d", app.ID)},
-			{Text: reject, Data: fmt.Sprintf("app:reject:%d", app.ID)},
+			{Text: approve, Data: fmt.Sprintf(cbAppApprove+"%d", app.ID)},
+			{Text: reject, Data: fmt.Sprintf(cbAppReject+"%d", app.ID)},
 		})
 	}
 	back, ok := s.button(ctx, "bot.btn.back")
@@ -216,17 +216,17 @@ func (s *Service) applicationCardButtons(ctx context.Context, app store.Applicat
 	if app.Status == "rejected" || app.Status == "closed" {
 		kind = "history"
 	}
-	rows = append(rows, []telegram.Button{{Text: back, Data: fmt.Sprintf("app:list:%s:0", kind)}})
+	rows = append(rows, []telegram.Button{{Text: back, Data: fmt.Sprintf("%s%s:0", cbAppList, kind)}})
 	return rows, true
 }
 
 // handleApplicationCallback обслуживает навигацию по заявкам.
 func (s *Service) handleApplicationCallback(ctx context.Context, user models.User, data string) error {
 	switch {
-	case data == "app:menu":
+	case data == cbAppMenu:
 		s.applicationsMenu(ctx, user.ID)
-	case strings.HasPrefix(data, "app:list:"):
-		rest := strings.TrimPrefix(data, "app:list:")
+	case strings.HasPrefix(data, cbAppList):
+		rest := strings.TrimPrefix(data, cbAppList)
 		parts := strings.Split(rest, ":")
 		if len(parts) != 2 {
 			return nil
@@ -240,20 +240,20 @@ func (s *Service) handleApplicationCallback(ctx context.Context, user models.Use
 			return nil
 		}
 		s.applicationList(ctx, user.ID, kind, offset)
-	case strings.HasPrefix(data, "app:open:"):
-		id, ok := callbackID(data, "app:open:")
+	case strings.HasPrefix(data, cbAppOpen):
+		id, ok := callbackID(data, cbAppOpen)
 		if !ok {
 			return nil
 		}
 		s.openApplication(ctx, user.ID, id)
-	case strings.HasPrefix(data, "app:approve:"):
-		id, ok := callbackID(data, "app:approve:")
+	case strings.HasPrefix(data, cbAppApprove):
+		id, ok := callbackID(data, cbAppApprove)
 		if !ok {
 			return nil
 		}
 		return s.approveApplication(ctx, user, id)
-	case strings.HasPrefix(data, "app:reject:"):
-		id, ok := callbackID(data, "app:reject:")
+	case strings.HasPrefix(data, cbAppReject):
+		id, ok := callbackID(data, cbAppReject)
 		if !ok {
 			return nil
 		}

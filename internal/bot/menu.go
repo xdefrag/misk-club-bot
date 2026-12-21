@@ -120,58 +120,58 @@ func (s *Service) meetingButtons(ctx context.Context, meetingID int64, m store.M
 	var rows [][]telegram.Button
 
 	var row []telegram.Button
-	if !add("bot.btn.edit_datetime", fmt.Sprintf("mtg:dt:%d", meetingID), &row) {
+	if !add("bot.btn.edit_datetime", fmt.Sprintf(cbMeetingDatetime+"%d", meetingID), &row) {
 		return nil, false
 	}
 	rows = append(rows, row)
 
 	row = nil
-	if !add("bot.btn.edit_title", fmt.Sprintf("mtg:title:%d", meetingID), &row) {
+	if !add("bot.btn.edit_title", fmt.Sprintf(cbMeetingTitle+"%d", meetingID), &row) {
 		return nil, false
 	}
-	if !add("bot.btn.edit_description", fmt.Sprintf("mtg:description:%d", meetingID), &row) {
+	if !add("bot.btn.edit_description", fmt.Sprintf(cbMeetingDescription+"%d", meetingID), &row) {
 		return nil, false
 	}
 	rows = append(rows, row)
 
 	row = nil
-	if !add("bot.btn.add_topic", fmt.Sprintf("mtg:topic:%d", meetingID), &row) {
+	if !add("bot.btn.add_topic", fmt.Sprintf(cbMeetingTopic+"%d", meetingID), &row) {
 		return nil, false
 	}
 	if hasTopics {
-		if !add("bot.btn.del_topic", fmt.Sprintf("mtg:deltopics:%d", meetingID), &row) {
+		if !add("bot.btn.del_topic", fmt.Sprintf(cbMeetingDeleteTopics+"%d", meetingID), &row) {
 			return nil, false
 		}
 	}
 	rows = append(rows, row)
 
 	row = nil
-	if !add("bot.btn.edit_place", fmt.Sprintf("mtg:place:%d", meetingID), &row) {
+	if !add("bot.btn.edit_place", fmt.Sprintf(cbMeetingPlace+"%d", meetingID), &row) {
 		return nil, false
 	}
 	rows = append(rows, row)
 
 	row = nil
-	if !add("bot.btn.replace_poster", fmt.Sprintf("mtg:poster:%d", meetingID), &row) {
+	if !add("bot.btn.replace_poster", fmt.Sprintf(cbMeetingPoster+"%d", meetingID), &row) {
 		return nil, false
 	}
 	rows = append(rows, row)
 
 	row = nil
 	if active {
-		if !add("bot.btn.sync", fmt.Sprintf("mtg:sync:%d", meetingID), &row) {
+		if !add("bot.btn.sync", fmt.Sprintf(cbMeetingSync+"%d", meetingID), &row) {
 			return nil, false
 		}
 		if m.Status == "scheduled" {
-			if !add("bot.btn.cancel_meeting", fmt.Sprintf("mtg:cancel:%d", meetingID), &row) {
+			if !add("bot.btn.cancel_meeting", fmt.Sprintf(cbMeetingCancel+"%d", meetingID), &row) {
 				return nil, false
 			}
 		}
-		if !add("bot.btn.delete_announcement", fmt.Sprintf("mtg:delete:%d", meetingID), &row) {
+		if !add("bot.btn.delete_announcement", fmt.Sprintf(cbMeetingDelete+"%d", meetingID), &row) {
 			return nil, false
 		}
 	} else {
-		if !add("bot.btn.publish_announcement", fmt.Sprintf("mtg:publish:%d", meetingID), &row) {
+		if !add("bot.btn.publish_announcement", fmt.Sprintf(cbMeetingPublish+"%d", meetingID), &row) {
 			return nil, false
 		}
 	}
@@ -179,14 +179,14 @@ func (s *Service) meetingButtons(ctx context.Context, meetingID int64, m store.M
 
 	if hasRSVP {
 		row = nil
-		if !add("bot.btn.rsvp", fmt.Sprintf("rsvp:list:%d", meetingID), &row) {
+		if !add("bot.btn.rsvp", fmt.Sprintf(cbRSVPList+"%d", meetingID), &row) {
 			return nil, false
 		}
 		rows = append(rows, row)
 	}
 
 	row = nil
-	if !add("bot.btn.back", "mtg:back", &row) {
+	if !add("bot.btn.back", cbMeetingBack, &row) {
 		return nil, false
 	}
 	rows = append(rows, row)
@@ -215,7 +215,7 @@ func (s *Service) nextMeetingList(ctx context.Context, chatID int64) bool {
 	for _, m := range meetings {
 		start := meetingStart(m)
 		label := fmt.Sprintf("%s, %s", texts.Date(start), texts.Clock(start))
-		rows = append(rows, []telegram.Button{{Text: label, Data: fmt.Sprintf("mtg:open:%d", m.ID)}})
+		rows = append(rows, []telegram.Button{{Text: label, Data: fmt.Sprintf(cbMeetingOpen+"%d", m.ID)}})
 	}
 	if _, err := s.tg.SendMessage(ctx, chatID, heading.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
 		s.failTelegram(ctx, "send_next_meetings", err)
@@ -243,7 +243,7 @@ func (s *Service) topicsList(ctx context.Context, chatID, meetingID int64) bool 
 		label := truncate(topic.Text, 60)
 		rows = append(rows, []telegram.Button{{
 			Text: label,
-			Data: fmt.Sprintf("mtg:dtopic:%d:%d", meetingID, topic.ID),
+			Data: fmt.Sprintf("%s%d:%d", cbMeetingDeleteTopic, meetingID, topic.ID),
 		}})
 	}
 	if _, err := s.tg.SendMessage(ctx, chatID, heading.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {

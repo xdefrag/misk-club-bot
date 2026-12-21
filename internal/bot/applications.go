@@ -252,7 +252,7 @@ func (s *Service) notifyApplication(ctx context.Context, app store.Application) 
 		return
 	}
 	markup := telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: [][]telegram.Button{{
-		{Text: open, Data: fmt.Sprintf("app:open:%d", app.ID)},
+		{Text: open, Data: fmt.Sprintf(cbAppOpen+"%d", app.ID)},
 	}}}}
 	for _, id := range ids {
 		if _, err := s.tg.SendMessage(ctx, id, text.Text, markup); err != nil {

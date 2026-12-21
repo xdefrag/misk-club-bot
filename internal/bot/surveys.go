@@ -41,7 +41,7 @@ func (s *Service) surveysMenu(ctx context.Context, chatID int64) {
 		}
 		row := []telegram.Button{{
 			Text: truncate(label.Text, 60),
-			Data: fmt.Sprintf("srv:launch:%d", meeting.ID),
+			Data: fmt.Sprintf(cbSurveyLaunch+"%d", meeting.ID),
 		}}
 		if round, err := s.store.LatestRSVPRound(ctx, meeting.ID); err == nil {
 			if round.State == "open" || round.State == "closed" {
@@ -51,7 +51,7 @@ func (s *Service) surveysMenu(ctx context.Context, chatID int64) {
 				}
 				row = append(row, telegram.Button{
 					Text: rsvpText,
-					Data: fmt.Sprintf("rsvp:list:%d", meeting.ID),
+					Data: fmt.Sprintf(cbRSVPList+"%d", meeting.ID),
 				})
 			}
 		} else if !store.ErrNoRows(err) {
@@ -64,7 +64,7 @@ func (s *Service) surveysMenu(ctx context.Context, chatID int64) {
 	if !ok {
 		return
 	}
-	rows = append(rows, []telegram.Button{{Text: responses, Data: "srv:list"}})
+	rows = append(rows, []telegram.Button{{Text: responses, Data: cbSurveyList}})
 
 	text := heading.Text
 	if len(meetings) == 0 {
@@ -91,31 +91,31 @@ func shortTopics(ctx context.Context, s *Service, meetingID int64) string {
 // администратора уже проверены общим обработчиком callback.
 func (s *Service) handleSurveyCallback(ctx context.Context, user models.User, data string) error {
 	switch {
-	case data == "srv:list":
+	case data == cbSurveyList:
 		return s.surveyList(ctx, user.ID)
-	case data == "srv:menu":
+	case data == cbSurveyMenu:
 		s.surveysMenu(ctx, user.ID)
 		return nil
-	case strings.HasPrefix(data, "srv:launch:"):
-		id, ok := callbackID(data, "srv:launch:")
+	case strings.HasPrefix(data, cbSurveyLaunch):
+		id, ok := callbackID(data, cbSurveyLaunch)
 		if !ok {
 			return nil
 		}
 		return s.launchSurvey(ctx, user, id)
-	case strings.HasPrefix(data, "srv:open:"):
-		id, ok := callbackID(data, "srv:open:")
+	case strings.HasPrefix(data, cbSurveyOpen):
+		id, ok := callbackID(data, cbSurveyOpen)
 		if !ok {
 			return nil
 		}
 		return s.surveyCard(ctx, user.ID, id)
-	case strings.HasPrefix(data, "srv:resp:"):
-		surveyID, offset, ok := callbackPair(data, "srv:resp:")
+	case strings.HasPrefix(data, cbSurveyResults):
+		surveyID, offset, ok := callbackPair(data, cbSurveyResults)
 		if !ok {
 			return nil
 		}
 		return s.surveyResponses(ctx, user.ID, surveyID, int(offset))
-	case strings.HasPrefix(data, "srv:ans:"):
-		id, ok := callbackID(data, "srv:ans:")
+	case strings.HasPrefix(data, cbSurveyAnswer):
+		id, ok := callbackID(data, cbSurveyAnswer)
 		if !ok {
 			return nil
 		}
@@ -289,12 +289,12 @@ func (s *Service) surveyList(ctx context.Context, chatID int64) error {
 		}
 		rows = append(rows, []telegram.Button{{
 			Text: truncate(label.Text, 60),
-			Data: fmt.Sprintf("srv:open:%d", survey.ID),
+			Data: fmt.Sprintf(cbSurveyOpen+"%d", survey.ID),
 		}})
 	}
 	back, ok := s.button(ctx, "bot.btn.back")
 	if ok {
-		rows = append(rows, []telegram.Button{{Text: back, Data: "srv:menu"}})
+		rows = append(rows, []telegram.Button{{Text: back, Data: cbSurveyMenu}})
 	}
 	if _, err := s.tg.SendMessage(ctx, chatID, heading.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
 		return fmt.Errorf("send survey list: %w", err)
@@ -346,8 +346,8 @@ func (s *Service) surveyCard(ctx context.Context, chatID, surveyID int64) error 
 		return nil
 	}
 	rows := [][]telegram.Button{
-		{{Text: responses, Data: fmt.Sprintf("srv:resp:%d:0", survey.ID)}},
-		{{Text: back, Data: "srv:list"}},
+		{{Text: responses, Data: fmt.Sprintf("%s%d:0", cbSurveyResults, survey.ID)}},
+		{{Text: back, Data: cbSurveyList}},
 	}
 	if _, err := s.tg.SendMessage(ctx, chatID, card.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
 		return fmt.Errorf("send survey card: %w", err)
@@ -385,7 +385,7 @@ func (s *Service) surveyResponses(ctx context.Context, chatID, surveyID int64, o
 		if !ok {
 			return nil
 		}
-		rows := [][]telegram.Button{{{Text: back, Data: fmt.Sprintf("srv:open:%d", surveyID)}}}
+		rows := [][]telegram.Button{{{Text: back, Data: fmt.Sprintf("%s%d", cbSurveyOpen, surveyID)}}}
 		_, err := s.tg.SendMessage(ctx, chatID, heading.Text+"\n\n"+empty.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}})
 		if err != nil {
 			return fmt.Errorf("send survey responses: %w", err)
@@ -410,7 +410,7 @@ func (s *Service) surveyResponses(ctx context.Context, chatID, surveyID int64, o
 		}
 		rows = append(rows, []telegram.Button{{
 			Text: truncate(label.Text, 60),
-			Data: fmt.Sprintf("srv:ans:%d", response.ID),
+			Data: fmt.Sprintf("%s%d", cbSurveyAnswer, response.ID),
 		}})
 	}
 	var paging []telegram.Button
@@ -423,21 +423,21 @@ func (s *Service) surveyResponses(ctx context.Context, chatID, surveyID int64, o
 		if previous < 0 {
 			previous = 0
 		}
-		paging = append(paging, telegram.Button{Text: prev, Data: fmt.Sprintf("srv:resp:%d:%d", surveyID, previous)})
+		paging = append(paging, telegram.Button{Text: prev, Data: fmt.Sprintf("%s%d:%d", cbSurveyResults, surveyID, previous)})
 	}
 	if offset+len(responses) < int(count) {
 		next, ok := s.button(ctx, "bot.btn.next")
 		if !ok {
 			return nil
 		}
-		paging = append(paging, telegram.Button{Text: next, Data: fmt.Sprintf("srv:resp:%d:%d", surveyID, offset+surveyPageSize)})
+		paging = append(paging, telegram.Button{Text: next, Data: fmt.Sprintf("%s%d:%d", cbSurveyResults, surveyID, offset+surveyPageSize)})
 	}
 	if len(paging) > 0 {
 		rows = append(rows, paging)
 	}
 	back, ok := s.button(ctx, "bot.btn.back")
 	if ok {
-		rows = append(rows, []telegram.Button{{Text: back, Data: fmt.Sprintf("srv:open:%d", surveyID)}})
+		rows = append(rows, []telegram.Button{{Text: back, Data: fmt.Sprintf("%s%d", cbSurveyOpen, surveyID)}})
 	}
 	if _, err := s.tg.SendMessage(ctx, chatID, heading.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
 		return fmt.Errorf("send survey responses: %w", err)
@@ -491,7 +491,7 @@ func (s *Service) surveyResponseCard(ctx context.Context, chatID, responseID int
 		return nil
 	}
 	markup := telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: [][]telegram.Button{{
-		{Text: back, Data: fmt.Sprintf("srv:resp:%d:0", response.SurveyID)},
+		{Text: back, Data: fmt.Sprintf("%s%d:0", cbSurveyResults, response.SurveyID)},
 	}}}}
 	if err := s.sendMessageChunks(ctx, chatID, card.Text, markup); err != nil {
 		return fmt.Errorf("send survey response card: %w", err)

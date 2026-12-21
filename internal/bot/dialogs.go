@@ -3,7 +3,6 @@ package bot
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/go-telegram/bot/models"
@@ -211,7 +210,7 @@ func (s *Service) handleCallback(ctx context.Context, cq *models.CallbackQuery) 
 		return fmt.Errorf("get chat administrators: %w", err)
 	}
 	if !admin {
-		if cq.Data == "mtg:cancelinput" {
+		if cq.Data == cbMeetingCancelInput {
 			if err := s.resetDialog(ctx, user.ID); err != nil {
 				return err
 			}
@@ -224,198 +223,23 @@ func (s *Service) handleCallback(ctx context.Context, cq *models.CallbackQuery) 
 	}
 
 	data := cq.Data
-	switch {
-	case data == "mtg:back":
-		if err := s.resetDialog(ctx, user.ID); err != nil {
-			return err
-		}
-		s.mainMenu(ctx, user.ID, actorFromUser(user))
-
-	case data == "mtg:cancelinput":
-		state, err := s.store.Dialog(ctx, user.ID)
-		if err != nil {
-			return fmt.Errorf("load dialog: %w", err)
-		}
-		if err := s.resetDialog(ctx, user.ID); err != nil {
-			return err
-		}
-		s.sendKey(ctx, user.ID, "bot.common.cancelled", nil, telegram.Markup{})
-		switch {
-		case state.Flow == "meeting" && state.MeetingID != 0:
-			s.meetingMenu(ctx, user.ID, state.MeetingID)
-		case state.Flow == "application_review" && state.ApplicationID != 0:
-			s.openApplication(ctx, user.ID, state.ApplicationID)
-		default:
-			s.mainMenu(ctx, user.ID, actorFromUser(user))
-		}
-
-	case strings.HasPrefix(data, "mtg:open:"):
-		id, ok := callbackID(data, "mtg:open:")
-		if !ok {
-			return nil
-		}
-		if err := s.openMeeting(ctx, user.ID, id); err != nil {
-			return err
-		}
-
-	case strings.HasPrefix(data, "mtg:dt:"):
-		id, ok := callbackID(data, "mtg:dt:")
-		if !ok {
-			return nil
-		}
-		return s.startStep(ctx, user.ID, id, "datetime")
-
-	case strings.HasPrefix(data, "mtg:title:"):
-		id, ok := callbackID(data, "mtg:title:")
-		if !ok {
-			return nil
-		}
-		return s.startStep(ctx, user.ID, id, "title")
-
-	case strings.HasPrefix(data, "mtg:description:"):
-		id, ok := callbackID(data, "mtg:description:")
-		if !ok {
-			return nil
-		}
-		return s.startStep(ctx, user.ID, id, "description")
-
-	case data == "mtg:skipdescription":
-		return s.skipDescription(ctx, user)
-
-	case strings.HasPrefix(data, "mtg:topic:"):
-		id, ok := callbackID(data, "mtg:topic:")
-		if !ok {
-			return nil
-		}
-		return s.startStep(ctx, user.ID, id, "topic")
-
-	case strings.HasPrefix(data, "mtg:deltopics:"):
-		id, ok := callbackID(data, "mtg:deltopics:")
-		if !ok {
-			return nil
-		}
-		s.topicsList(ctx, user.ID, id)
-
-	case strings.HasPrefix(data, "mtg:dtopic:"):
-		rest := strings.TrimPrefix(data, "mtg:dtopic:")
-		parts := strings.Split(rest, ":")
-		if len(parts) != 2 {
-			return nil
-		}
-		meetingID, err1 := strconv.ParseInt(parts[0], 10, 64)
-		topicID, err2 := strconv.ParseInt(parts[1], 10, 64)
-		if err1 != nil || err2 != nil {
-			return nil
-		}
-		return s.deleteTopic(ctx, user, meetingID, topicID)
-
-	case strings.HasPrefix(data, "mtg:place:"):
-		id, ok := callbackID(data, "mtg:place:")
-		if !ok {
-			return nil
-		}
-		return s.startStep(ctx, user.ID, id, "place")
-
-	case strings.HasPrefix(data, "mtg:poster:"):
-		id, ok := callbackID(data, "mtg:poster:")
-		if !ok {
-			return nil
-		}
-		return s.startStep(ctx, user.ID, id, "poster")
-
-	case strings.HasPrefix(data, "mtg:sync:"):
-		id, ok := callbackID(data, "mtg:sync:")
-		if !ok {
-			return nil
-		}
-		return s.syncAction(ctx, user, id)
-
-	case strings.HasPrefix(data, "mtg:cancel:"):
-		id, ok := callbackID(data, "mtg:cancel:")
-		if !ok {
-			return nil
-		}
-		return s.confirmCancel(ctx, user.ID, id)
-
-	case strings.HasPrefix(data, "mtg:cancelyes:"):
-		id, ok := callbackID(data, "mtg:cancelyes:")
-		if !ok {
-			return nil
-		}
-		return s.cancelMeeting(ctx, user, id)
-
-	case strings.HasPrefix(data, "mtg:cancelno:"):
-		id, ok := callbackID(data, "mtg:cancelno:")
-		if !ok {
-			return nil
-		}
-		return s.openMeeting(ctx, user.ID, id)
-
-	case strings.HasPrefix(data, "mtg:delete:"):
-		id, ok := callbackID(data, "mtg:delete:")
-		if !ok {
-			return nil
-		}
-		return s.confirmDelete(ctx, user.ID, id)
-
-	case strings.HasPrefix(data, "mtg:deleteyes:"):
-		id, ok := callbackID(data, "mtg:deleteyes:")
-		if !ok {
-			return nil
-		}
-		return s.deleteAnnouncement(ctx, user, id)
-
-	case strings.HasPrefix(data, "mtg:deleteno:"):
-		id, ok := callbackID(data, "mtg:deleteno:")
-		if !ok {
-			return nil
-		}
-		return s.openMeeting(ctx, user.ID, id)
-
-	case strings.HasPrefix(data, "rsvp:list:"):
-		id, ok := callbackID(data, "rsvp:list:")
-		if !ok {
-			return nil
-		}
-		return s.sendRSVPList(ctx, user.ID, id)
-
-	case strings.HasPrefix(data, "rsvp:rm:"):
-		roundID, targetID, ok := callbackPair(data, "rsvp:rm:")
-		if !ok {
-			return nil
-		}
-		return s.confirmRemoveRSVPMark(ctx, user.ID, roundID, targetID)
-
-	case strings.HasPrefix(data, "rsvp:rmyes:"):
-		roundID, targetID, ok := callbackPair(data, "rsvp:rmyes:")
-		if !ok {
-			return nil
-		}
-		return s.removeRSVPMark(ctx, user, roundID, targetID)
-
-	case strings.HasPrefix(data, "rsvp:back:"):
-		id, ok := callbackID(data, "rsvp:back:")
-		if !ok {
-			return nil
-		}
-		return s.openMeeting(ctx, user.ID, id)
-
-	case strings.HasPrefix(data, "srv:"):
+	if strings.HasPrefix(data, cbSurveyPrefix) {
 		return s.handleSurveyCallback(ctx, user, data)
-
-	case strings.HasPrefix(data, "app:"):
+	}
+	if strings.HasPrefix(data, cbAppPrefix) {
 		return s.handleApplicationCallback(ctx, user, data)
-
-	case strings.HasPrefix(data, "mtg:publish:"):
-		id, ok := callbackID(data, "mtg:publish:")
+	}
+	for _, route := range s.callbackRoutes() {
+		if !route.matches(data) {
+			continue
+		}
+		args, ok := route.parse(data)
 		if !ok {
 			return nil
 		}
-		return s.publishAnnouncement(ctx, user, id)
-
-	default:
-		s.mainMenu(ctx, user.ID, actorFromUser(user))
+		return route.handle(ctx, user, args)
 	}
+	s.mainMenu(ctx, user.ID, actorFromUser(user))
 	return nil
 }
 
@@ -527,8 +351,8 @@ func (s *Service) confirmCancel(ctx context.Context, chatID, meetingID int64) er
 		return nil
 	}
 	rows := [][]telegram.Button{{
-		{Text: yes, Data: fmt.Sprintf("mtg:cancelyes:%d", meetingID)},
-		{Text: no, Data: fmt.Sprintf("mtg:cancelno:%d", meetingID)},
+		{Text: yes, Data: fmt.Sprintf(cbMeetingCancelYes+"%d", meetingID)},
+		{Text: no, Data: fmt.Sprintf(cbMeetingCancelNo+"%d", meetingID)},
 	}}
 	s.sendKey(ctx, chatID, "bot.meeting.cancel_ask", map[string]any{"Date": texts.Date(meetingStart(m))}, telegram.Markup{
 		Inline: &telegram.InlineKeyboard{Rows: rows},
@@ -546,8 +370,8 @@ func (s *Service) confirmDelete(ctx context.Context, chatID, meetingID int64) er
 		return nil
 	}
 	rows := [][]telegram.Button{{
-		{Text: yes, Data: fmt.Sprintf("mtg:deleteyes:%d", meetingID)},
-		{Text: no, Data: fmt.Sprintf("mtg:deleteno:%d", meetingID)},
+		{Text: yes, Data: fmt.Sprintf(cbMeetingDeleteYes+"%d", meetingID)},
+		{Text: no, Data: fmt.Sprintf(cbMeetingDeleteNo+"%d", meetingID)},
 	}}
 	s.sendKey(ctx, chatID, "bot.meeting.delete_ask", nil, telegram.Markup{
 		Inline: &telegram.InlineKeyboard{Rows: rows},
