@@ -199,12 +199,17 @@ func updateIDFromContext(ctx context.Context) (int64, bool) {
 // журналируется здесь один раз; в тестовом окружении её текст добавляется к
 // общему сообщению пользователю.
 func (s *Service) processStored(ctx context.Context, u *models.Update) {
+	s.telegramGate.Lock()
+	defer s.telegramGate.Unlock()
+	// Остановка процесса: не начинаем обработку, если контекст отменён ещё до
+	// входа в критическую секцию. Запись остаётся new для ProcessPending.
+	if ctx.Err() != nil {
+		return
+	}
 	// Обработка одного обновления, уже сохранённого в базе, должна завершиться
 	// и записать состояние даже при остановке процесса.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backgroundActionTimeout)
 	defer cancel()
-	s.telegramGate.Lock()
-	defer s.telegramGate.Unlock()
 	err := s.processSafely(ctx, u)
 	if err != nil {
 		id := logx.Fail(ctx, s.store, "update.processing_failed", err, "update_id", u.ID)

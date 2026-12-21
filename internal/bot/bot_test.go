@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf16"
@@ -70,6 +71,7 @@ type sentURLMessage struct {
 type fakeTelegram struct {
 	admins     map[int64][]int64
 	adminErr   error
+	adminHook  func(int64)
 	members    map[int64]map[int64]telegram.MemberState
 	memberErr  error
 	sendErr    map[int64]error
@@ -151,6 +153,9 @@ func (f *fakeTelegram) AnswerCallbackQuery(_ context.Context, _ string) error {
 }
 
 func (f *fakeTelegram) GetChatAdministrators(_ context.Context, chatID int64) ([]int64, error) {
+	if f.adminHook != nil {
+		f.adminHook(chatID)
+	}
 	if f.adminErr != nil {
 		return nil, f.adminErr
 	}
@@ -776,6 +781,56 @@ func TestForeignChatMembershipIgnored(t *testing.T) {
 	require.Len(t, observations, 1)
 	assert.Equal(t, "chat", observations[0].Resource)
 	assert.Equal(t, int64(200), observations[0].UserID)
+}
+
+func TestStoredUpdateIsNotStartedAfterCancelWhileWaitingForGate(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+
+	blocked := make(chan struct{})
+	release := make(chan struct{})
+	var blockOnce sync.Once
+	fake.adminHook = func(chatID int64) {
+		if chatID != -100 {
+			return
+		}
+		blockOnce.Do(func() {
+			close(blocked)
+			<-release
+		})
+	}
+
+	firstDone := make(chan struct{})
+	go func() {
+		defer close(firstDone)
+		service.HandleUpdate(ctx, fake.messageUpdate(100, "/start"))
+	}()
+	<-blocked
+
+	secondCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	second := fake.messageUpdate(999, "/start")
+	secondDone := make(chan struct{})
+	go func() {
+		defer close(secondDone)
+		service.HandleUpdate(secondCtx, second)
+	}()
+	require.Eventually(t, func() bool {
+		record, err := st.InboundUpdate(ctx, second.ID)
+		return err == nil && record.Status == "new"
+	}, time.Second, 10*time.Millisecond)
+
+	cancel()
+	close(release)
+	<-firstDone
+	<-secondDone
+
+	record, err := st.InboundUpdate(ctx, second.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "new", record.Status, "отменённое обновление остаётся для ProcessPending")
+	for _, message := range fake.texts {
+		assert.NotEqual(t, int64(999), message.chatID)
+	}
 }
 
 func TestPollAndMyChatMemberAreStored(t *testing.T) {
