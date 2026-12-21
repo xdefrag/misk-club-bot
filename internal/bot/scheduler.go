@@ -3,11 +3,11 @@ package bot
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"misk-club-bot/internal/logx"
 	"misk-club-bot/internal/store"
+	"misk-club-bot/internal/telegram"
 	"misk-club-bot/internal/texts"
 )
 
@@ -307,7 +307,7 @@ func (s *Service) runCloseAction(ctx context.Context, action store.ScheduledActi
 		return s.store.FinishScheduledAction(ctx, action.ID, "cancelled", 0, now)
 	}
 	if round.ChatID != 0 && round.MessageID != 0 {
-		if err := s.tg.StopPoll(ctx, round.ChatID, round.MessageID); err != nil && !telegramPollClosed(err) {
+		if err := s.tg.StopPoll(ctx, round.ChatID, round.MessageID); err != nil && !telegram.IsPollClosed(err) {
 			attempts := action.Attempts + 1
 			errID := s.notifyFailure(ctx, "rsvp.close_poll", err, attempts, "stop_poll_retry", "round_id", round.ID, "action_id", action.ID)
 			// Раунд не переводится в closed: успех не подтверждён. Для
@@ -372,15 +372,4 @@ func (s *Service) systemAudit(action string, entityID int64) store.AuditEntry {
 		ActorType:  "system",
 		Details:    "{}",
 	}
-}
-
-// telegramPollClosed сообщает, что Telegram уже закрыл опрос.
-func telegramPollClosed(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := err.Error()
-	return strings.Contains(message, "poll has already been closed") ||
-		strings.Contains(message, "poll is closed") ||
-		strings.Contains(message, "poll was closed")
 }

@@ -99,7 +99,8 @@ var allowedUpdateTypes = []string{
 	string(models.AllowedUpdatePollAnswer),
 }
 
-// New создаёт клиента с подпиской на обновления этапов 4–5.
+// New создаёт клиента с подпиской на обновления message, callback_query,
+// chat_member, my_chat_member, poll и poll_answer.
 // webhookSecret задаёт secret_token для приёма обновлений по webhook;
 // при long polling он не используется.
 func New(token string, clubChatID, clubChannelID int64, webhookSecret string, guardReporter func(ctx context.Context, chatID int64, operation string)) (*Client, error) {
@@ -646,4 +647,15 @@ func IsInvalidFileID(err error) bool {
 	return strings.Contains(message, "wrong file identifier") ||
 		strings.Contains(message, "wrong remote file identifier") ||
 		strings.Contains(message, "invalid file_id")
+}
+
+// IsPollClosed сообщает, что Telegram уже закрыл опрос.
+func IsPollClosed(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := err.Error()
+	return strings.Contains(message, "poll has already been closed") ||
+		strings.Contains(message, "poll is closed") ||
+		strings.Contains(message, "poll was closed")
 }

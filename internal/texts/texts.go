@@ -83,13 +83,17 @@ var weekdays = [...]string{
 // DefaultPlace — место встречи по умолчанию.
 const DefaultPlace = "Чердак Чая, Белград"
 
-// Location возвращает часовой пояс Белграда.
-func Location() *time.Location {
+var belgradeLocation = func() *time.Location {
 	loc, err := time.LoadLocation("Europe/Belgrade")
 	if err != nil {
 		return time.FixedZone("CET", 60*60)
 	}
 	return loc
+}()
+
+// Location возвращает часовой пояс Белграда.
+func Location() *time.Location {
+	return belgradeLocation
 }
 
 // Date форматирует дату как «12 декабря 2026».

@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 
 	"github.com/Masterminds/squirrel"
@@ -517,22 +516,4 @@ func (s *Store) PastMeetings(ctx context.Context, now int64, limit int) ([]Meeti
 		OrderBy("starts_at DESC").
 		Limit(uint64(limit)))
 	return list, err
-}
-
-// ErrorNotificationRecipients читает список адресатов уведомлений о сбоях.
-func (s *Store) ErrorNotificationRecipients(ctx context.Context) ([]int64, error) {
-	raw, err := s.SettingOr(ctx, "errors.notification_recipients", "[]")
-	if err != nil {
-		return nil, err
-	}
-	return parseRecipients(raw)
-}
-
-// parseRecipients разбирает JSON-массив Telegram ID.
-func parseRecipients(raw string) ([]int64, error) {
-	var ids []int64
-	if err := json.Unmarshal([]byte(raw), &ids); err != nil {
-		return nil, err
-	}
-	return ids, nil
 }

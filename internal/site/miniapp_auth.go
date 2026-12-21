@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	// initDataMaxAge — максимальный возраст auth_date, согласованный для этапа 7.
+	// initDataMaxAge — максимальный возраст auth_date согласно проверке initData.
 	initDataMaxAge = 900 * time.Second
 	// initDataMaxFutureSkew — допустимое расхождение часов с Telegram.
 	initDataMaxFutureSkew = 60 * time.Second
