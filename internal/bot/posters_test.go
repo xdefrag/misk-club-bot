@@ -278,3 +278,57 @@ func mustPublication(t *testing.T, st *store.Store, meetingID int64) store.Chann
 	require.NoError(t, err)
 	return pub
 }
+
+func TestPosterUploadDetectsFormatByContent(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	m := createMeeting(t, st, fake, service)
+	fake.callback(service, 100, fmt.Sprintf("mtg:poster:%d", m.ID))
+	illustration := testPNG(t, 40, 60)
+	fake.downloadData = illustration
+	// Клиент не указал MIME: формат определяется по содержимому.
+	service.HandleUpdate(ctx, fake.documentUpdate(100, "", int64(len(illustration))))
+
+	site, err := st.SitePoster(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "image/png", site.MimeType)
+	assert.Equal(t, int64(40), site.Width)
+	assert.Equal(t, int64(60), site.Height)
+}
+
+func TestPosterUploadRejectsDimensions(t *testing.T) {
+	cases := []struct {
+		name     string
+		callback string
+		width    int
+		height   int
+		accepted bool
+	}{
+		{name: "side over limit", callback: "mtg:poster:%d", width: 8001, height: 1},
+		{name: "telegram ratio over 20", callback: "mtg:tgposter:%d", width: 2100, height: 100},
+		{name: "same ratio is fine for site", callback: "mtg:poster:%d", width: 2100, height: 100, accepted: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st, fake, service := newService(t)
+			ctx := context.Background()
+			m := createMeeting(t, st, fake, service)
+			fake.callback(service, 100, fmt.Sprintf(tc.callback, m.ID))
+			data := testPNG(t, tc.width, tc.height)
+			fake.downloadData = data
+			service.HandleUpdate(ctx, fake.documentUpdate(100, "image/png", int64(len(data))))
+
+			site, siteErr := st.SitePoster(ctx, m.ID)
+			if tc.accepted {
+				require.NoError(t, siteErr)
+				assert.Equal(t, int64(tc.width), site.Width)
+				return
+			}
+			assert.Contains(t, fake.lastText().text, "слишком большая или слишком вытянутая")
+			assert.True(t, store.ErrNoRows(siteErr))
+			tg, err := st.TelegramPoster(ctx, m.ID)
+			require.NoError(t, err)
+			assert.Equal(t, "placeholder", tg.Source)
+		})
+	}
+}

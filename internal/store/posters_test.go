@@ -1,7 +1,10 @@
 package store_test
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/png"
 	"database/sql"
 	"testing"
 
@@ -173,4 +176,32 @@ func TestPruneAutoPosters(t *testing.T) {
 	}
 	_, err = st.Poster(ctx, auto2.ID)
 	assert.True(t, store.ErrNoRows(err))
+}
+
+func TestPosterMetaSkipsData(t *testing.T) {
+	ctx := context.Background()
+	st, _ := openStore(t)
+	m := createTestMeeting(t, st, "poster-meta")
+
+	img := image.NewRGBA(image.Rect(0, 0, 30, 45))
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, img))
+	// Размеры не переданы, как у старых строк: их нужно вычислить из картинки.
+	site, err := st.ReplacePoster(ctx, m.ID, store.PosterAsset{
+		Role: store.PosterRoleSite, Source: "uploaded", MimeType: "image/png", Data: buf.Bytes(),
+	}, store.AuditEntry{})
+	require.NoError(t, err)
+
+	meta, err := st.SitePosterMeta(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, site.ID, meta.ID)
+	assert.Equal(t, store.PosterRoleSite, meta.Role)
+	assert.Equal(t, int64(30), meta.Width)
+	assert.Equal(t, int64(45), meta.Height)
+	assert.Nil(t, meta.Data)
+
+	tg, err := st.TelegramPosterMeta(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "placeholder", tg.Source)
+	assert.Nil(t, tg.Data)
 }

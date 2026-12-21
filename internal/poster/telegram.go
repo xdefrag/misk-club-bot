@@ -30,6 +30,10 @@ var ibmPlexMonoRegular []byte
 // любой правке раскладки, чтобы бот пересобрал сохранённые афиши.
 const TelegramPosterVersion = 1
 
+// PlaceholderVersion — версия заглушки. Отдельно от TelegramPosterVersion:
+// правка раскладки собранной афиши не должна пересобирать заглушки в канале.
+const PlaceholderVersion = 1
+
 const (
 	telegramWidth   = 1080
 	telegramHeight  = 1350
@@ -319,6 +323,6 @@ func RenderKey(illustrationID int64, meta Meta, version int) string {
 // PlaceholderKey — хеш входных данных заглушки и версии вёрстки.
 func PlaceholderKey(date, clock string) string {
 	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "placeholder\x00%s\x00%s\x00%d", date, clock, TelegramPosterVersion)
+	_, _ = fmt.Fprintf(h, "placeholder\x00%s\x00%s\x00%d", date, clock, PlaceholderVersion)
 	return hex.EncodeToString(h.Sum(nil))
 }

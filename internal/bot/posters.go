@@ -7,6 +7,7 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"net/http"
 	"strings"
 
 	"github.com/go-telegram/bot/models"
@@ -18,7 +19,27 @@ import (
 	"misk-club-bot/internal/telegram"
 )
 
-const maxPosterUpload = 10 << 20
+const (
+	maxPosterUpload = 10 << 20
+	// Предел декодирования: файл в 10 МБ может развернуться в гигабайты пикселей.
+	maxPosterSide   = 8000
+	maxPosterPixels = 40_000_000
+	// Ограничения sendPhoto в Telegram.
+	maxTelegramSideSum = 10000
+	maxTelegramRatio   = 20
+)
+
+// posterDimensionsOK проверяет размер картинки до полного декодирования.
+func posterDimensionsOK(role string, width, height int) bool {
+	if width <= 0 || height <= 0 || width > maxPosterSide || height > maxPosterSide || width*height > maxPosterPixels {
+		return false
+	}
+	if role != store.PosterRoleTelegram {
+		return true
+	}
+	long, short := max(width, height), min(width, height)
+	return width+height <= maxTelegramSideSum && long <= short*maxTelegramRatio
+}
 
 func (s *Service) uploadPoster(ctx context.Context, user models.User, meetingID int64, role string, msg *models.Message) error {
 	who := actorFromUser(user)
@@ -79,8 +100,9 @@ func (s *Service) uploadPoster(ctx context.Context, user models.User, meetingID 
 		}
 	case msg.Document != nil:
 		doc := msg.Document
-		mimeType = strings.ToLower(strings.TrimSpace(doc.MimeType))
-		if mimeType != "image/png" && mimeType != "image/jpeg" && mimeType != "image/webp" {
+		// MIME от клиента бывает пустым или неточным: отсекаем только явно не картинки,
+		// а формат определяем по содержимому.
+		if declared := strings.ToLower(strings.TrimSpace(doc.MimeType)); declared != "" && !strings.HasPrefix(declared, "image/") {
 			s.sendInputKey(ctx, user.ID, "bot.meeting.poster_format_error", nil)
 			return nil
 		}
@@ -98,13 +120,25 @@ func (s *Service) uploadPoster(ctx context.Context, user models.User, meetingID 
 			s.sendInputKey(ctx, user.ID, "bot.meeting.poster_size_error", nil)
 			return nil
 		}
-		img, _, decodeErr := image.Decode(bytes.NewReader(data))
+		mimeType = http.DetectContentType(data)
+		if mimeType != "image/png" && mimeType != "image/jpeg" && mimeType != "image/webp" {
+			s.sendInputKey(ctx, user.ID, "bot.meeting.poster_format_error", nil)
+			return nil
+		}
+		cfg, _, decodeErr := image.DecodeConfig(bytes.NewReader(data))
 		if decodeErr != nil {
 			s.sendInputKey(ctx, user.ID, "bot.meeting.poster_format_error", nil)
 			return nil
 		}
-		bounds := img.Bounds()
-		width, height = int64(bounds.Dx()), int64(bounds.Dy())
+		if !posterDimensionsOK(role, cfg.Width, cfg.Height) {
+			s.sendInputKey(ctx, user.ID, "bot.meeting.poster_dimensions_error", nil)
+			return nil
+		}
+		if _, _, decodeErr := image.Decode(bytes.NewReader(data)); decodeErr != nil {
+			s.sendInputKey(ctx, user.ID, "bot.meeting.poster_format_error", nil)
+			return nil
+		}
+		width, height = int64(cfg.Width), int64(cfg.Height)
 	}
 
 	asset, err := s.store.ReplacePoster(ctx, meetingID, store.PosterAsset{
@@ -196,6 +230,13 @@ func (s *Service) ensureTelegramPoster(ctx context.Context, m store.Meeting) (st
 		key := poster.RenderKey(site.ID, meta, poster.TelegramPosterVersion)
 		if hasCurrent && current.Role == store.PosterRoleTelegram && current.Source == "uploaded" && current.RenderKey == key {
 			return current, nil
+		}
+		cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(site.Data))
+		if cfgErr != nil {
+			return store.PosterAsset{}, fmt.Errorf("decode illustration config: %w", cfgErr)
+		}
+		if !posterDimensionsOK(store.PosterRoleSite, cfg.Width, cfg.Height) {
+			return store.PosterAsset{}, fmt.Errorf("illustration %dx%d exceeds limits", cfg.Width, cfg.Height)
 		}
 		illustration, _, decodeErr := image.Decode(bytes.NewReader(site.Data))
 		if decodeErr != nil {

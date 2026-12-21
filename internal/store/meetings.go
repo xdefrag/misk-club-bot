@@ -256,21 +256,38 @@ func (s *Store) BothPoster(ctx context.Context, meetingID int64) (PosterAsset, e
 
 // SitePoster возвращает текущую афишу для сайта: роль site, иначе both.
 func (s *Store) SitePoster(ctx context.Context, meetingID int64) (PosterAsset, error) {
-	return s.posterByRole(ctx, meetingID, PosterRoleSite)
+	return s.posterByRole(ctx, meetingID, PosterRoleSite, posterColumns)
 }
 
 // TelegramPoster возвращает текущую афишу для Telegram: роль telegram, иначе both.
 func (s *Store) TelegramPoster(ctx context.Context, meetingID int64) (PosterAsset, error) {
-	return s.posterByRole(ctx, meetingID, PosterRoleTelegram)
+	return s.posterByRole(ctx, meetingID, PosterRoleTelegram, posterColumns)
 }
 
-func (s *Store) posterByRole(ctx context.Context, meetingID int64, role string) (PosterAsset, error) {
+// SitePosterMeta — как SitePoster, но без содержимого картинки: для страниц,
+// которым нужны только идентификатор, роль и размеры.
+func (s *Store) SitePosterMeta(ctx context.Context, meetingID int64) (PosterAsset, error) {
+	return s.posterMetaByRole(ctx, meetingID, PosterRoleSite)
+}
+
+// TelegramPosterMeta — как TelegramPoster, но без содержимого картинки.
+func (s *Store) TelegramPosterMeta(ctx context.Context, meetingID int64) (PosterAsset, error) {
+	return s.posterMetaByRole(ctx, meetingID, PosterRoleTelegram)
+}
+
+func (s *Store) posterMetaByRole(ctx context.Context, meetingID int64, role string) (PosterAsset, error) {
+	p, err := s.posterByRole(ctx, meetingID, role, posterMetaColumns)
+	p.Data = nil
+	return p, err
+}
+
+func (s *Store) posterByRole(ctx context.Context, meetingID int64, role string, columns []string) (PosterAsset, error) {
 	var p PosterAsset
-	err := getSelect(ctx, s.db, &p, squirrel.Select(posterColumns...).
+	err := getSelect(ctx, s.db, &p, squirrel.Select(columns...).
 		From("poster_asset").
 		Where(squirrel.Eq{"meeting_id": meetingID, "role": role, "is_current": 1}))
 	if err != nil && ErrNoRows(err) && role != PosterRoleBoth {
-		err = getSelect(ctx, s.db, &p, squirrel.Select(posterColumns...).
+		err = getSelect(ctx, s.db, &p, squirrel.Select(columns...).
 			From("poster_asset").
 			Where(squirrel.Eq{"meeting_id": meetingID, "role": PosterRoleBoth, "is_current": 1}))
 	}

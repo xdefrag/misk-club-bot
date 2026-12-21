@@ -116,6 +116,14 @@
     background: var(--color-bg);
 }
 
+/* Колонка не ниже квадрата: при короткой правой колонке безопасный квадрат
+   иллюстрации всё равно виден целиком. Выше — растёт вместе с правой. */
+.meeting__poster--cover::before {
+    content: "";
+    display: block;
+    padding-top: 100%;
+}
+
 .meeting__poster--cover img {
     position: absolute;
     inset: 0;

@@ -620,7 +620,7 @@ func (s *Server) pastViews(ctx context.Context, now time.Time, meetings []store.
 // ogImage выбирает картинку для og:image: афишу Telegram, если она не
 // заглушка, иначе афишу сайта.
 func (s *Server) ogImage(ctx context.Context, meetingID int64) (string, error) {
-	telegram, err := s.store.TelegramPoster(ctx, meetingID)
+	telegram, err := s.store.TelegramPosterMeta(ctx, meetingID)
 	if err == nil {
 		if telegram.Source != "placeholder" {
 			return s.canonical(fmt.Sprintf("/media/posters/%d", telegram.ID)), nil
@@ -628,7 +628,7 @@ func (s *Server) ogImage(ctx context.Context, meetingID int64) (string, error) {
 	} else if !store.ErrNoRows(err) {
 		return "", err
 	}
-	site, err := s.store.SitePoster(ctx, meetingID)
+	site, err := s.store.SitePosterMeta(ctx, meetingID)
 	if err == nil {
 		return s.canonical(fmt.Sprintf("/media/posters/%d", site.ID)), nil
 	}
@@ -649,7 +649,7 @@ func (s *Server) meetingView(ctx context.Context, m store.Meeting, now time.Time
 	for _, topic := range topics {
 		names = append(names, topic.Text)
 	}
-	poster, err := s.store.SitePoster(ctx, m.ID)
+	poster, err := s.store.SitePosterMeta(ctx, m.ID)
 	if err != nil && !store.ErrNoRows(err) {
 		return meetingView{}, err
 	}

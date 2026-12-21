@@ -316,21 +316,28 @@ var (
 		"m.id", "m.slug", "m.starts_at", "m.local_date", "m.local_time", "m.tz",
 		"m.place", "m.title", "m.description", "m.status", "m.source", "m.created_at", "m.updated_at", "m.origin_update_id",
 	}
-	topicColumns          = []string{"id", "meeting_id", "position", "text", "deleted_at"}
+	topicColumns  = []string{"id", "meeting_id", "position", "text", "deleted_at"}
 	posterColumns = []string{
 		"id", "meeting_id", "role", "source", "mime_type", "data", "width", "height",
 		"render_key", "tg_file_id", "is_current", "created_at",
+	}
+	// posterMetaColumns читает картинку только у старых строк без размеров,
+	// чтобы вычислить их; остальным BLOB не нужен.
+	posterMetaColumns = []string{
+		"id", "meeting_id", "role", "source", "mime_type",
+		"CASE WHEN width = 0 OR height = 0 THEN data ELSE X'' END AS data",
+		"width", "height", "render_key", "tg_file_id", "is_current", "created_at",
 	}
 	posterColumnsPrefixed = []string{
 		"p.id", "p.meeting_id", "p.role", "p.source", "p.mime_type", "p.data", "p.width",
 		"p.height", "p.render_key", "p.tg_file_id", "p.is_current", "p.created_at",
 	}
-	publicationColumns    = []string{"id", "meeting_id", "tg_chat_id", "tg_message_id", "state", "template_key", "template_version_id", "caption", "poster_id", "published_at", "updated_at", "deleted_at"}
-	templateColumns       = []string{"id", "template_key", "version", "text", "author", "created_at", "is_active"}
-	auditColumns          = []string{"id", "at", "action", "entity_type", "entity_id", "actor_type", "actor_tg_id", "actor_name", "details"}
-	updateColumns         = []string{"update_id", "received_at", "type", "payload", "status", "attempts", "error_id"}
-	dialogColumns         = []string{"user_tg_id", "flow", "step", "meeting_id", "application_id", "updated_at"}
-	applicationColumns    = []string{
+	publicationColumns = []string{"id", "meeting_id", "tg_chat_id", "tg_message_id", "state", "template_key", "template_version_id", "caption", "poster_id", "published_at", "updated_at", "deleted_at"}
+	templateColumns    = []string{"id", "template_key", "version", "text", "author", "created_at", "is_active"}
+	auditColumns       = []string{"id", "at", "action", "entity_type", "entity_id", "actor_type", "actor_tg_id", "actor_name", "details"}
+	updateColumns      = []string{"update_id", "received_at", "type", "payload", "status", "attempts", "error_id"}
+	dialogColumns      = []string{"user_tg_id", "flow", "step", "meeting_id", "application_id", "updated_at"}
+	applicationColumns = []string{
 		"id", "user_tg_id", "message", "applicant_name", "applicant_username",
 		"status", "submitted_at", "updated_at", "previous_application_id", "repeat_after",
 	}

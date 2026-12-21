@@ -98,7 +98,7 @@ func (s *Service) meetingMenu(ctx context.Context, chatID, meetingID int64) bool
 	}
 
 	manualTelegram := false
-	if p, err := s.store.TelegramPoster(ctx, meetingID); err == nil {
+	if p, err := s.store.TelegramPosterMeta(ctx, meetingID); err == nil {
 		manualTelegram = p.Role == store.PosterRoleTelegram && p.Source == "uploaded" && p.RenderKey == ""
 	} else if !store.ErrNoRows(err) {
 		s.failDB(ctx, "telegram_poster", err)
