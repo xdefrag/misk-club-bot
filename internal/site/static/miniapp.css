@@ -42,6 +42,18 @@ body {
     padding-top: var(--safe-top);
 }
 
+/* В полноэкранном режиме содержимое не просвечивает под часами и кнопками Telegram. */
+.app::before {
+    content: "";
+    position: fixed;
+    top: 0;
+    right: 0;
+    left: 0;
+    z-index: 9;
+    height: var(--safe-top);
+    background: var(--color-bg);
+}
+
 /* Шапки нет: отступ под системную шапку Telegram — у рамки .app, под ним
    красная линия — верхний край рамки; снизу место под навигацию. */
 .app-main {
@@ -62,9 +74,9 @@ body {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     width: 100%;
     max-width: var(--app-max-width);
-    padding-bottom: var(--safe-bottom);
     background: var(--color-bg);
     border: var(--border);
+    border-bottom: 0;
     transform: translateX(-50%);
 }
 
@@ -72,8 +84,9 @@ body {
     display: flex;
     align-items: center;
     justify-content: center;
-    min-height: var(--app-nav-height);
-    padding: var(--space-1);
+    /* Ячейка доходит до края экрана: полоса жестов лежит поверх её заливки. */
+    min-height: calc(var(--app-nav-height) + var(--safe-bottom));
+    padding: var(--space-1) var(--space-1) calc(var(--space-1) + var(--safe-bottom) * 0.6);
     color: var(--color-accent-text);
     font-size: 0.875rem;
     letter-spacing: var(--tracking-meta);
@@ -693,7 +706,9 @@ body {
 /* В раунде и на вводе имени навигации нет: +56px сцене, нет случайных уходов. */
 .is-immersive .app-nav { display: none; }
 .is-immersive .app-main { padding-bottom: 0; }
-.is-immersive .game-screen { height: var(--screen-h); min-height: 0; padding-bottom: var(--safe-bottom); overflow: hidden; }
+.is-immersive .game-screen { height: var(--screen-h); min-height: 0; overflow: hidden; }
+/* Нижний блок экрана без навигации сам закрывает полосу жестов. */
+.is-immersive .game-screen > .game-cta { min-height: calc(56px + var(--safe-bottom)); padding-bottom: calc(var(--safe-bottom) * 0.6); }
 
 .game-cta {
     display: flex; align-items: center; justify-content: space-between;
@@ -775,7 +790,7 @@ body {
 @keyframes game-time { from { clip-path: inset(0); } to { clip-path: inset(0 100% 0 0); } }
 
 /* Реплика — белая бумага: контраст 19:1, вырезка из газеты. */
-.game-paper { --fs: clamp(1.5rem, 6.9cqi, 2.375rem); flex: none; height: calc(4 * 1.36 * var(--fs) + 24px); padding: 12px; background: var(--color-ink); color: var(--color-bg); cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+.game-paper { --fs: clamp(1.5rem, 6.9cqi, 2.375rem); flex: none; height: calc(4 * 1.36 * var(--fs) + 24px + var(--safe-bottom)); padding: 12px 12px calc(12px + var(--safe-bottom)); background: var(--color-ink); color: var(--color-bg); cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
 .game-paper__text { font-size: var(--fs); line-height: 1.36; text-wrap: wrap; }
 .game-paper__text .w { white-space: nowrap; }
 .game-paper__text .c.is-hidden { visibility: hidden; }
@@ -787,7 +802,7 @@ body {
 .game-paper.is-miss .game-paper__text { color: var(--color-ink); }
 .game-paper.is-miss .c { background: var(--color-bg); }
 
-@container (min-width: 600px) { .game-paper { --fs: 3rem; height: calc(3 * 1.36 * var(--fs) + 24px); } }
+@container (min-width: 600px) { .game-paper { --fs: 3rem; height: calc(3 * 1.36 * var(--fs) + 24px + var(--safe-bottom)); } }
 
 /* Результат. */
 .game-result__top h2, .game-name__top h2 { margin: 0; font: inherit; font-size: var(--font-size-micro); letter-spacing: var(--tracking-meta); }
@@ -866,7 +881,7 @@ body {
 .game-overlay > p { padding: var(--space-2); }
 .game-overlay .game-cta + .game-cta { border-top: 1px solid var(--color-bg); }
 .game-play { position: relative; }
-.game-play .game-overlay { position: absolute; right: 0; bottom: 0; left: 0; z-index: 5; }
+.game-play .game-overlay { padding-bottom: var(--safe-bottom); position: absolute; right: 0; bottom: 0; left: 0; z-index: 5; }
 
 /* Выход из раунда нужен только там, где нет системной кнопки «Назад». */
 .game-exit { display: none; }

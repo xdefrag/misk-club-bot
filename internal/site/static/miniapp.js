@@ -11,6 +11,51 @@
         return !!(webApp && typeof webApp.isVersionAtLeast === "function" && webApp.isVersionAtLeast(version));
     }
 
+    function session(key, value) {
+        try {
+            if (value === undefined) {
+                return window.sessionStorage.getItem(key);
+            }
+            window.sessionStorage.setItem(key, value);
+        } catch (error) {
+            /* Хранилище запрещено: работаем без памяти между страницами. */
+        }
+        return null;
+    }
+
+    // Telegram присылает отступы уже после загрузки страницы. Чтобы экран не прыгал
+    // при каждом переходе, до ответа действуют отступы предыдущей страницы.
+    function restoreInsets() {
+        if (!supports("8.0")) {
+            return;
+        }
+        var root = document.documentElement;
+        var names = ["--tg-safe-area-inset-top", "--tg-safe-area-inset-bottom", "--tg-content-safe-area-inset-top"];
+        var saved = (session("misk.insets") || "").split(" ");
+        if (saved.length === names.length) {
+            names.forEach(function (name, index) {
+                root.style.setProperty(name, saved[index]);
+            });
+        }
+        function save() {
+            var screen = webApp.safeAreaInset;
+            session("misk.insets", screen.top + "px " + screen.bottom + "px " + webApp.contentSafeAreaInset.top + "px");
+        }
+        webApp.onEvent("safeAreaChanged", save);
+        webApp.onEvent("contentSafeAreaChanged", save);
+    }
+
+    // На телефоне приложение раскрывается на весь экран. Один раз за запуск:
+    // если пользователь свернул режим, следующая страница его не навязывает.
+    function openFullscreen() {
+        var phone = webApp.platform === "ios" || webApp.platform === "android";
+        if (!phone || !supports("8.0") || webApp.isFullscreen || session("misk.fullscreen")) {
+            return;
+        }
+        session("misk.fullscreen", "asked");
+        webApp.requestFullscreen();
+    }
+
     if (webApp) {
         try {
             webApp.ready();
@@ -23,6 +68,8 @@
             if (supports("7.10") && typeof webApp.setBottomBarColor === "function") {
                 webApp.setBottomBarColor(BRAND_BG);
             }
+            restoreInsets();
+            openFullscreen();
         } catch (error) {
             /* Публичные страницы должны работать и без Telegram bridge. */
         }

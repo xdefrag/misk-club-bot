@@ -370,7 +370,8 @@
     function fitText() {
         textNode.style.fontSize = "";
         var size = parseFloat(window.getComputedStyle(textNode).fontSize);
-        var room = paper.clientHeight - 24;
+        var paperStyle = window.getComputedStyle(paper);
+        var room = paper.clientHeight - parseFloat(paperStyle.paddingTop) - parseFloat(paperStyle.paddingBottom);
         while (textNode.offsetHeight > room + 1 && size > 18) {
             size -= 1;
             textNode.style.fontSize = size + "px";
