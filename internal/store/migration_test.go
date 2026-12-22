@@ -87,6 +87,100 @@ func TestPosterRolesMigration(t *testing.T) {
 	assert.Equal(t, PosterRoleBoth, uploadedRole)
 }
 
+func TestPersonaMigrationMovesGamesAndCopiesName(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "persona.db")
+	db, err := sql.Open("sqlite", "file:"+path+"?_foreign_keys=1&_txlock=immediate")
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	sub, err := fs.Sub(migrationsFS, "migrations")
+	require.NoError(t, err)
+	provider, err := goose.NewProvider(goose.DialectSQLite3, db, sub)
+	require.NoError(t, err)
+	_, err = provider.UpTo(ctx, 33)
+	require.NoError(t, err)
+
+	_, err = db.Exec(`INSERT INTO club_user (tg_id, username, first_name, last_name, seen_at) VALUES (42, 'tester', 'Тест', '', 1)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO game_level (id, game, slug, title, position, type_ms, hold_ms)
+		VALUES (7, 'knowledge', 'demo', 'Пример', 1, 35, 3000)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO game_line (level_id, position, speaker, text, hold_ms, answer_start, answer_end, label)
+		VALUES (7, 1, 'burroughs', 'Дом арка', NULL, 2, 6, 'zigzag'),
+		       (7, 2, 'mission', 'Кот проснулся', 500, 2, 7, 'quasar')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO game_run (id, token_hash, level_id, user_tg_id, lines_total, started_at, finished_at, score, hits)
+		VALUES (3, 'hash', 7, 42, 2, 1000, 1002, 100, 1)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO game_tap (run_id, line_position, char_index, hit, points, label, created_at)
+		VALUES (3, 1, 2, 1, 100, 'zigzag', 1001)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`UPDATE template_version SET is_active = 0
+		WHERE template_key = 'site.miniapp.games.speaker_burroughs' AND version = 1`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO template_version (template_key, version, text, author, created_at, is_active)
+		VALUES ('site.miniapp.games.speaker_burroughs', 2, 'Изменённый Берроуз', 'admin', unixepoch(), 1)`)
+	require.NoError(t, err)
+
+	_, err = provider.UpTo(ctx, 34)
+	require.NoError(t, err)
+
+	rows, err := db.Query(`SELECT role, persona FROM game_cast WHERE level_id = 7 ORDER BY role`)
+	require.NoError(t, err)
+	var cast []string
+	for rows.Next() {
+		var role, persona string
+		require.NoError(t, rows.Scan(&role, &persona))
+		cast = append(cast, role+"="+persona)
+	}
+	require.NoError(t, rows.Close())
+	assert.Equal(t, []string{"left=burroughs", "right=mission"}, cast)
+
+	rows, err = db.Query(`SELECT role FROM game_line WHERE level_id = 7 ORDER BY position`)
+	require.NoError(t, err)
+	var roles []string
+	for rows.Next() {
+		var role string
+		require.NoError(t, rows.Scan(&role))
+		roles = append(roles, role)
+	}
+	require.NoError(t, rows.Close())
+	assert.Equal(t, []string{"left", "right"}, roles)
+
+	var score, hits int64
+	require.NoError(t, db.QueryRow(`SELECT score, hits FROM game_run WHERE id = 3`).Scan(&score, &hits))
+	assert.Equal(t, int64(100), score)
+	assert.Equal(t, int64(1), hits)
+	var taps int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM game_tap WHERE run_id = 3`).Scan(&taps))
+	assert.Equal(t, 1, taps)
+
+	var name string
+	require.NoError(t, db.QueryRow(`SELECT text FROM template_version
+		WHERE template_key = 'persona.burroughs.name' AND is_active = 1`).Scan(&name))
+	assert.Equal(t, "Изменённый Берроуз", name)
+
+	_, err = provider.DownTo(ctx, 33)
+	require.NoError(t, err)
+
+	rows, err = db.Query(`SELECT speaker FROM game_line WHERE level_id = 7 ORDER BY position`)
+	require.NoError(t, err)
+	var speakers []string
+	for rows.Next() {
+		var speaker string
+		require.NoError(t, rows.Scan(&speaker))
+		speakers = append(speakers, speaker)
+	}
+	require.NoError(t, rows.Close())
+	assert.Equal(t, []string{"burroughs", "mission"}, speakers)
+
+	var newTables int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM sqlite_master
+		WHERE type = 'table' AND name IN ('game_cast', 'persona', 'item', 'persona_item')`).Scan(&newTables))
+	assert.Equal(t, 0, newTables)
+}
+
 func TestStage8MigrationAppliesOverStage7Schema(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "stage7.db")

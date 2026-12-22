@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"misk-club-bot/internal/persona"
 	"misk-club-bot/internal/store"
 )
 
@@ -26,10 +27,17 @@ const fictionalGame = `{
   }]
 }`
 
+func builtinPersonas(t *testing.T) *persona.Catalog {
+	t.Helper()
+	catalog, err := persona.Builtin()
+	require.NoError(t, err)
+	return catalog
+}
+
 func importFictional(t *testing.T, st *store.Store) store.GameLevel {
 	t.Helper()
 	ctx := context.Background()
-	content, err := store.ParseGameContent([]byte(fictionalGame))
+	content, err := store.ParseGameContent([]byte(fictionalGame), builtinPersonas(t))
 	require.NoError(t, err)
 	created, updated, err := st.ImportGameContent(ctx, content)
 	require.NoError(t, err)
@@ -58,7 +66,7 @@ func startRun(t *testing.T, st *store.Store, userID int64, token string, started
 }
 
 func TestParseGameContentFindsBeaconBounds(t *testing.T) {
-	content, err := store.ParseGameContent([]byte(fictionalGame))
+	content, err := store.ParseGameContent([]byte(fictionalGame), builtinPersonas(t))
 	require.NoError(t, err)
 	require.Len(t, content.Levels, 1)
 	level := content.Levels[0]
@@ -80,7 +88,7 @@ func TestParseGameContentDefaultsAndErrors(t *testing.T) {
 	base := `{"game":"knowledge","beacons":["мар"],"levels":[{"slug":"demo","title":"Пример","position":1,"lines":[%s]}]}`
 	line := `{"speaker":"burroughs","text":"Дом арка","answer":"мар","label":"zigzag"}`
 	// Без type_ms/hold_ms действуют значения по умолчанию.
-	content, err := store.ParseGameContent([]byte(fmt.Sprintf(base, line)))
+	content, err := store.ParseGameContent([]byte(fmt.Sprintf(base, line)), builtinPersonas(t))
 	require.NoError(t, err)
 	assert.Equal(t, int64(store.DefaultGameTypeMS), content.Levels[0].TypeMS)
 	assert.Equal(t, int64(store.DefaultGameHoldMS), content.Levels[0].HoldMS)
@@ -126,13 +134,132 @@ func TestParseGameContentDefaultsAndErrors(t *testing.T) {
 			if name == "other beacon word" {
 				tc.data = `{"game":"knowledge","beacons":["дом"],"levels":[{"slug":"demo","title":"Пример","position":1,"lines":[{"speaker":"burroughs","text":"Дом арка","answer":"мар","label":"zigzag"}]}]}`
 			}
-			_, err := store.ParseGameContent([]byte(tc.data))
+			_, err := store.ParseGameContent([]byte(tc.data), builtinPersonas(t))
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.message)
 			assert.NotContains(t, err.Error(), "Дом арка")
 			assert.NotContains(t, err.Error(), "zigzag")
 		})
 	}
+}
+
+func TestParseGameContentCastDefaultsAliasesAndErrors(t *testing.T) {
+	catalog := builtinPersonas(t)
+	parse := func(level string) (store.GameContent, error) {
+		data := fmt.Sprintf(`{"game":"knowledge","beacons":["мар"],"levels":[{"slug":"demo","title":"Пример","position":1,%s"lines":[{"speaker":"burroughs","text":"Дом арка","answer":"мар","label":"zigzag"}]}]}`, level)
+		return store.ParseGameContent([]byte(data), catalog)
+	}
+
+	content, err := parse("")
+	require.NoError(t, err)
+	require.Len(t, content.Levels, 1)
+	assert.Equal(t, map[string]string{"left": "burroughs", "right": "mission"}, content.Levels[0].Cast)
+	assert.Equal(t, "left", content.Levels[0].Lines[0].Role)
+
+	// В файле допустимы роли left/right и старые псевдонимы.
+	aliases := `{"game":"knowledge","beacons":["мар"],"levels":[{"slug":"demo","title":"Пример","position":1,"lines":[
+		{"speaker":"burroughs","text":"Дом арка","answer":"мар","label":"one"},
+		{"speaker":"mission","text":"Дом арка","answer":"мар","label":"two"},
+		{"speaker":"left","text":"Дом арка","answer":"мар","label":"three"},
+		{"speaker":"right","text":"Дом арка","answer":"мар","label":"four"}]}]}`
+	content, err = store.ParseGameContent([]byte(aliases), catalog)
+	require.NoError(t, err)
+	roles := make([]string, 0, len(content.Levels[0].Lines))
+	for _, line := range content.Levels[0].Lines {
+		roles = append(roles, line.Role)
+	}
+	assert.Equal(t, []string{"left", "right", "left", "right"}, roles)
+
+	// Замена одной роли оставляет вторую по умолчанию.
+	content, err = parse(`"cast":{"left":"mission"},`)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"left": "mission", "right": "mission"}, content.Levels[0].Cast)
+
+	// Одна персона разрешена в обеих ролях.
+	content, err = parse(`"cast":{"left":"mission","right":"mission"},`)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"left": "mission", "right": "mission"}, content.Levels[0].Cast)
+
+	cases := []struct {
+		name   string
+		level  string
+		role   string
+		substr string
+	}{
+		{"unknown cast role", `"cast":{"middle":"burroughs"},`, "", "middle"},
+		{"unknown persona", `"cast":{"left":"ghost"},`, "left", "ghost"},
+		{"not an actor", `"cast":{"left":"lemur"},`, "left", "lemur"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parse(tc.level)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), `"demo"`)
+			if tc.role != "" {
+				assert.Contains(t, err.Error(), tc.role)
+			}
+			assert.Contains(t, err.Error(), tc.substr)
+		})
+	}
+}
+
+func TestImportGameContentReplacesCast(t *testing.T) {
+	st, _ := openStore(t)
+	ctx := context.Background()
+	seedPlayer(t, st, 42, "Тест", "tester")
+	catalog := builtinPersonas(t)
+
+	makeContent := func(cast string, title string) store.GameContent {
+		data := fmt.Sprintf(`{"game":"knowledge","beacons":["мар"],"levels":[
+			{"slug":"demo","title":%q,"position":1,%s"lines":[{"speaker":"left","text":"Дом арка","answer":"мар","label":"one"}]},
+			{"slug":"other","title":"Другой","position":2,"cast":{"left":"mission","right":"mission"},"lines":[{"speaker":"right","text":"Дом арка","answer":"мар","label":"two"}]}
+		]}`, title, cast)
+		content, err := store.ParseGameContent([]byte(data), catalog)
+		require.NoError(t, err)
+		return content
+	}
+
+	content := makeContent(`"cast":{"left":"mission","right":"burroughs"},`, "Первый")
+	created, updated, err := st.ImportGameContent(ctx, content)
+	require.NoError(t, err)
+	assert.Equal(t, 2, created)
+	assert.Zero(t, updated)
+	level, err := st.GameLevelBySlug(ctx, "knowledge", "demo")
+	require.NoError(t, err)
+	_, _, _ = startRun(t, st, 42, "cast-run", 1000)
+	_, err = st.TapGameLine(ctx, "cast-run", 1, 2, 0, 1001)
+	require.NoError(t, err)
+	_, err = st.FinishGameRun(ctx, "cast-run", 1002)
+	require.NoError(t, err)
+
+	levels, err := st.GameLevels(ctx, "knowledge", 42)
+	require.NoError(t, err)
+	require.Len(t, levels, 2)
+	assert.Equal(t, map[string]string{"left": "mission", "right": "burroughs"}, levels[0].Cast)
+	assert.Equal(t, map[string]string{"left": "mission", "right": "mission"}, levels[1].Cast)
+
+	// Повторный импорт заменяет состав и реплики в той же транзакции.
+	content = makeContent(`"cast":{"left":"mission","right":"mission"},`, "Второй")
+	created, updated, err = st.ImportGameContent(ctx, content)
+	require.NoError(t, err)
+	assert.Zero(t, created)
+	assert.Equal(t, 2, updated)
+	sameLevel, err := st.GameLevelBySlug(ctx, "knowledge", "demo")
+	require.NoError(t, err)
+	assert.Equal(t, level.ID, sameLevel.ID)
+	assert.Equal(t, "Второй", sameLevel.Title)
+	levels, err = st.GameLevels(ctx, "knowledge", 42)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"left": "mission", "right": "mission"}, levels[0].Cast)
+	lines, err := st.GameLevelLines(ctx, level.ID)
+	require.NoError(t, err)
+	require.Len(t, lines, 1)
+	assert.Equal(t, "left", lines[0].Role)
+
+	leaderboard, err := st.GameLeaderboard(ctx, level.ID, 42, 20)
+	require.NoError(t, err)
+	require.Len(t, leaderboard.Rows, 1)
+	assert.Equal(t, int64(100), leaderboard.Rows[0].Score)
 }
 
 func TestImportGameContentKeepsRunsAndReplacesLines(t *testing.T) {
@@ -158,7 +285,7 @@ func TestImportGameContentKeepsRunsAndReplacesLines(t *testing.T) {
 	updatedJSON := strings.Replace(fictionalGame, `"title": "Пример"`, `"title": "Новый пример"`, 1)
 	updatedJSON = strings.Replace(updatedJSON, `"text": "Дом арка"`, `"text": "Сом арка"`, 1)
 	updatedJSON = strings.Replace(updatedJSON, `"label": "zigzag"`, `"label": "zigzag2"`, 1)
-	content, err := store.ParseGameContent([]byte(updatedJSON))
+	content, err := store.ParseGameContent([]byte(updatedJSON), builtinPersonas(t))
 	require.NoError(t, err)
 	created, updated, err := st.ImportGameContent(ctx, content)
 	require.NoError(t, err)
@@ -199,11 +326,11 @@ func TestImportGameContentRollsBackWholeTransaction(t *testing.T) {
 		Levels: []store.GameLevelContent{
 			{
 				Slug: "good", Title: "Хороший", Position: 2, TypeMS: 35, HoldMS: 1000,
-				Lines: []store.GameLineContent{{Position: 1, Speaker: "burroughs", Text: "Дом арка", AnswerStart: 2, AnswerEnd: 6, Label: "one"}},
+				Lines: []store.GameLineContent{{Position: 1, Role: "left", Text: "Дом арка", AnswerStart: 2, AnswerEnd: 6, Label: "one"}},
 			},
 			{
 				Slug: "bad", Title: "Плохой", Position: 3, TypeMS: 35, HoldMS: 1000,
-				Lines: []store.GameLineContent{{Position: 1, Speaker: "ghost", Text: "Дом арка", AnswerStart: 2, AnswerEnd: 6, Label: "two"}},
+				Lines: []store.GameLineContent{{Position: 1, Role: "ghost", Text: "Дом арка", AnswerStart: 2, AnswerEnd: 6, Label: "two"}},
 			},
 		},
 	}

@@ -9,6 +9,7 @@ import (
 
 	"misk-club-bot/internal/config"
 	"misk-club-bot/internal/logx"
+	"misk-club-bot/internal/persona"
 	"misk-club-bot/internal/store"
 )
 
@@ -21,7 +22,11 @@ func runGamesImport(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return fmt.Errorf("read game content: %w", err)
 	}
-	content, err := store.ParseGameContent(data)
+	personas, err := persona.Builtin()
+	if err != nil {
+		return err
+	}
+	content, err := store.ParseGameContent(data, personas)
 	if err != nil {
 		return err
 	}

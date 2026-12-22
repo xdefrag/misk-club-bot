@@ -69,6 +69,8 @@ type GameLevelSummary struct {
 	LinesTotal int64  `db:"lines_total" json:"lines_total"`
 	BestScore  int64  `db:"best_score" json:"best_score"`
 	MaxScore   int64  `db:"max_score" json:"max_score"`
+	// Cast — персонажи ролей left и right.
+	Cast map[string]string `json:"cast"`
 	// Rank — место в таблице уровня, 0 — игрок ещё не закончил ни одной попытки.
 	Rank    int `db:"rank" json:"rank"`
 	Players int `db:"players" json:"players"`
@@ -78,7 +80,7 @@ type GameLevelSummary struct {
 type GameLine struct {
 	LevelID     int64         `db:"level_id"`
 	Position    int64         `db:"position"`
-	Speaker     string        `db:"speaker"`
+	Role        string        `db:"role"`
 	Text        string        `db:"text"`
 	HoldMS      sql.NullInt64 `db:"hold_ms"`
 	AnswerStart int64         `db:"answer_start"`
@@ -159,7 +161,7 @@ type GameFinishResult struct {
 
 var (
 	gameLevelColumns = []string{"id", "game", "slug", "title", "position", "type_ms", "hold_ms"}
-	gameLineColumns  = []string{"level_id", "position", "speaker", "text", "hold_ms", "answer_start", "answer_end", "label"}
+	gameLineColumns  = []string{"level_id", "position", "role", "text", "hold_ms", "answer_start", "answer_end", "label"}
 	gameRunColumns   = []string{"id", "token_hash", "level_id", "user_tg_id", "lines_total", "started_at", "finished_at", "score", "hits"}
 )
 
@@ -172,6 +174,10 @@ func (s *Store) GameLevels(ctx context.Context, game string, userTGID int64) ([]
 		OrderBy("position", "id")); err != nil {
 		return nil, err
 	}
+	casts, err := gameCasts(ctx, s.db, game)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]GameLevelSummary, 0, len(levels))
 	for _, level := range levels {
 		linesTotal, err := s.gameLineCount(ctx, level.ID)
@@ -182,11 +188,16 @@ func (s *Store) GameLevels(ctx context.Context, game string, userTGID int64) ([]
 		if err != nil {
 			return nil, err
 		}
+		cast := casts[level.ID]
+		if cast == nil {
+			cast = map[string]string{}
+		}
 		summary := GameLevelSummary{
 			Slug:       level.Slug,
 			Title:      level.Title,
 			LinesTotal: linesTotal,
 			MaxScore:   linesTotal * GamePointValue,
+			Cast:       cast,
 			Players:    len(standings),
 		}
 		for index, entry := range standings {
@@ -207,6 +218,34 @@ func (s *Store) gameLineCount(ctx context.Context, levelID int64) (int64, error)
 		From("game_line").
 		Where(squirrel.Eq{"level_id": levelID}))
 	return count, err
+}
+
+type gameCastRow struct {
+	LevelID int64  `db:"level_id"`
+	Role    string `db:"role"`
+	Persona string `db:"persona"`
+}
+
+// gameCasts читает составы всех уровней игры одним запросом.
+func gameCasts(ctx context.Context, db queryer, game string) (map[int64]map[string]string, error) {
+	var rows []gameCastRow
+	err := selectSelect(ctx, db, &rows, squirrel.Select("gc.level_id", "gc.role", "gc.persona").
+		From("game_cast gc").
+		Join("game_level gl ON gl.id = gc.level_id").
+		Where(squirrel.Eq{"gl.game": game}))
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]map[string]string)
+	for _, row := range rows {
+		cast := out[row.LevelID]
+		if cast == nil {
+			cast = make(map[string]string, 2)
+			out[row.LevelID] = cast
+		}
+		cast[row.Role] = row.Persona
+	}
+	return out, nil
 }
 
 // GameLevelBySlug находит уровень по игре и адресу.

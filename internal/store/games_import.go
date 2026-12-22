@@ -11,6 +11,8 @@ import (
 
 	"github.com/Masterminds/squirrel"
 	"github.com/jmoiron/sqlx"
+
+	"misk-club-bot/internal/persona"
 )
 
 // Значения по умолчанию для содержания игры.
@@ -26,12 +28,13 @@ type gameImportFile struct {
 }
 
 type gameImportLevel struct {
-	Slug     string           `json:"slug"`
-	Title    string           `json:"title"`
-	Position int64            `json:"position"`
-	TypeMS   *int64           `json:"type_ms"`
-	HoldMS   *int64           `json:"hold_ms"`
-	Lines    []gameImportLine `json:"lines"`
+	Slug     string            `json:"slug"`
+	Title    string            `json:"title"`
+	Position int64             `json:"position"`
+	TypeMS   *int64            `json:"type_ms"`
+	HoldMS   *int64            `json:"hold_ms"`
+	Cast     map[string]string `json:"cast"`
+	Lines    []gameImportLine  `json:"lines"`
 }
 
 type gameImportLine struct {
@@ -55,13 +58,14 @@ type GameLevelContent struct {
 	Position int64
 	TypeMS   int64
 	HoldMS   int64
+	Cast     map[string]string
 	Lines    []GameLineContent
 }
 
 // GameLineContent — проверенная реплика с границами маячка.
 type GameLineContent struct {
 	Position    int64
-	Speaker     string
+	Role        string
 	Text        string
 	HoldMS      *int64
 	AnswerStart int64
@@ -71,7 +75,7 @@ type GameLineContent struct {
 
 // ParseGameContent разбирает и проверяет файл содержания игры.
 // Ошибки называют только уровень и номер реплики, без текста и ответа.
-func ParseGameContent(data []byte) (GameContent, error) {
+func ParseGameContent(data []byte, personas *persona.Catalog) (GameContent, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	var file gameImportFile
@@ -124,6 +128,10 @@ func ParseGameContent(data []byte) (GameContent, error) {
 		if len(rawLevel.Lines) == 0 || len(rawLevel.Lines) > 8 {
 			return GameContent{}, fmt.Errorf("level %q: lines count must be between 1 and 8", slug)
 		}
+		cast, err := parseCast(slug, rawLevel.Cast, personas)
+		if err != nil {
+			return GameContent{}, err
+		}
 
 		level := GameLevelContent{
 			Slug:     slug,
@@ -131,12 +139,18 @@ func ParseGameContent(data []byte) (GameContent, error) {
 			Position: rawLevel.Position,
 			TypeMS:   typeMS,
 			HoldMS:   holdMS,
+			Cast:     cast,
 			Lines:    make([]GameLineContent, 0, len(rawLevel.Lines)),
 		}
 		for lineIndex, rawLine := range rawLevel.Lines {
 			lineNo := lineIndex + 1
-			speaker := strings.TrimSpace(rawLine.Speaker)
-			if speaker != "burroughs" && speaker != "mission" {
+			role := ""
+			switch strings.TrimSpace(rawLine.Speaker) {
+			case "left", "burroughs":
+				role = "left"
+			case "right", "mission":
+				role = "right"
+			default:
 				return GameContent{}, fmt.Errorf("level %q: line %d: unknown speaker", slug, lineNo)
 			}
 			var lineHold *int64
@@ -163,7 +177,7 @@ func ParseGameContent(data []byte) (GameContent, error) {
 			}
 			level.Lines = append(level.Lines, GameLineContent{
 				Position:    int64(lineNo),
-				Speaker:     speaker,
+				Role:        role,
 				Text:        text,
 				HoldMS:      lineHold,
 				AnswerStart: int64(start),
@@ -174,6 +188,32 @@ func ParseGameContent(data []byte) (GameContent, error) {
 		content.Levels = append(content.Levels, level)
 	}
 	return content, nil
+}
+
+// parseCast проверяет роли и подставляет персонажей по умолчанию.
+func parseCast(level string, raw map[string]string, personas *persona.Catalog) (map[string]string, error) {
+	defaults := map[string]string{"left": "burroughs", "right": "mission"}
+	for role := range raw {
+		if role != "left" && role != "right" {
+			return nil, fmt.Errorf("level %q: cast: unknown role %q", level, role)
+		}
+	}
+	cast := make(map[string]string, 2)
+	for _, role := range []string{"left", "right"} {
+		slug := defaults[role]
+		if value, ok := raw[role]; ok {
+			slug = strings.TrimSpace(value)
+		}
+		p, ok := personas.Get(slug)
+		if !ok {
+			return nil, fmt.Errorf("level %q: cast role %q: unknown persona %q", level, role, slug)
+		}
+		if err := p.CheckActor(); err != nil {
+			return nil, fmt.Errorf("level %q: cast role %q: %w", level, role, err)
+		}
+		cast[role] = slug
+	}
+	return cast, nil
 }
 
 func positiveOr(fallback int64, value *int64) (int64, error) {
@@ -288,6 +328,9 @@ func (s *Store) ImportGameContent(ctx context.Context, content GameContent) (cre
 				if _, err := execSQL(ctx, tx, squirrel.Delete("game_line").Where(squirrel.Eq{"level_id": levelID})); err != nil {
 					return err
 				}
+				if _, err := execSQL(ctx, tx, squirrel.Delete("game_cast").Where(squirrel.Eq{"level_id": levelID})); err != nil {
+					return err
+				}
 				updated++
 			case ErrNoRows(findErr):
 				id, err := insertRow(ctx, tx, "game_level", map[string]any{
@@ -306,6 +349,21 @@ func (s *Store) ImportGameContent(ctx context.Context, content GameContent) (cre
 			default:
 				return findErr
 			}
+			cast := map[string]string{"left": "burroughs", "right": "mission"}
+			for role, value := range level.Cast {
+				if role == "left" || role == "right" {
+					cast[role] = value
+				}
+			}
+			for _, role := range []string{"left", "right"} {
+				if _, err := insertRow(ctx, tx, "game_cast", map[string]any{
+					"level_id": levelID,
+					"role":     role,
+					"persona":  cast[role],
+				}); err != nil {
+					return err
+				}
+			}
 			for _, line := range level.Lines {
 				var hold any
 				if line.HoldMS != nil {
@@ -314,7 +372,7 @@ func (s *Store) ImportGameContent(ctx context.Context, content GameContent) (cre
 				if _, err := insertRow(ctx, tx, "game_line", map[string]any{
 					"level_id":     levelID,
 					"position":     line.Position,
-					"speaker":      line.Speaker,
+					"role":         line.Role,
 					"text":         line.Text,
 					"hold_ms":      hold,
 					"answer_start": line.AnswerStart,
