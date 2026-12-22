@@ -548,3 +548,12 @@ func TestGameTutorialShowsFirstWordOnlyOnRequest(t *testing.T) {
 	require.Equal(t, http.StatusOK, result.Code, result.Body.String())
 	assert.Contains(t, result.Body.String(), `"points":100`)
 }
+
+func TestGameTutorialAlwaysOnlyInTestEnvironment(t *testing.T) {
+	for env, always := range map[string]bool{"test": true, "production": false} {
+		_, _, handler := newSite(t, env)
+		rec := gameRequest(t, handler, http.MethodGet, "/app/games/knowledge", "", "", "")
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, always, strings.Contains(rec.Body.String(), "data-tutorial-always"), env)
+	}
+}

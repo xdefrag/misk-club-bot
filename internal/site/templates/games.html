@@ -11,7 +11,7 @@
 {{template "app_nav" .}}{{end}}
 
 {{define "app_knowledge"}}{{template "app_head" .}}
-<div class="game" data-game
+<div class="game" data-game{{if .TutorialAlways}} data-tutorial-always{{end}}
  data-burroughs-src="{{.BurroughsURL}}"
  data-captain-src="{{.CaptainURL}}"
  data-text-level="{{.GameLevelLabel}}"

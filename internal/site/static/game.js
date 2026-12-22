@@ -461,6 +461,10 @@
 
     var Tutorial = (function () {
         var KEY = "misk_games_tutorial";
+        // Тестовая среда: обучение при каждом запуске, отметка не нужна.
+        if (root.hasAttribute("data-tutorial-always")) {
+            return {passed: Promise.resolve(false), pass: function () {}};
+        }
         var cloud = webApp && webApp.isVersionAtLeast && webApp.isVersionAtLeast("6.9") ? webApp.CloudStorage : null;
 
         function local() {

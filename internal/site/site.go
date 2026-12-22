@@ -516,6 +516,7 @@ func (s *Server) appKnowledge(w http.ResponseWriter, r *http.Request) {
 	}
 	page.Title = page.KnowledgeTitle
 	page.GameJS = s.gameJS
+	page.TutorialAlways = s.opts.Env == "test"
 	s.render(r.Context(), w, "app_knowledge", page)
 }
 

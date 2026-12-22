@@ -327,20 +327,22 @@ type appTexts struct {
 
 type appPage struct {
 	appTexts
-	Title        string
-	Active       string
-	AppCSS       template.CSS
-	AppJS        string
-	GameJS       string
-	BurroughsURL string
-	CaptainURL   string
-	ApplyURL     string
-	PosterAlt    string
-	FallbackName string
-	Next         *meetingView
-	Meetings     []meetingView
-	Meeting      *meetingView
-	SurveyID     int64
+	Title  string
+	Active string
+	AppCSS template.CSS
+	AppJS  string
+	GameJS string
+	// TutorialAlways — вне прода обучение в игре показывается при каждом запуске.
+	TutorialAlways bool
+	BurroughsURL   string
+	CaptainURL     string
+	ApplyURL       string
+	PosterAlt      string
+	FallbackName   string
+	Next           *meetingView
+	Meetings       []meetingView
+	Meeting        *meetingView
+	SurveyID       int64
 }
 
 // appTextFields связывает ключи шаблонов Mini App с полями представления.
