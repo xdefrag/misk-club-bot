@@ -66,6 +66,7 @@ docker build -t misk-club-bot:local .
 - `docs/architecture.md` — устройство сервиса: пакеты, обработка обновлений, планировщик, тексты, журнал.
 - `docs/data-model.md` — сущности, таблицы, состояния, настройки.
 - `docs/design-site.md` — токены и страницы сайта.
+- `docs/pixel-characters.md` — пиксельные персонажи для игр: генерация, обработка, отрисовка.
 - `docs/host-runbook.md` — тестовая среда, деплой, бэкапы, восстановление, архив.
 - `infra/README.md` — Ansible, секреты, firewall.
 
