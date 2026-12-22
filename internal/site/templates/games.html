@@ -29,7 +29,7 @@
  data-text-erase="{{.GameNameErase}}"
  data-text-rename="{{.GameNameHeading}}">
 <h1 class="visually-hidden">{{.KnowledgeHeading}}</h1>
-<section class="game-state" data-game-view="loading"><p class="app-muted">{{.GameLoading}}</p></section>
+<section class="game-state" data-game-view="loading"><p class="app-muted loading"><span class="loader" aria-hidden="true"></span>{{.GameLoading}}</p></section>
 <section class="game-state" data-game-view="telegram" hidden><p>{{.GameTelegramRequired}}</p></section>
 <section class="game-state" data-game-view="expired" hidden><p>{{.GameExpired}}</p></section>
 <section class="game-state" data-game-view="nonmember" hidden><p>{{.GameMemberRequired}}</p></section>

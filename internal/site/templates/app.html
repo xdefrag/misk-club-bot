@@ -81,7 +81,7 @@
 {{define "app_me"}}{{template "app_head" .}}
 <div class="app-me" data-miniapp-me>
 <h1 class="visually-hidden">{{.MeHeading}}</h1>
-<p class="app-muted" data-state="checking" hidden>{{.CheckingText}}</p>
+<p class="app-muted loading" data-state="checking" hidden><span class="loader" aria-hidden="true"></span>{{.CheckingText}}</p>
 <section class="app-card" data-state="guest">
 <p>{{.GuestText}}</p>
 {{if .ApplyURL}}<a class="bar bar--link app-cta" href="{{.ApplyURL}}" data-telegram-link data-apply target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
@@ -154,7 +154,7 @@
 {{define "app_survey"}}{{template "app_head" .}}
 <div class="app-survey" data-miniapp-survey data-survey-id="{{.SurveyID}}">
 <h1 class="bar">{{.SurveyHeading}}</h1>
-<p class="app-muted" data-survey-status="checking">{{.SurveyChecking}}</p>
+<p class="app-muted loading" data-survey-status="checking"><span class="loader" aria-hidden="true"></span>{{.SurveyChecking}}</p>
 <section class="app-card" data-survey-status="telegram" hidden>
 <p>{{.SurveyTelegram}}</p>
 {{if .ApplyURL}}<a class="bar bar--link app-cta" href="{{.ApplyURL}}" data-telegram-link data-apply target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
