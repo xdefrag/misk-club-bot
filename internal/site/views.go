@@ -284,8 +284,6 @@ type appTexts struct {
 	GamesHeading         string
 	GamesBanner          string
 	GamesPlay            string
-	GameBurroughsAlt     string
-	GameCaptainAlt       string
 	KnowledgeTitle       string
 	KnowledgeHeading     string
 	GameLoading          string
@@ -303,8 +301,6 @@ type appTexts struct {
 	GameScoreLabel       string
 	GameLineLabel        string
 	GameSoundToggle      string
-	GameSpeakerBurroughs string
-	GameSpeakerMission   string
 	GameResultHeading    string
 	GameOf               string
 	GameTableHeading     string
@@ -328,25 +324,48 @@ type appTexts struct {
 
 type appPage struct {
 	appTexts
-	Title  string
-	Active string
-	AppCSS template.CSS
-	AppJS  string
-	GameJS string
+	Title       string
+	Active      string
+	AppCSS      template.CSS
+	AppJS       string
+	PersonaJS   string
+	GameJS      string
+	BannerLeft  gameBannerPersona
+	BannerRight gameBannerPersona
 	// TutorialAlways — вне прода обучение в игре показывается при каждом запуске.
 	TutorialAlways bool
-	BurroughsURL   string
-	CaptainURL     string
-	// Ленты кадров анимаций для сцены игры.
-	BurroughsAnimsURL string
-	CaptainAnimsURL   string
-	ApplyURL          string
-	PosterAlt         string
-	FallbackName      string
-	Next              *meetingView
-	Meetings          []meetingView
-	Meeting           *meetingView
-	SurveyID          int64
+	ApplyURL       string
+	PosterAlt      string
+	FallbackName   string
+	Next           *meetingView
+	Meetings       []meetingView
+	Meeting        *meetingView
+	SurveyID       int64
+}
+
+// gameBannerPersona — готовая картинка и подпись персонажа баннера раздела «Игры».
+type gameBannerPersona struct {
+	Still string
+	Alt   string
+}
+
+// gameBannerCast — пара персонажей баннера раздела «Игры»: слева и справа.
+var gameBannerCast = [2]string{"burroughs", "mission"}
+
+func (s *Server) gameBanner(ctx context.Context) ([2]gameBannerPersona, error) {
+	var out [2]gameBannerPersona
+	for index, slug := range gameBannerCast {
+		asset, ok := s.personaAssets[slug]
+		if !ok {
+			return out, fmt.Errorf("persona %q is missing from catalog", slug)
+		}
+		alt, err := s.text(ctx, "persona."+slug+".alt", nil)
+		if err != nil {
+			return out, err
+		}
+		out[index] = gameBannerPersona{Still: asset.Still, Alt: alt}
+	}
+	return out, nil
 }
 
 // appTextFields связывает ключи шаблонов Mini App с полями представления.
@@ -522,8 +541,6 @@ func (s *Server) loadAppTexts(ctx context.Context) (appTexts, error) {
 		{"site.miniapp.games.heading", &texts.GamesHeading},
 		{"site.miniapp.games.banner", &texts.GamesBanner},
 		{"site.miniapp.games.play", &texts.GamesPlay},
-		{"site.miniapp.games.burroughs_alt", &texts.GameBurroughsAlt},
-		{"site.miniapp.games.captain_alt", &texts.GameCaptainAlt},
 		{"site.miniapp.games.knowledge.title", &texts.KnowledgeTitle},
 		{"site.miniapp.games.knowledge.heading", &texts.KnowledgeHeading},
 		{"site.miniapp.games.loading", &texts.GameLoading},
@@ -541,8 +558,6 @@ func (s *Server) loadAppTexts(ctx context.Context) (appTexts, error) {
 		{"site.miniapp.games.score", &texts.GameScoreLabel},
 		{"site.miniapp.games.line", &texts.GameLineLabel},
 		{"site.miniapp.games.sound_toggle", &texts.GameSoundToggle},
-		{"site.miniapp.games.speaker_burroughs", &texts.GameSpeakerBurroughs},
-		{"site.miniapp.games.speaker_mission", &texts.GameSpeakerMission},
 		{"site.miniapp.games.result_heading", &texts.GameResultHeading},
 		{"site.miniapp.games.of", &texts.GameOf},
 		{"site.miniapp.games.table_heading", &texts.GameTableHeading},
@@ -579,15 +594,11 @@ func (s *Server) appPageBase(ctx context.Context, active string) (appPage, error
 		return appPage{}, err
 	}
 	return appPage{
-		appTexts:          texts,
-		Active:            active,
-		AppCSS:            s.appStyles,
-		AppJS:             s.appJS,
-		BurroughsURL:      s.burroughs,
-		CaptainURL:        s.captain,
-		BurroughsAnimsURL: s.burroughsAnims,
-		CaptainAnimsURL:   s.captainAnims,
-		ApplyURL:          s.applyURL(),
+		appTexts: texts,
+		Active:   active,
+		AppCSS:   s.appStyles,
+		AppJS:    s.appJS,
+		ApplyURL: s.applyURL(),
 	}, nil
 }
 

@@ -8,12 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 
 	"misk-club-bot/internal/logx"
+	"misk-club-bot/internal/persona"
 	"misk-club-bot/internal/store"
 )
 
@@ -24,7 +26,7 @@ const (
 
 type gameStartLine struct {
 	Position int64  `json:"position"`
-	Speaker  string `json:"speaker"`
+	Role     string `json:"role"`
 	Text     string `json:"text"`
 	HoldMS   int64  `json:"hold_ms"`
 }
@@ -70,6 +72,67 @@ type gameFinishResponse struct {
 	SuggestedName string `json:"suggested_name"`
 }
 
+// miniAppPersona — данные персонажа для клиента игры.
+type miniAppPersona struct {
+	Name  string                  `json:"name"`
+	Alt   string                  `json:"alt"`
+	Still string                  `json:"still"`
+	Anims string                  `json:"anims"`
+	Frame persona.Frame           `json:"frame"`
+	Eyes  *persona.Point          `json:"eyes"`
+	Voice *persona.Voice          `json:"voice"`
+	Clips map[string]persona.Clip `json:"clips"`
+}
+
+// miniAppGameLevelsState — уровни игры и персонажи их составов.
+type miniAppGameLevelsState struct {
+	Name          string                    `json:"name"`
+	SuggestedName string                    `json:"suggested_name"`
+	Levels        []store.GameLevelSummary  `json:"levels"`
+	Personas      map[string]miniAppPersona `json:"personas"`
+}
+
+// gamePersonas собирает данные персон из составов уровней ответа.
+func (s *Server) gamePersonas(ctx context.Context, levels []store.GameLevelSummary) (map[string]miniAppPersona, error) {
+	out := make(map[string]miniAppPersona)
+	seen := make(map[string]bool)
+	for _, level := range levels {
+		for _, slug := range level.Cast {
+			if slug == "" || seen[slug] {
+				continue
+			}
+			seen[slug] = true
+			p, ok := s.personas.Get(slug)
+			if !ok {
+				return nil, fmt.Errorf("persona %q is missing from catalog", slug)
+			}
+			asset, ok := s.personaAssets[slug]
+			if !ok {
+				return nil, fmt.Errorf("persona %q has no asset urls", slug)
+			}
+			name, err := s.text(ctx, "persona."+slug+".name", nil)
+			if err != nil {
+				return nil, err
+			}
+			alt, err := s.text(ctx, "persona."+slug+".alt", nil)
+			if err != nil {
+				return nil, err
+			}
+			out[slug] = miniAppPersona{
+				Name:  name,
+				Alt:   alt,
+				Still: asset.Still,
+				Anims: asset.Anims,
+				Frame: p.Frame,
+				Eyes:  p.Eyes,
+				Voice: p.Voice,
+				Clips: p.Clips,
+			}
+		}
+	}
+	return out, nil
+}
+
 // miniAppGameLevels отдаёт список уровней с лучшим результатом игрока.
 func (s *Server) miniAppGameLevels(w http.ResponseWriter, r *http.Request) {
 	user, ok := s.miniappSurveyMember(w, r)
@@ -86,7 +149,17 @@ func (s *Server) miniAppGameLevels(w http.ResponseWriter, r *http.Request) {
 		s.failJSON(w, r, "database.request_failed", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, miniAppGamesState{Name: name, SuggestedName: suggested, Levels: levels})
+	personas, err := s.gamePersonas(r.Context(), levels)
+	if err != nil {
+		s.failJSON(w, r, errorCode(err), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, miniAppGameLevelsState{
+		Name:          name,
+		SuggestedName: suggested,
+		Levels:        levels,
+		Personas:      personas,
+	})
 }
 
 // miniAppGameStart создаёт попытку и отдаёт реплики без ответов и границ маячков.
@@ -120,7 +193,7 @@ func (s *Server) miniAppGameStart(w http.ResponseWriter, r *http.Request) {
 	for _, line := range lines {
 		response.Lines = append(response.Lines, gameStartLine{
 			Position: line.Position,
-			Speaker:  line.Speaker,
+			Role:     line.Role,
 			Text:     line.Text,
 			HoldMS:   line.EffectiveHoldMS(level),
 		})

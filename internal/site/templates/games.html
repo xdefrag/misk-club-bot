@@ -3,7 +3,7 @@
 <h1 class="visually-hidden">{{.GamesHeading}}</h1>
 <a class="games-banner" href="/app/games/knowledge" data-pixel-scale="150">
 <span class="games-banner__title">{{.GamesBanner}}</span>
-<span class="games-banner__cast"><img class="game-px is-m" src="{{.CaptainURL}}" alt="{{.GameCaptainAlt}}" width="128" height="128"><img class="game-px is-b" src="{{.BurroughsURL}}" alt="{{.GameBurroughsAlt}}" width="128" height="128"></span>
+<span class="games-banner__cast"><img class="game-px is-right" src="{{.BannerRight.Still}}" alt="{{.BannerRight.Alt}}" width="128" height="128"><img class="game-px is-left" src="{{.BannerLeft.Still}}" alt="{{.BannerLeft.Alt}}" width="128" height="128"></span>
 <span class="game-cta">{{.GamesPlay}}</span>
 </a>
 <div class="games-empty" aria-hidden="true"></div>
@@ -12,10 +12,6 @@
 
 {{define "app_knowledge"}}{{template "app_head" .}}
 <div class="game" data-game{{if .TutorialAlways}} data-tutorial-always{{end}}
- data-burroughs-src="{{.BurroughsURL}}"
- data-captain-src="{{.CaptainURL}}"
- data-burroughs-anims="{{.BurroughsAnimsURL}}"
- data-captain-anims="{{.CaptainAnimsURL}}"
  data-text-level="{{.GameLevelLabel}}"
  data-text-lines="{{.GameLinesCount}}"
  data-text-best="{{.GameBest}}"
@@ -25,8 +21,6 @@
  data-text-replay="{{.GameReplay}}"
  data-text-of="{{.GameOf}}"
  data-text-miss="{{.GameMiss}}"
- data-text-burroughs="{{.GameSpeakerBurroughs}}"
- data-text-mission="{{.GameSpeakerMission}}"
  data-text-slot="{{.GameNameSlot}}"
  data-text-erase="{{.GameNameErase}}"
  data-text-rename="{{.GameNameHeading}}">
@@ -53,8 +47,8 @@
 </header>
 <div class="game-stage" data-game-stage>
 <span class="game-stage__title" data-game-stage-title aria-hidden="true"></span>
-<div class="game-char game-char--b" data-game-char="burroughs"><canvas class="game-px" role="img" aria-label="{{.GameBurroughsAlt}}" width="128" height="128"></canvas></div>
-<div class="game-char game-char--m" data-game-char="mission"><canvas class="game-px" role="img" aria-label="{{.GameCaptainAlt}}" width="128" height="128"></canvas></div>
+<div class="game-char game-char--left" data-game-char="left"><canvas class="game-px" role="img" width="128" height="128"></canvas></div>
+<div class="game-char game-char--right" data-game-char="right"><canvas class="game-px" role="img" width="128" height="128"></canvas></div>
 <span class="game-stamp" data-game-stamp hidden></span>
 <span class="game-speaker" data-game-speaker hidden></span>
 </div>

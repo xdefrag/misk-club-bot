@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
@@ -22,6 +23,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"misk-club-bot/internal/logx"
+	"misk-club-bot/internal/persona"
 	"misk-club-bot/internal/store"
 	"misk-club-bot/internal/texts"
 )
@@ -37,25 +39,33 @@ type Options struct {
 	Now         func() time.Time
 }
 
+// loaderPersona — персонаж заставки медленной загрузки.
+const loaderPersona = "lemur"
+
+// personaAsset — адреса картинок персоны с хэшем содержимого.
+type personaAsset struct {
+	Still string
+	Anims string
+}
+
 // Server — HTTP-обработчики сайта.
 type Server struct {
-	store          *store.Store
-	texts          *texts.Texts
-	opts           Options
-	tmpl           *template.Template
-	styles         template.CSS
-	appStyles      template.CSS
-	appJS          string
-	postgenJS      string
-	gameJS         string
-	burroughs      string
-	captain        string
-	burroughsAnims string
-	captainAnims   string
-	static         http.Handler
-	miniapp        MiniAppDependencies
-	membership     *membershipCache
-	now            func() time.Time
+	store         *store.Store
+	texts         *texts.Texts
+	opts          Options
+	tmpl          *template.Template
+	styles        template.CSS
+	appStyles     template.CSS
+	appJS         string
+	personaJS     string
+	postgenJS     string
+	gameJS        string
+	personas      *persona.Catalog
+	personaAssets map[string]personaAsset
+	static        http.Handler
+	miniapp       MiniAppDependencies
+	membership    *membershipCache
+	now           func() time.Time
 }
 
 // New создаёт сайт. Закрытые зависимости Mini App остаются только в памяти сервера.
@@ -67,6 +77,27 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 	if err != nil {
 		return nil, err
 	}
+	personas, err := persona.Builtin()
+	if err != nil {
+		return nil, fmt.Errorf("load builtin personas: %w", err)
+	}
+	personaAssets := make(map[string]personaAsset, len(personas.All()))
+	for _, p := range personas.All() {
+		still, ok := personas.File(p.Slug, "still.png")
+		if !ok {
+			return nil, fmt.Errorf("persona %q: missing still.png", p.Slug)
+		}
+		anims, ok := personas.File(p.Slug, "anims.png")
+		if !ok {
+			return nil, fmt.Errorf("persona %q: missing anims.png", p.Slug)
+		}
+		stillSum := sha256.Sum256(still)
+		animsSum := sha256.Sum256(anims)
+		personaAssets[p.Slug] = personaAsset{
+			Still: "/static/personas/" + p.Slug + "/still.png?v=" + hex.EncodeToString(stillSum[:4]),
+			Anims: "/static/personas/" + p.Slug + "/anims.png?v=" + hex.EncodeToString(animsSum[:4]),
+		}
+	}
 	css, err := readCSS("static/base.css", "static/style.css")
 	if err != nil {
 		return nil, err
@@ -75,11 +106,23 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 	if err != nil {
 		return nil, err
 	}
+	loaderAnims, ok := personas.File(loaderPersona, "anims.png")
+	if !ok {
+		return nil, fmt.Errorf("persona %q: missing anims.png", loaderPersona)
+	}
+	loaderRule := []byte("\n:root { --loader: url(data:image/png;base64," + base64.StdEncoding.EncodeToString(loaderAnims) + ") }\n")
+	css = append(css, loaderRule...)
+	appCSS = append(appCSS, loaderRule...)
 	appJS, err := assets.ReadFile("static/miniapp.js")
 	if err != nil {
 		return nil, err
 	}
 	appJSSum := sha256.Sum256(appJS)
+	personaJS, err := assets.ReadFile("static/persona.js")
+	if err != nil {
+		return nil, err
+	}
+	personaJSSum := sha256.Sum256(personaJS)
 	postgenJS, err := assets.ReadFile("static/postgen.js")
 	if err != nil {
 		return nil, err
@@ -90,22 +133,6 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 		return nil, err
 	}
 	gameJSSum := sha256.Sum256(gameJS)
-	burroughs, err := characterURL("burroughs-chan.png")
-	if err != nil {
-		return nil, err
-	}
-	captain, err := characterURL("captain-mission.png")
-	if err != nil {
-		return nil, err
-	}
-	burroughsAnims, err := characterURL("burroughs-chan-anims.png")
-	if err != nil {
-		return nil, err
-	}
-	captainAnims, err := characterURL("captain-mission-anims.png")
-	if err != nil {
-		return nil, err
-	}
 	staticFS, err := fs.Sub(assets, "static")
 	if err != nil {
 		return nil, err
@@ -115,35 +142,23 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 		now = time.Now
 	}
 	return &Server{
-		store:          st,
-		texts:          tx,
-		opts:           opts,
-		tmpl:           tmpl,
-		styles:         template.CSS(css),
-		appStyles:      template.CSS(appCSS),
-		appJS:          "/static/miniapp.js?v=" + hex.EncodeToString(appJSSum[:4]),
-		postgenJS:      "/static/postgen.js?v=" + hex.EncodeToString(postgenJSSum[:4]),
-		gameJS:         "/static/game.js?v=" + hex.EncodeToString(gameJSSum[:4]),
-		burroughs:      burroughs,
-		captain:        captain,
-		burroughsAnims: burroughsAnims,
-		captainAnims:   captainAnims,
-		static:         http.FileServer(http.FS(staticFS)),
-		miniapp:        miniapp,
-		membership:     newMembershipCache(membershipCacheTTL, now),
-		now:            now,
+		store:         st,
+		texts:         tx,
+		opts:          opts,
+		tmpl:          tmpl,
+		styles:        template.CSS(css),
+		appStyles:     template.CSS(appCSS),
+		appJS:         "/static/miniapp.js?v=" + hex.EncodeToString(appJSSum[:4]),
+		personaJS:     "/static/persona.js?v=" + hex.EncodeToString(personaJSSum[:4]),
+		postgenJS:     "/static/postgen.js?v=" + hex.EncodeToString(postgenJSSum[:4]),
+		gameJS:        "/static/game.js?v=" + hex.EncodeToString(gameJSSum[:4]),
+		personas:      personas,
+		personaAssets: personaAssets,
+		static:        http.FileServer(http.FS(staticFS)),
+		miniapp:       miniapp,
+		membership:    newMembershipCache(membershipCacheTTL, now),
+		now:           now,
 	}, nil
-}
-
-// characterURL возвращает адрес картинки персонажа с хэшем содержимого.
-func characterURL(name string) (string, error) {
-	path := "static/games/knowledge/" + name
-	content, err := assets.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(content)
-	return "/" + path + "?v=" + hex.EncodeToString(sum[:4]), nil
 }
 
 // templateDict собирает map из пар ключ-значение для передачи во вложенный шаблон.
@@ -188,6 +203,7 @@ func (s *Server) Handler() http.Handler {
 	r.Get("/archive/{slug}", s.meeting)
 	r.Get("/meetings/{slug}", s.legacyMeeting)
 	r.Get("/media/posters/{id}", s.poster)
+	r.Get("/static/personas/{slug}/{file}", s.personaFile)
 	r.Handle("/static/*", s.staticFiles())
 	r.Get("/robots.txt", s.robots)
 	r.Get("/sitemap.xml", s.sitemap)
@@ -217,6 +233,18 @@ func (s *Server) Handler() http.Handler {
 	})
 	r.NotFound(s.notFound)
 	return r
+}
+
+// personaFile отдаёт still.png и anims.png из каталога персон.
+func (s *Server) personaFile(w http.ResponseWriter, r *http.Request) {
+	data, ok := s.personas.File(chi.URLParam(r, "slug"), chi.URLParam(r, "file"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("Content-Type", "image/png")
+	_, _ = w.Write(data)
 }
 
 func (s *Server) staticFiles() http.Handler {
@@ -526,6 +554,13 @@ func (s *Server) appGames(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page.Title = page.GamesTitle
+	banner, err := s.gameBanner(r.Context())
+	if err != nil {
+		s.fail(w, r, errorCode(err), err)
+		return
+	}
+	page.BannerLeft = banner[0]
+	page.BannerRight = banner[1]
 	s.render(r.Context(), w, "app_games", page)
 }
 
@@ -536,6 +571,7 @@ func (s *Server) appKnowledge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page.Title = page.KnowledgeTitle
+	page.PersonaJS = s.personaJS
 	page.GameJS = s.gameJS
 	page.TutorialAlways = s.opts.Env == "test"
 	s.render(r.Context(), w, "app_knowledge", page)

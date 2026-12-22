@@ -1,11 +1,17 @@
 package site_test
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -16,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"misk-club-bot/internal/persona"
 	"misk-club-bot/internal/site"
 	"misk-club-bot/internal/store"
 	"misk-club-bot/internal/telegram"
@@ -76,9 +83,16 @@ func newGameSite(t *testing.T) (*store.Store, http.Handler, *gameClock) {
 	return st, server.Handler(), clock
 }
 
+func builtinPersonas(t *testing.T) *persona.Catalog {
+	t.Helper()
+	catalog, err := persona.Builtin()
+	require.NoError(t, err)
+	return catalog
+}
+
 func seedFictionalGame(t *testing.T, st *store.Store) {
 	t.Helper()
-	content, err := store.ParseGameContent([]byte(fictionalGameJSON))
+	content, err := store.ParseGameContent([]byte(fictionalGameJSON), builtinPersonas(t))
 	require.NoError(t, err)
 	_, _, err = st.ImportGameContent(context.Background(), content)
 	require.NoError(t, err)
@@ -113,7 +127,7 @@ func startGameRunAPI(t *testing.T, handler http.Handler) (string, struct {
 	MaxScore int64  `json:"max_score"`
 	Lines    []struct {
 		Position int64  `json:"position"`
-		Speaker  string `json:"speaker"`
+		Role     string `json:"role"`
 		Text     string `json:"text"`
 		HoldMS   int64  `json:"hold_ms"`
 	} `json:"lines"`
@@ -127,7 +141,7 @@ func startGameRunAPI(t *testing.T, handler http.Handler) (string, struct {
 		MaxScore int64  `json:"max_score"`
 		Lines    []struct {
 			Position int64  `json:"position"`
-			Speaker  string `json:"speaker"`
+			Role     string `json:"role"`
 			Text     string `json:"text"`
 			HoldMS   int64  `json:"hold_ms"`
 		} `json:"lines"`
@@ -150,11 +164,13 @@ func TestGameAPILevelsAndStartDoNotLeakAnswers(t *testing.T) {
 	require.Equal(t, http.StatusOK, levelsRec.Code)
 	var levelsPayload struct {
 		Levels []struct {
-			Slug       string `json:"slug"`
-			Title      string `json:"title"`
-			LinesTotal int64  `json:"lines_total"`
-			BestScore  int64  `json:"best_score"`
+			Slug       string            `json:"slug"`
+			Title      string            `json:"title"`
+			LinesTotal int64             `json:"lines_total"`
+			BestScore  int64             `json:"best_score"`
+			Cast       map[string]string `json:"cast"`
 		} `json:"levels"`
+		Personas map[string]map[string]any `json:"personas"`
 	}
 	require.NoError(t, json.Unmarshal(levelsRec.Body.Bytes(), &levelsPayload))
 	require.Len(t, levelsPayload.Levels, 1)
@@ -162,6 +178,16 @@ func TestGameAPILevelsAndStartDoNotLeakAnswers(t *testing.T) {
 	assert.Equal(t, "Пример", levelsPayload.Levels[0].Title)
 	assert.Equal(t, int64(2), levelsPayload.Levels[0].LinesTotal)
 	assert.Equal(t, int64(0), levelsPayload.Levels[0].BestScore)
+	assert.Equal(t, map[string]string{"left": "burroughs", "right": "mission"}, levelsPayload.Levels[0].Cast)
+	require.Contains(t, levelsPayload.Personas, "burroughs")
+	require.Contains(t, levelsPayload.Personas, "mission")
+	assert.NotContains(t, levelsPayload.Personas, "lemur")
+	assert.Equal(t, "Берроуз", levelsPayload.Personas["burroughs"]["name"])
+	assert.Equal(t, "Берроуз-чан", levelsPayload.Personas["burroughs"]["alt"])
+	assert.Equal(t, "Миссион", levelsPayload.Personas["mission"]["name"])
+	assert.Equal(t, "Капитан Миссион", levelsPayload.Personas["mission"]["alt"])
+	assert.Regexp(t, `^/static/personas/burroughs/still\.png\?v=[0-9a-f]{8}$`, levelsPayload.Personas["burroughs"]["still"])
+	assert.Regexp(t, `^/static/personas/burroughs/anims\.png\?v=[0-9a-f]{8}$`, levelsPayload.Personas["burroughs"]["anims"])
 
 	startRec := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/knowledge/levels/demo/runs", validInitData(t), "", "")
 	require.Equal(t, http.StatusOK, startRec.Code, startRec.Body.String())
@@ -175,7 +201,7 @@ func TestGameAPILevelsAndStartDoNotLeakAnswers(t *testing.T) {
 	lines, ok := raw["lines"].([]any)
 	require.True(t, ok)
 	require.Len(t, lines, 2)
-	allowed := map[string]bool{"position": true, "speaker": true, "text": true, "hold_ms": true}
+	allowed := map[string]bool{"position": true, "role": true, "text": true, "hold_ms": true}
 	for _, item := range lines {
 		line, ok := item.(map[string]any)
 		require.True(t, ok)
@@ -185,6 +211,8 @@ func TestGameAPILevelsAndStartDoNotLeakAnswers(t *testing.T) {
 	}
 	assert.Equal(t, float64(1000), lines[0].(map[string]any)["hold_ms"])
 	assert.Equal(t, float64(500), lines[1].(map[string]any)["hold_ms"])
+	assert.Equal(t, "left", lines[0].(map[string]any)["role"])
+	assert.Equal(t, "right", lines[1].(map[string]any)["role"])
 	assert.Equal(t, "Дом арка", lines[0].(map[string]any)["text"])
 	assert.NotContains(t, startRec.Body.String(), `"zigzag"`)
 	assert.NotContains(t, startRec.Body.String(), `"quasar"`)
@@ -454,41 +482,233 @@ func TestGamePagesNavigationAndVersionedAssets(t *testing.T) {
 	assert.Contains(t, gamesBody, "Играть")
 	assert.Contains(t, gamesBody, `viewBox="0 0 32 32"`)
 	assert.Contains(t, gamesBody, `shape-rendering="crispEdges"`)
-	characterPattern := regexp.MustCompile(`/static/games/knowledge/(burroughs-chan|captain-mission)\.png\?v=[0-9a-f]{8}`)
+	characterPattern := regexp.MustCompile(`/static/personas/(burroughs|mission)/still\.png\?v=[0-9a-f]{8}`)
 	matches := characterPattern.FindAllString(gamesBody, -1)
-	require.GreaterOrEqual(t, len(matches), 2)
+	require.Len(t, matches, 2)
+	assert.Contains(t, gamesBody, `alt="Капитан Миссион"`)
+	assert.Contains(t, gamesBody, `alt="Берроуз-чан"`)
 	assert.NotContains(t, gamesBody, "/static/game.js")
+	assert.NotContains(t, gamesBody, "/static/persona.js")
+	for _, imageURL := range matches {
+		image := request(t, handler, http.MethodGet, imageURL)
+		require.Equal(t, http.StatusOK, image.Code)
+		assert.Equal(t, "image/png", image.Header().Get("Content-Type"))
+		assert.Equal(t, "public, max-age=86400", image.Header().Get("Cache-Control"))
+	}
 
 	knowledge := request(t, handler, http.MethodGet, "/app/games/knowledge")
 	require.Equal(t, http.StatusOK, knowledge.Code)
 	assert.Equal(t, "noindex, nofollow", knowledge.Header().Get("X-Robots-Tag"))
 	knowledgeBody := knowledge.Body.String()
 	assert.Contains(t, knowledgeBody, `href="/app/games" aria-current="page"`)
+	personaScriptPattern := regexp.MustCompile(`/static/persona\.js\?v=[0-9a-f]{8}`)
+	personaScriptMatch := personaScriptPattern.FindString(knowledgeBody)
+	require.NotEmpty(t, personaScriptMatch)
 	scriptPattern := regexp.MustCompile(`/static/game\.js\?v=[0-9a-f]{8}`)
 	scriptMatch := scriptPattern.FindString(knowledgeBody)
 	require.NotEmpty(t, scriptMatch)
+	assert.Less(t, strings.Index(knowledgeBody, personaScriptMatch), strings.Index(knowledgeBody, scriptMatch))
 	assert.Contains(t, knowledgeBody, "/static/miniapp.js?v=")
 	for _, state := range []string{"loading", "error", "expired", "nonmember", "empty", "telegram"} {
 		assert.Contains(t, knowledgeBody, `data-game-view="`+state+`"`)
 	}
 	assert.Contains(t, knowledgeBody, "data-game-paper")
 	assert.Contains(t, knowledgeBody, "data-game-levels")
-	assert.GreaterOrEqual(t, len(characterPattern.FindAllString(knowledgeBody, -1)), 2)
+	assert.NotContains(t, knowledgeBody, "data-burroughs")
+	assert.NotContains(t, knowledgeBody, "data-captain")
+	assert.NotContains(t, knowledgeBody, "/static/personas/")
 
-	for _, attr := range []string{"data-burroughs-anims", "data-captain-anims"} {
-		match := regexp.MustCompile(attr + `="(/static/games/knowledge/[a-z-]+-anims\.png\?v=[0-9a-f]{8})"`).FindStringSubmatch(knowledgeBody)
-		require.Len(t, match, 2, attr)
-		require.Equal(t, http.StatusOK, request(t, handler, http.MethodGet, match[1]).Code)
+	for _, forbidden := range []string{"burroughs", "mission", "captain"} {
+		personaScript := request(t, handler, http.MethodGet, personaScriptMatch)
+		require.Equal(t, http.StatusOK, personaScript.Code)
+		assert.Contains(t, personaScript.Body.String(), "MiskPersona")
+		assert.NotContains(t, strings.ToLower(personaScript.Body.String()), forbidden)
+		script := request(t, handler, http.MethodGet, scriptMatch)
+		require.Equal(t, http.StatusOK, script.Code)
+		assert.Contains(t, script.Body.String(), "data-game")
+		assert.NotContains(t, strings.ToLower(script.Body.String()), forbidden)
+	}
+}
+
+func TestGameSwappedCastPersonasAndAssets(t *testing.T) {
+	st, handler, _ := newGameSite(t)
+	swapped := strings.Replace(fictionalGameJSON,
+		`"lines": [`,
+		`"cast": {"left": "mission", "right": "burroughs"}, "lines": [`, 1)
+	require.NotEqual(t, fictionalGameJSON, swapped)
+	content, err := store.ParseGameContent([]byte(swapped), builtinPersonas(t))
+	require.NoError(t, err)
+	_, _, err = st.ImportGameContent(context.Background(), content)
+	require.NoError(t, err)
+
+	rec := gameRequest(t, handler, http.MethodGet, "/api/miniapp/games/knowledge", validInitData(t), "", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var payload struct {
+		Levels []struct {
+			Slug string            `json:"slug"`
+			Cast map[string]string `json:"cast"`
+		} `json:"levels"`
+		Personas map[string]map[string]any `json:"personas"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+	require.Len(t, payload.Levels, 1)
+	assert.Equal(t, map[string]string{"left": "mission", "right": "burroughs"}, payload.Levels[0].Cast)
+
+	require.Len(t, payload.Personas, 2)
+	for slug, expectedVoice := range map[string]string{"burroughs": "sawtooth", "mission": "triangle"} {
+		persona, ok := payload.Personas[slug]
+		require.True(t, ok, slug)
+		assert.Len(t, persona, 8, slug)
+		for _, key := range []string{"name", "alt", "still", "anims", "frame", "eyes", "voice", "clips"} {
+			assert.Contains(t, persona, key, slug)
+		}
+		frame := persona["frame"].(map[string]any)
+		assert.Equal(t, float64(128), frame["w"])
+		assert.Equal(t, float64(128), frame["h"])
+		eyes := persona["eyes"].(map[string]any)
+		require.NotNil(t, eyes)
+		assert.Contains(t, eyes, "x")
+		assert.Contains(t, eyes, "y")
+		voice := persona["voice"].(map[string]any)
+		assert.Equal(t, expectedVoice, voice["type"])
+		clips := persona["clips"].(map[string]any)
+		for _, clip := range []string{"idle", "talk", "wink", "camera"} {
+			assert.Contains(t, clips, clip, slug)
+		}
+		stillURL := persona["still"].(string)
+		animsURL := persona["anims"].(string)
+		assert.Regexp(t, fmt.Sprintf(`^/static/personas/%s/still\.png\?v=[0-9a-f]{8}$`, slug), stillURL)
+		assert.Regexp(t, fmt.Sprintf(`^/static/personas/%s/anims\.png\?v=[0-9a-f]{8}$`, slug), animsURL)
+		for _, imageURL := range []string{stillURL, animsURL} {
+			image := request(t, handler, http.MethodGet, imageURL)
+			require.Equal(t, http.StatusOK, image.Code, imageURL)
+			assert.Equal(t, "image/png", image.Header().Get("Content-Type"))
+			assert.Equal(t, "public, max-age=86400", image.Header().Get("Cache-Control"))
+		}
+	}
+	for _, path := range []string{
+		"/static/personas/mission/still.png",
+		"/static/personas/lemur/anims.png",
+	} {
+		image := request(t, handler, http.MethodGet, path)
+		require.Equal(t, http.StatusOK, image.Code, path)
+		assert.Equal(t, "image/png", image.Header().Get("Content-Type"))
+	}
+	for _, path := range []string{
+		"/static/personas/burroughs/persona.json",
+		"/static/personas/burroughs/clips.json",
+		"/static/personas/burroughs/other.png",
+		"/static/personas/unknown/still.png",
+	} {
+		assert.Equal(t, http.StatusNotFound, request(t, handler, http.MethodGet, path).Code, path)
 	}
 
-	// Статика с версионированным URL отдаётся.
-	script := request(t, handler, http.MethodGet, scriptMatch)
-	require.Equal(t, http.StatusOK, script.Code)
-	assert.Contains(t, script.Body.String(), "data-game")
-	imageURL := characterPattern.FindString(knowledgeBody)
-	image := request(t, handler, http.MethodGet, imageURL)
-	require.Equal(t, http.StatusOK, image.Code)
-	assert.Equal(t, "image/png", image.Header().Get("Content-Type"))
+	// /api/miniapp/me не отдаёт словарь персон.
+	me := gameRequest(t, handler, http.MethodGet, "/api/miniapp/me", validInitData(t), "", "")
+	require.Equal(t, http.StatusOK, me.Code, me.Body.String())
+	var mePayload map[string]any
+	require.NoError(t, json.Unmarshal(me.Body.Bytes(), &mePayload))
+	_, has := mePayload["personas"]
+	assert.False(t, has)
+	assert.NotContains(t, me.Body.String(), `"personas"`)
+}
+
+func TestGameLevelsMissingPersonaFailsJSON(t *testing.T) {
+	dir := t.TempDir()
+	checker := &fakeMembership{states: map[int64]map[int64]telegram.MemberState{
+		-100: {42: telegram.MemberStateMember},
+		-200: {},
+	}}
+	st, err := store.Open(context.Background(), dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	clock := &gameClock{now: fixedNow()}
+	server, err := site.New(st, texts.New(st), site.Options{
+		Env:         "test",
+		PublicURL:   "https://misk.club",
+		BotUsername: "misk_bot",
+		Now:         clock.Now,
+	}, site.MiniAppDependencies{
+		Verifier:   site.NewInitDataVerifier(testBotToken, fixedNow),
+		Membership: checker,
+		ChatID:     -100,
+		ChannelID:  -200,
+	})
+	require.NoError(t, err)
+	handler := server.Handler()
+	seedFictionalGame(t, st)
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "misk.db")+"?_foreign_keys=1")
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	_, err = db.Exec(`UPDATE game_cast SET persona = 'ghost' WHERE role = 'left'`)
+	require.NoError(t, err)
+
+	rec := gameRequest(t, handler, http.MethodGet, "/api/miniapp/games/knowledge", validInitData(t), "", "")
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.JSONEq(t, `{"error":"internal error"}`, rec.Body.String())
+}
+
+func TestBuiltinPersonaTexts(t *testing.T) {
+	st, _, _ := newSite(t, "test")
+	catalog, err := persona.Builtin()
+	require.NoError(t, err)
+	ctx := context.Background()
+	for _, p := range catalog.All() {
+		for _, suffix := range []string{"name", "alt"} {
+			version, err := st.ActiveTemplate(ctx, "persona."+p.Slug+"."+suffix)
+			require.NoError(t, err, p.Slug+"."+suffix)
+			assert.NotEmpty(t, version.Text, p.Slug+"."+suffix)
+		}
+	}
+}
+
+func TestLoaderMatchesLemurPersona(t *testing.T) {
+	catalog, err := persona.Builtin()
+	require.NoError(t, err)
+	lemur, ok := catalog.Get("lemur")
+	require.True(t, ok)
+	assert.Equal(t, persona.Frame{W: 50, H: 42}, lemur.Frame)
+	require.Contains(t, lemur.Clips, "idle")
+	clip := lemur.Clips["idle"]
+	frames := len(clip.MS)
+	require.Equal(t, 16, frames)
+	totalMS := 0
+	for _, duration := range clip.MS {
+		require.Positive(t, duration)
+		totalMS += duration
+	}
+	assert.Equal(t, 2400, totalMS)
+
+	still, ok := catalog.File("lemur", "still.png")
+	require.True(t, ok)
+	stillConfig, _, err := image.DecodeConfig(bytes.NewReader(still))
+	require.NoError(t, err)
+	assert.Equal(t, lemur.Frame.W, stillConfig.Width)
+	assert.Equal(t, lemur.Frame.H, stillConfig.Height)
+	anims, ok := catalog.File("lemur", "anims.png")
+	require.True(t, ok)
+	animsConfig, _, err := image.DecodeConfig(bytes.NewReader(anims))
+	require.NoError(t, err)
+	assert.Equal(t, lemur.Frame.W*frames, animsConfig.Width)
+	assert.Equal(t, lemur.Frame.H, animsConfig.Height)
+
+	cssBytes, err := os.ReadFile("static/base.css")
+	require.NoError(t, err)
+	css := string(cssBytes)
+	assert.NotContains(t, css, "base64")
+	const scale = 2
+	assert.Contains(t, css, fmt.Sprintf("width: %dpx;", lemur.Frame.W*scale))
+	assert.Contains(t, css, fmt.Sprintf("height: %dpx;", lemur.Frame.H*scale))
+	assert.Contains(t, css, fmt.Sprintf("var(--loader) 0 0 / %dpx %dpx no-repeat", lemur.Frame.W*frames*scale, lemur.Frame.H*scale))
+	assert.Contains(t, css, fmt.Sprintf("loader-smoke %.1fs steps(%d, end)", float64(totalMS)/1000, frames))
+
+	_, _, handler := newSite(t, "test")
+	encoded := base64.StdEncoding.EncodeToString(anims)
+	for _, path := range []string{"/", "/app"} {
+		rec := request(t, handler, http.MethodGet, path)
+		require.Equal(t, http.StatusOK, rec.Code, path)
+		assert.Contains(t, rec.Body.String(), "--loader: url(data:image/png;base64,"+encoded+")", path)
+	}
 }
 
 func TestGameNameAPIAndProfile(t *testing.T) {

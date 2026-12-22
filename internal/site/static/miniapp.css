@@ -753,8 +753,8 @@ body {
 /* Пара — отдельная группа: внутри перекрывают друг друга, вся группа ложится под lighten. */
 .games-banner__cast { position: relative; display: block; height: calc(var(--s) * 92px); margin-top: calc(var(--s) * -14px); overflow: hidden; isolation: isolate; mix-blend-mode: lighten; }
 .games-banner__cast .game-px { position: absolute; width: calc(var(--s) * 128px); height: calc(var(--s) * 128px); top: 0; }
-.games-banner__cast .is-b { left: calc(var(--s) * -14px); top: calc(var(--s) * -10px); z-index: 1; }
-.games-banner__cast .is-m { right: calc(var(--s) * -8px); }
+.games-banner__cast .is-left { left: calc(var(--s) * -14px); top: calc(var(--s) * -10px); z-index: 1; }
+.games-banner__cast .is-right { right: calc(var(--s) * -8px); }
 .games-empty { flex: 1 1 auto; background: var(--hatch); }
 
 /* Уровни. */
@@ -767,8 +767,7 @@ body {
 .game-eyes span { position: relative; display: block; height: calc(var(--s) * 32px); overflow: hidden; }
 .game-eyes span + span { border-left: var(--border); }
 .game-eyes .game-px { position: absolute; width: calc(var(--s) * 128px); height: calc(var(--s) * 128px); }
-.game-eyes .is-b { left: calc(50% - var(--s) * 62px); top: calc(var(--s) * -52px); }
-.game-eyes .is-m { left: calc(50% - var(--s) * 60px); top: calc(var(--s) * -38px); }
+.game-eyes .game-px { left: calc(50% - var(--s) * var(--eye-x, 0px)); top: calc(var(--s) * var(--eye-y, 0px)); }
 
 /* Раунд. */
 .game-hud { flex: none; display: grid; grid-template-columns: 5.6rem 1fr 48px; height: 48px; border-bottom: var(--border); }
@@ -790,8 +789,8 @@ body {
 /* Название уровня растянуто на всю сцену — декорация за спинами. */
 .game-stage__title { position: absolute; left: 0; top: 0; color: var(--color-accent); font-family: var(--font-display); font-size: 100px; font-weight: 900; line-height: 1; text-transform: uppercase; white-space: nowrap; transform-origin: 0 0; }
 .game-char { position: absolute; bottom: calc(var(--sink) * var(--s) * -1px); width: calc(var(--s) * 128px); height: calc(var(--s) * 128px); z-index: 1; transform: translateX(calc(var(--x) * var(--s) * 1px)); transition: transform 330ms steps(11, end); }
-.game-char--b { left: 0; --x: -110; }
-.game-char--m { right: 0; --x: 122; }
+.game-char--left { left: 0; --x: -110; }
+.game-char--right { right: 0; --x: 122; }
 .game-char .game-px { width: 100%; height: 100%; filter: brightness(0.42); }
 .game-char.is-speaking { z-index: 2; }
 .game-char.is-speaking .game-px { filter: none; }
@@ -800,13 +799,13 @@ body {
 /* Штамп очков: угол слушателя, говорящего не закрывает. */
 .game-stamp { position: absolute; top: 10px; z-index: 3; padding: 4px 10px 0; background: var(--color-ink); color: var(--color-accent); font-family: var(--font-display); font-size: min(26cqi, 9rem); font-weight: 900; line-height: 0.86; font-variant-numeric: tabular-nums; }
 .game-stamp.is-miss { background: var(--color-bg); color: var(--color-ink); border: var(--border); font-size: min(17cqi, 6rem); line-height: 1; padding: 2px 10px; text-transform: uppercase; }
-[data-speaker="b"] .game-stamp { right: 0; }
-[data-speaker="m"] .game-stamp { left: 0; }
+[data-speaker="left"] .game-stamp { right: 0; }
+[data-speaker="right"] .game-stamp { left: 0; }
 
 /* Имя — ярлык на нижней кромке сцены, на стороне говорящего. */
 .game-speaker { position: absolute; bottom: 0; z-index: 3; padding: 5px 12px 3px; background: var(--color-accent); color: var(--color-ink); font-family: var(--font-display); font-size: 1.75rem; font-weight: 900; line-height: 1; letter-spacing: 0.04em; text-transform: uppercase; }
-[data-speaker="b"] .game-speaker { left: 0; }
-[data-speaker="m"] .game-speaker { right: 0; }
+[data-speaker="left"] .game-speaker { left: 0; }
+[data-speaker="right"] .game-speaker { right: 0; }
 
 /* Время реплики: 20 делений, гаснут справа налево. */
 .game-time { flex: none; height: 18px; padding: 4px 0; background: var(--color-bg); border-top: 1px solid var(--color-accent); }
@@ -887,7 +886,7 @@ body {
     .game-paper.is-miss { animation: game-shake 240ms steps(1, end); }
     .game-slot.is-cursor { animation: game-blink 800ms steps(1, end) infinite; }
     .games-banner__cast .game-px { animation: game-bob 1200ms steps(1, end) infinite; }
-    .games-banner__cast .is-m { animation-delay: -600ms; }
+    .games-banner__cast .is-right { animation-delay: -600ms; }
 }
 @media (prefers-reduced-motion: reduce) {
     .game-char { transition: none !important; }

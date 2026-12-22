@@ -43,12 +43,14 @@
     var runError = find("run-error");
     var finishError = find("finish-error");
     var characters = {
-        burroughs: root.querySelector('[data-game-char="burroughs"]'),
-        mission: root.querySelector('[data-game-char="mission"]')
+        left: root.querySelector('[data-game-char="left"]'),
+        right: root.querySelector('[data-game-char="right"]')
     };
 
     var view = "loading";
     var levels = [];
+    var personas = {};
+    var actors = null;
     var currentLevel = null;
     var starting = false;
     var player = {name: "", suggested: ""};
@@ -252,11 +254,6 @@
             "а": 850, "я": 900, "о": 520, "ё": 600, "у": 360, "ю": 420,
             "э": 700, "е": 760, "и": 1500, "ы": 1100
         };
-        var VOICES = {
-            burroughs: {type: "sawtooth", pitch: 92, spread: 0.08, duration: 0.055, volume: 0.32, shift: 0.85, q: 3},
-            mission: {type: "triangle", pitch: 208, spread: 0.14, duration: 0.075, volume: 0.3, shift: 1.15, q: 1.2}
-        };
-
         return {
             isEnabled: function () {
                 return enabled;
@@ -273,9 +270,8 @@
             unlock: unlock,
             stopAll: stopAll,
             // progress — доля напечатанной реплики, от 0 до 1.
-            speak: function (speaker, character, progress) {
+            speak: function (voice, character, progress) {
                 var formant = FORMANTS[character.toLowerCase()];
-                var voice = VOICES[speaker];
                 if (!formant || !voice) {
                     return;
                 }
@@ -332,7 +328,7 @@
         }
     }
 
-    var positions = {burroughs: {speak: 0, listen: 0}, mission: {speak: 0, listen: 0}};
+    var positions = {left: {speak: 0, listen: 0}, right: {speak: 0, listen: 0}};
 
     // Крупный план вдвоём: говорящий впереди целиком, слушатель за ним у края.
     // Все числа — в пикселях рисунка, фигура занимает около 104 из 128.
@@ -348,22 +344,22 @@
         stage.style.setProperty("--s", scale);
         stage.style.setProperty("--sink", Math.max(0, Math.min(14, Math.ceil(119 - height / scale))));
         positions = {
-            burroughs: {speak: -14, listen: Math.min(-14, Math.round(columns - 178))},
-            mission: {speak: 8, listen: Math.max(8, Math.round(172 - columns))}
+            left: {speak: -14, listen: Math.min(-14, Math.round(columns - 178))},
+            right: {speak: 8, listen: Math.max(8, Math.round(172 - columns))}
         };
         stretch(stageTitle, width, height);
     }
 
     function pose(speaker) {
-        Object.keys(characters).forEach(function (id) {
-            characters[id].style.setProperty("--x", positions[id][id === speaker ? "speak" : "listen"]);
-            characters[id].classList.toggle("is-speaking", id === speaker);
+        ["left", "right"].forEach(function (role) {
+            characters[role].style.setProperty("--x", positions[role][role === speaker ? "speak" : "listen"]);
+            characters[role].classList.toggle("is-speaking", role === speaker);
         });
     }
 
     function offstage() {
-        characters.burroughs.style.setProperty("--x", -110);
-        characters.mission.style.setProperty("--x", 122);
+        characters.left.style.setProperty("--x", -110);
+        characters.right.style.setProperty("--x", 122);
     }
 
     // Длинная реплика уменьшается, пока не поместится на бумагу.
@@ -382,7 +378,7 @@
         if (view === "play") {
             layoutStage();
             if (run && run.index >= 0) {
-                pose(run.lines[run.index].speaker);
+                pose(run.lines[run.index].role);
                 fitText();
             }
         } else if (view === "result") {
@@ -390,133 +386,7 @@
         }
     });
 
-    /* Анимация персонажей: лента кадров 128×128 рисуется на canvas. */
-
-    // ANIMS:начало — собирает scripts/character-anims.sh, руками не править.
-    var ANIMS = {
-        burroughs: {
-            idle: {from: 0, ms: [700, 260, 700, 260, 520, 60, 110, 60, 480, 260, 380, 620, 260, 320]},
-            talk: {from: 14, ms: [80, 90, 110, 80, 90, 70, 100, 80, 70, 90, 100, 110]},
-            wink: {from: 26, ms: [60, 50, 80, 520, 60, 420, 80]},
-            camera: {from: 33, ms: [70, 240, 90, 800, 70, 170, 70, 620, 80]}
-        },
-        mission: {
-            idle: {from: 0, ms: [700, 260, 420, 120, 260, 260, 480, 70, 130, 70, 420, 260, 760, 260, 320]},
-            talk: {from: 15, ms: [80, 100, 120, 90, 70, 110, 80, 70, 120, 90, 90, 110]},
-            wink: {from: 27, ms: [60, 50, 80, 240, 280, 60, 420, 80]},
-            camera: {from: 35, ms: [70, 240, 90, 800, 70, 170, 70, 620, 80]}
-        }
-    };
-    // ANIMS:конец
-
-    var FRAME = 128;
-
-    // base — покой или речь по кругу; once — реакция, играет один раз поверх base.
-    function createActor(id) {
-        var context = characters[id].querySelector("canvas").getContext("2d");
-        var sheet = null;
-        var base = "idle";
-        var once = "";
-        var frame = 0;
-        var left = 0;
-
-        function clip() {
-            return ANIMS[id][once || base];
-        }
-
-        function show() {
-            var current = clip();
-            // Без движения: покой и речь — неподвижный рисунок, реакция — один самый долгий кадр.
-            if (reducedMotion) {
-                frame = once ? current.ms.indexOf(Math.max.apply(null, current.ms)) : 0;
-            }
-            left += reducedMotion && once ? RESULT_MS : current.ms[frame];
-            if (!sheet) {
-                return;
-            }
-            var cell = reducedMotion && !once ? ANIMS[id].idle.from : current.from + frame;
-            var columns = sheet.width / FRAME;
-            context.clearRect(0, 0, FRAME, FRAME);
-            context.drawImage(sheet, cell % columns * FRAME, Math.floor(cell / columns) * FRAME, FRAME, FRAME, 0, 0, FRAME, FRAME);
-        }
-
-        function restart() {
-            frame = 0;
-            left = 0;
-            show();
-        }
-
-        return {
-            setSheet: function (image) {
-                sheet = image;
-            },
-            reset: function () {
-                base = "idle";
-                once = "";
-                restart();
-            },
-            setBase: function (name) {
-                if (base === name) {
-                    return;
-                }
-                base = name;
-                if (!once) {
-                    restart();
-                }
-            },
-            react: function (name) {
-                once = name;
-                restart();
-            },
-            stopReaction: function () {
-                if (once) {
-                    once = "";
-                    restart();
-                }
-            },
-            tick: function (elapsed) {
-                left -= elapsed;
-                while (left <= 0) {
-                    frame += 1;
-                    if (reducedMotion || frame >= clip().ms.length) {
-                        frame = 0;
-                        once = "";
-                    }
-                    show();
-                }
-            }
-        };
-    }
-
-    var actors = {burroughs: createActor("burroughs"), mission: createActor("mission")};
-
-    // Часы персонажей идут, пока открыт раунд.
-    function animateActors() {
-        var mine = generation;
-        var last = window.performance.now();
-        actors.burroughs.reset();
-        actors.mission.reset();
-        function step() {
-            if (mine !== generation || view !== "play") {
-                return;
-            }
-            // После свёрнутого окна анимация продолжается с того же места.
-            var now = window.performance.now();
-            var elapsed = Math.min(now - last, 250);
-            last = now;
-            actors.burroughs.tick(elapsed);
-            actors.mission.tick(elapsed);
-            window.requestAnimationFrame(step);
-        }
-        window.requestAnimationFrame(step);
-    }
-
-    // Рот движется, пока реплика печатается и звучит голос; остальные в покое.
-    function setTalking(speaker) {
-        Object.keys(actors).forEach(function (id) {
-            actors[id].setBase(id === speaker ? "talk" : "idle");
-        });
-    }
+    /* Персонажи: общий проигрыватель persona.js рисует ленту кадров на canvas. */
 
     function loadImage(src) {
         return new Promise(function (resolve, reject) {
@@ -529,22 +399,88 @@
         });
     }
 
-    // Название уровня и счёт растягиваются по ширине строки, поэтому шрифт нужен заранее.
-    var assetsReady = null;
-    function loadAssets() {
-        if (!assetsReady) {
-            assetsReady = Promise.all([
-                loadImage(texts.burroughsSrc),
-                loadImage(texts.captainSrc),
-                loadImage(texts.burroughsAnims).then(actors.burroughs.setSheet),
-                loadImage(texts.captainAnims).then(actors.mission.setSheet),
-                document.fonts ? document.fonts.load('900 100px "Sofia Sans Extra Condensed"', "Раз0").catch(function () {}) : null
-            ]);
-            assetsReady.catch(function () {
-                assetsReady = null;
-            });
+    function levelPersona(level, role) {
+        if (!level || !level.cast) {
+            return null;
         }
-        return assetsReady;
+        var slug = level.cast[role];
+        return slug ? personas[slug] || null : null;
+    }
+
+    var assets = {key: "", promise: null};
+
+    // Название уровня и счёт растягиваются по ширине строки, поэтому шрифт нужен заранее.
+    function loadAssets(level) {
+        var left = levelPersona(level, "left");
+        var right = levelPersona(level, "right");
+        if (!left || !right) {
+            return Promise.reject(new Error("level personas are missing"));
+        }
+        var key = level.cast.left + "|" + level.cast.right;
+        if (assets.key === key && assets.promise) {
+            return assets.promise;
+        }
+        assets.key = key;
+        var tasks = [
+            window.MiskPersona.load(left),
+            window.MiskPersona.load(right),
+            loadImage(left.still),
+            loadImage(right.still)
+        ];
+        if (document.fonts) {
+            tasks.push(document.fonts.load('900 100px "Sofia Sans Extra Condensed"', "Раз0").catch(function () {}));
+        }
+        assets.promise = Promise.all(tasks);
+        assets.promise.catch(function () {
+            if (assets.key === key) {
+                assets.promise = null;
+            }
+        });
+        return assets.promise;
+    }
+
+    function prepareActors() {
+        var left = levelPersona(currentLevel, "left");
+        var right = levelPersona(currentLevel, "right");
+        actors = {
+            left: window.MiskPersona.createActor(characters.left.querySelector("canvas"), left, {resultMs: RESULT_MS}),
+            right: window.MiskPersona.createActor(characters.right.querySelector("canvas"), right, {resultMs: RESULT_MS})
+        };
+        characters.left.querySelector("canvas").setAttribute("aria-label", left.alt || "");
+        characters.right.querySelector("canvas").setAttribute("aria-label", right.alt || "");
+    }
+
+    // Часы персонажей идут, пока открыт раунд.
+    function animateActors() {
+        if (!actors) {
+            return;
+        }
+        var mine = generation;
+        var last = window.performance.now();
+        actors.left.reset();
+        actors.right.reset();
+        function step() {
+            if (mine !== generation || view !== "play") {
+                return;
+            }
+            // После свёрнутого окна анимация продолжается с того же места.
+            var now = window.performance.now();
+            var elapsed = Math.min(now - last, 250);
+            last = now;
+            actors.left.tick(elapsed);
+            actors.right.tick(elapsed);
+            window.requestAnimationFrame(step);
+        }
+        window.requestAnimationFrame(step);
+    }
+
+    // Рот движется, пока реплика печатается и звучит голос; остальные в покое.
+    function setTalking(speaker) {
+        ["left", "right"].forEach(function (role) {
+            if (actors && actors[role]) {
+                actors[role].setBase(role === speaker ? "talk" : "idle");
+            }
+        });
     }
 
     /* Сеть. */
@@ -647,6 +583,7 @@
         setView("loading");
         api(LEVELS_URL, {}).then(function (data) {
             levels = data.levels || [];
+            personas = data.personas || {};
             player = {name: data.name, suggested: data.suggested_name};
             if (!levels.length) {
                 setView("empty");
@@ -667,13 +604,20 @@
         });
     }
 
-    function pixelEyes() {
+    function pixelEyes(level) {
         var eyes = element("span", "game-eyes");
         eyes.setAttribute("aria-hidden", "true");
         eyes.setAttribute("data-pixel-scale", "116");
-        [["is-b", texts.burroughsSrc], ["is-m", texts.captainSrc]].forEach(function (item) {
-            var image = element("img", "game-px " + item[0]);
-            image.src = item[1];
+        ["left", "right"].forEach(function (role) {
+            var persona = levelPersona(level, role);
+            var image = element("img", "game-px is-" + role);
+            if (persona) {
+                image.src = persona.still;
+                if (persona.eyes) {
+                    image.style.setProperty("--eye-x", persona.eyes.x + "px");
+                    image.style.setProperty("--eye-y", -persona.eyes.y + "px");
+                }
+            }
             image.alt = "";
             var cell = element("span");
             cell.appendChild(image);
@@ -694,7 +638,7 @@
             var title = element("span", "game-level__title", level.title);
             // Шесть букв при 33.5cqi занимают всю ширину; длиннее — мельче.
             title.style.fontSize = Math.min(33.5, 201 / Array.from(level.title).length) + "cqi";
-            [head, title, pixelEyes()].forEach(function (node) {
+            [head, title, pixelEyes(level)].forEach(function (node) {
                 card.appendChild(node);
             });
             if (played) {
@@ -785,7 +729,7 @@
         currentLevel = level;
         runError.hidden = true;
         var mine = generation;
-        Promise.all([Tutorial.passed, loadAssets()]).then(function (values) {
+        Promise.all([Tutorial.passed, loadAssets(level)]).then(function (values) {
             var url = LEVELS_URL + "/levels/" + encodeURIComponent(level.slug) + "/runs" + (values[0] ? "" : "?tutorial=1");
             return mine === generation ? api(url, {method: "POST"}) : null;
         }).then(function (data) {
@@ -832,6 +776,7 @@
         setTimeBar(0);
         renderHud();
         setView("play");
+        prepareActors();
         animateActors();
         layoutStage();
         offstage();
@@ -871,14 +816,15 @@
         run.index = index;
         run.resolved = false;
         play.classList.remove("is-resolved", "is-hit");
+        var persona = levelPersona(currentLevel, line.role);
         // Реакция на прошлое нажатие не мешает новой реплике; у слушателя она доиграет.
-        actors[line.speaker].stopReaction();
-        setTalking(line.speaker);
-        play.setAttribute("data-speaker", line.speaker === "burroughs" ? "b" : "m");
+        actors[line.role].stopReaction();
+        setTalking(line.role);
+        play.setAttribute("data-speaker", line.role);
         paper.className = "game-paper";
         stamp.hidden = true;
         speakerNode.hidden = false;
-        speakerNode.textContent = line.speaker === "burroughs" ? texts.textBurroughs : texts.textMission;
+        speakerNode.textContent = persona ? persona.name : "";
 
         textNode.textContent = "";
         var word = null;
@@ -899,14 +845,14 @@
             return node;
         });
         fitText();
-        pose(line.speaker);
+        pose(line.role);
         renderHud();
         setTimeBar(duration);
         run.startedAt = window.performance.now();
         run.nodes = nodes;
         run.lineOver = false;
         run.resultSeen = false;
-        Sound.speak(line.speaker, chars[0], 0);
+        Sound.speak(persona ? persona.voice : null, chars[0], 0);
         if (index === 0 && run.tutorial) {
             typeChars(1, run.tutorial.end);
             later(waitForHintTap, (run.tutorial.end - 1) * run.typeMs);
@@ -917,15 +863,17 @@
 
     // Печатает буквы [from, to), первую — через один шаг.
     function typeChars(from, to) {
-        var speaker = run.lines[run.index].speaker;
+        var role = run.lines[run.index].role;
+        var persona = levelPersona(currentLevel, role);
+        var voice = persona ? persona.voice : null;
         for (var i = from; i < to; i += 1) {
-            later(showChar.bind(null, run.nodes[i], speaker, run.nodes[i].textContent, i / run.nodes.length), (i - from + 1) * run.typeMs);
+            later(showChar.bind(null, run.nodes[i], voice, run.nodes[i].textContent, i / run.nodes.length), (i - from + 1) * run.typeMs);
         }
     }
 
     function typeToEnd(from) {
         var typing = (run.nodes.length - from + 1) * run.typeMs;
-        setTalking(run.lines[run.index].speaker);
+        setTalking(run.lines[run.index].role);
         typeChars(from, run.nodes.length);
         later(function () {
             setTalking("");
@@ -984,9 +932,9 @@
         typeToEnd(from);
     }
 
-    function showChar(node, speaker, char, progress) {
+    function showChar(node, voice, char, progress) {
         node.classList.remove("is-hidden");
-        Sound.speak(speaker, char, progress);
+        Sound.speak(voice, char, progress);
     }
 
     function leaveStage() {
@@ -1077,7 +1025,7 @@
         if (run.index !== index || !textNode.firstChild) {
             return;
         }
-        actors[run.lines[index].speaker].react(result.hit ? "wink" : "camera");
+        actors[run.lines[index].role].react(result.hit ? "wink" : "camera");
         stamp.hidden = false;
         stamp.className = "game-stamp" + (result.hit ? "" : " is-miss");
         stamp.textContent = result.hit ? "+" + result.points : texts.textMiss;
