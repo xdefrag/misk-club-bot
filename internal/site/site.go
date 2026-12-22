@@ -39,21 +39,23 @@ type Options struct {
 
 // Server — HTTP-обработчики сайта.
 type Server struct {
-	store      *store.Store
-	texts      *texts.Texts
-	opts       Options
-	tmpl       *template.Template
-	styles     template.CSS
-	appStyles  template.CSS
-	appJS      string
-	postgenJS  string
-	gameJS     string
-	burroughs  string
-	captain    string
-	static     http.Handler
-	miniapp    MiniAppDependencies
-	membership *membershipCache
-	now        func() time.Time
+	store          *store.Store
+	texts          *texts.Texts
+	opts           Options
+	tmpl           *template.Template
+	styles         template.CSS
+	appStyles      template.CSS
+	appJS          string
+	postgenJS      string
+	gameJS         string
+	burroughs      string
+	captain        string
+	burroughsAnims string
+	captainAnims   string
+	static         http.Handler
+	miniapp        MiniAppDependencies
+	membership     *membershipCache
+	now            func() time.Time
 }
 
 // New создаёт сайт. Закрытые зависимости Mini App остаются только в памяти сервера.
@@ -88,16 +90,22 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 		return nil, err
 	}
 	gameJSSum := sha256.Sum256(gameJS)
-	burroughs, err := assets.ReadFile("static/games/knowledge/burroughs-chan.png")
+	burroughs, err := characterURL("burroughs-chan.png")
 	if err != nil {
 		return nil, err
 	}
-	burroughsSum := sha256.Sum256(burroughs)
-	captain, err := assets.ReadFile("static/games/knowledge/captain-mission.png")
+	captain, err := characterURL("captain-mission.png")
 	if err != nil {
 		return nil, err
 	}
-	captainSum := sha256.Sum256(captain)
+	burroughsAnims, err := characterURL("burroughs-chan-anims.png")
+	if err != nil {
+		return nil, err
+	}
+	captainAnims, err := characterURL("captain-mission-anims.png")
+	if err != nil {
+		return nil, err
+	}
 	staticFS, err := fs.Sub(assets, "static")
 	if err != nil {
 		return nil, err
@@ -107,22 +115,35 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 		now = time.Now
 	}
 	return &Server{
-		store:      st,
-		texts:      tx,
-		opts:       opts,
-		tmpl:       tmpl,
-		styles:     template.CSS(css),
-		appStyles:  template.CSS(appCSS),
-		appJS:      "/static/miniapp.js?v=" + hex.EncodeToString(appJSSum[:4]),
-		postgenJS:  "/static/postgen.js?v=" + hex.EncodeToString(postgenJSSum[:4]),
-		gameJS:     "/static/game.js?v=" + hex.EncodeToString(gameJSSum[:4]),
-		burroughs:  "/static/games/knowledge/burroughs-chan.png?v=" + hex.EncodeToString(burroughsSum[:4]),
-		captain:    "/static/games/knowledge/captain-mission.png?v=" + hex.EncodeToString(captainSum[:4]),
-		static:     http.FileServer(http.FS(staticFS)),
-		miniapp:    miniapp,
-		membership: newMembershipCache(membershipCacheTTL, now),
-		now:        now,
+		store:          st,
+		texts:          tx,
+		opts:           opts,
+		tmpl:           tmpl,
+		styles:         template.CSS(css),
+		appStyles:      template.CSS(appCSS),
+		appJS:          "/static/miniapp.js?v=" + hex.EncodeToString(appJSSum[:4]),
+		postgenJS:      "/static/postgen.js?v=" + hex.EncodeToString(postgenJSSum[:4]),
+		gameJS:         "/static/game.js?v=" + hex.EncodeToString(gameJSSum[:4]),
+		burroughs:      burroughs,
+		captain:        captain,
+		burroughsAnims: burroughsAnims,
+		captainAnims:   captainAnims,
+		static:         http.FileServer(http.FS(staticFS)),
+		miniapp:        miniapp,
+		membership:     newMembershipCache(membershipCacheTTL, now),
+		now:            now,
 	}, nil
+}
+
+// characterURL возвращает адрес картинки персонажа с хэшем содержимого.
+func characterURL(name string) (string, error) {
+	path := "static/games/knowledge/" + name
+	content, err := assets.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(content)
+	return "/" + path + "?v=" + hex.EncodeToString(sum[:4]), nil
 }
 
 // templateDict собирает map из пар ключ-значение для передачи во вложенный шаблон.

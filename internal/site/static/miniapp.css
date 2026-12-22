@@ -881,7 +881,6 @@ body {
 
 /* Движение. */
 @media (prefers-reduced-motion: no-preference) {
-    .is-talking .is-speaking .game-px { animation: game-bob 280ms steps(1, end) infinite; }
     .game-stamp { animation: game-stamp 200ms steps(4, end) both; }
     .game-paper__text .is-hint { animation: game-hint 700ms steps(1, end) infinite; }
     .is-hit .is-found { animation: game-flash 320ms steps(1, end); }

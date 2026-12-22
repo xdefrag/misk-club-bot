@@ -475,6 +475,12 @@ func TestGamePagesNavigationAndVersionedAssets(t *testing.T) {
 	assert.Contains(t, knowledgeBody, "data-game-levels")
 	assert.GreaterOrEqual(t, len(characterPattern.FindAllString(knowledgeBody, -1)), 2)
 
+	for _, attr := range []string{"data-burroughs-anims", "data-captain-anims"} {
+		match := regexp.MustCompile(attr + `="(/static/games/knowledge/[a-z-]+-anims\.png\?v=[0-9a-f]{8})"`).FindStringSubmatch(knowledgeBody)
+		require.Len(t, match, 2, attr)
+		require.Equal(t, http.StatusOK, request(t, handler, http.MethodGet, match[1]).Code)
+	}
+
 	// Статика с версионированным URL отдаётся.
 	script := request(t, handler, http.MethodGet, scriptMatch)
 	require.Equal(t, http.StatusOK, script.Code)

@@ -337,13 +337,16 @@ type appPage struct {
 	TutorialAlways bool
 	BurroughsURL   string
 	CaptainURL     string
-	ApplyURL       string
-	PosterAlt      string
-	FallbackName   string
-	Next           *meetingView
-	Meetings       []meetingView
-	Meeting        *meetingView
-	SurveyID       int64
+	// Ленты кадров анимаций для сцены игры.
+	BurroughsAnimsURL string
+	CaptainAnimsURL   string
+	ApplyURL          string
+	PosterAlt         string
+	FallbackName      string
+	Next              *meetingView
+	Meetings          []meetingView
+	Meeting           *meetingView
+	SurveyID          int64
 }
 
 // appTextFields связывает ключи шаблонов Mini App с полями представления.
@@ -576,13 +579,15 @@ func (s *Server) appPageBase(ctx context.Context, active string) (appPage, error
 		return appPage{}, err
 	}
 	return appPage{
-		appTexts:     texts,
-		Active:       active,
-		AppCSS:       s.appStyles,
-		AppJS:        s.appJS,
-		BurroughsURL: s.burroughs,
-		CaptainURL:   s.captain,
-		ApplyURL:     s.applyURL(),
+		appTexts:          texts,
+		Active:            active,
+		AppCSS:            s.appStyles,
+		AppJS:             s.appJS,
+		BurroughsURL:      s.burroughs,
+		CaptainURL:        s.captain,
+		BurroughsAnimsURL: s.burroughsAnims,
+		CaptainAnimsURL:   s.captainAnims,
+		ApplyURL:          s.applyURL(),
 	}, nil
 }
 

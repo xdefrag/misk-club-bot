@@ -390,10 +390,140 @@
         }
     });
 
+    /* Анимация персонажей: лента кадров 128×128 рисуется на canvas. */
+
+    // ANIMS:начало — собирает scripts/character-anims.sh, руками не править.
+    var ANIMS = {
+        burroughs: {
+            idle: {from: 0, ms: [700, 260, 700, 260, 520, 60, 110, 60, 480, 260, 380, 620, 260, 320]},
+            talk: {from: 14, ms: [80, 90, 110, 80, 90, 70, 100, 80, 70, 90, 100, 110]},
+            wink: {from: 26, ms: [60, 50, 80, 520, 60, 420, 80]},
+            camera: {from: 33, ms: [70, 240, 90, 800, 70, 170, 70, 620, 80]}
+        },
+        mission: {
+            idle: {from: 0, ms: [700, 260, 420, 120, 260, 260, 480, 70, 130, 70, 420, 260, 760, 260, 320]},
+            talk: {from: 15, ms: [80, 100, 120, 90, 70, 110, 80, 70, 120, 90, 90, 110]},
+            wink: {from: 27, ms: [60, 50, 80, 240, 280, 60, 420, 80]},
+            camera: {from: 35, ms: [70, 240, 90, 800, 70, 170, 70, 620, 80]}
+        }
+    };
+    // ANIMS:конец
+
+    var FRAME = 128;
+
+    // base — покой или речь по кругу; once — реакция, играет один раз поверх base.
+    function createActor(id) {
+        var context = characters[id].querySelector("canvas").getContext("2d");
+        var sheet = null;
+        var base = "idle";
+        var once = "";
+        var frame = 0;
+        var left = 0;
+
+        function clip() {
+            return ANIMS[id][once || base];
+        }
+
+        function show() {
+            var current = clip();
+            // Без движения: покой и речь — неподвижный рисунок, реакция — один самый долгий кадр.
+            if (reducedMotion) {
+                frame = once ? current.ms.indexOf(Math.max.apply(null, current.ms)) : 0;
+            }
+            left += reducedMotion && once ? RESULT_MS : current.ms[frame];
+            if (!sheet) {
+                return;
+            }
+            var cell = reducedMotion && !once ? ANIMS[id].idle.from : current.from + frame;
+            var columns = sheet.width / FRAME;
+            context.clearRect(0, 0, FRAME, FRAME);
+            context.drawImage(sheet, cell % columns * FRAME, Math.floor(cell / columns) * FRAME, FRAME, FRAME, 0, 0, FRAME, FRAME);
+        }
+
+        function restart() {
+            frame = 0;
+            left = 0;
+            show();
+        }
+
+        return {
+            setSheet: function (image) {
+                sheet = image;
+            },
+            reset: function () {
+                base = "idle";
+                once = "";
+                restart();
+            },
+            setBase: function (name) {
+                if (base === name) {
+                    return;
+                }
+                base = name;
+                if (!once) {
+                    restart();
+                }
+            },
+            react: function (name) {
+                once = name;
+                restart();
+            },
+            stopReaction: function () {
+                if (once) {
+                    once = "";
+                    restart();
+                }
+            },
+            tick: function (elapsed) {
+                left -= elapsed;
+                while (left <= 0) {
+                    frame += 1;
+                    if (reducedMotion || frame >= clip().ms.length) {
+                        frame = 0;
+                        once = "";
+                    }
+                    show();
+                }
+            }
+        };
+    }
+
+    var actors = {burroughs: createActor("burroughs"), mission: createActor("mission")};
+
+    // Часы персонажей идут, пока открыт раунд.
+    function animateActors() {
+        var mine = generation;
+        var last = window.performance.now();
+        actors.burroughs.reset();
+        actors.mission.reset();
+        function step() {
+            if (mine !== generation || view !== "play") {
+                return;
+            }
+            // После свёрнутого окна анимация продолжается с того же места.
+            var now = window.performance.now();
+            var elapsed = Math.min(now - last, 250);
+            last = now;
+            actors.burroughs.tick(elapsed);
+            actors.mission.tick(elapsed);
+            window.requestAnimationFrame(step);
+        }
+        window.requestAnimationFrame(step);
+    }
+
+    // Рот движется, пока реплика печатается и звучит голос; остальные в покое.
+    function setTalking(speaker) {
+        Object.keys(actors).forEach(function (id) {
+            actors[id].setBase(id === speaker ? "talk" : "idle");
+        });
+    }
+
     function loadImage(src) {
         return new Promise(function (resolve, reject) {
             var image = new Image();
-            image.onload = resolve;
+            image.onload = function () {
+                resolve(image);
+            };
             image.onerror = reject;
             image.src = src;
         });
@@ -406,6 +536,8 @@
             assetsReady = Promise.all([
                 loadImage(texts.burroughsSrc),
                 loadImage(texts.captainSrc),
+                loadImage(texts.burroughsAnims).then(actors.burroughs.setSheet),
+                loadImage(texts.captainAnims).then(actors.mission.setSheet),
                 document.fonts ? document.fonts.load('900 100px "Sofia Sans Extra Condensed"', "Раз0").catch(function () {}) : null
             ]);
             assetsReady.catch(function () {
@@ -700,6 +832,7 @@
         setTimeBar(0);
         renderHud();
         setView("play");
+        animateActors();
         layoutStage();
         offstage();
         void stage.offsetWidth; // положение за кадром должно попасть в отрисовку
@@ -738,7 +871,9 @@
         run.index = index;
         run.resolved = false;
         play.classList.remove("is-resolved", "is-hit");
-        play.classList.add("is-talking");
+        // Реакция на прошлое нажатие не мешает новой реплике; у слушателя она доиграет.
+        actors[line.speaker].stopReaction();
+        setTalking(line.speaker);
         play.setAttribute("data-speaker", line.speaker === "burroughs" ? "b" : "m");
         paper.className = "game-paper";
         stamp.hidden = true;
@@ -790,10 +925,10 @@
 
     function typeToEnd(from) {
         var typing = (run.nodes.length - from + 1) * run.typeMs;
-        play.classList.add("is-talking");
+        setTalking(run.lines[run.index].speaker);
         typeChars(from, run.nodes.length);
         later(function () {
-            play.classList.remove("is-talking");
+            setTalking("");
         }, typing);
         later(function () {
             run.lineOver = true;
@@ -829,7 +964,7 @@
     // Обучение: слово появилось, время остановлено, слово мигает до нажатия.
     function waitForHintTap() {
         run.waiting = true;
-        play.classList.remove("is-talking");
+        setTalking("");
         play.classList.add("is-waiting");
         markWord(run.tutorial, "is-hint", true);
     }
@@ -942,6 +1077,7 @@
         if (run.index !== index || !textNode.firstChild) {
             return;
         }
+        actors[run.lines[index].speaker].react(result.hit ? "wink" : "camera");
         stamp.hidden = false;
         stamp.className = "game-stamp" + (result.hit ? "" : " is-miss");
         stamp.textContent = result.hit ? "+" + result.points : texts.textMiss;

@@ -14,6 +14,8 @@
 <div class="game" data-game{{if .TutorialAlways}} data-tutorial-always{{end}}
  data-burroughs-src="{{.BurroughsURL}}"
  data-captain-src="{{.CaptainURL}}"
+ data-burroughs-anims="{{.BurroughsAnimsURL}}"
+ data-captain-anims="{{.CaptainAnimsURL}}"
  data-text-level="{{.GameLevelLabel}}"
  data-text-lines="{{.GameLinesCount}}"
  data-text-best="{{.GameBest}}"
@@ -51,8 +53,8 @@
 </header>
 <div class="game-stage" data-game-stage>
 <span class="game-stage__title" data-game-stage-title aria-hidden="true"></span>
-<div class="game-char game-char--b" data-game-char="burroughs"><img class="game-px" src="{{.BurroughsURL}}" alt="{{.GameBurroughsAlt}}" width="128" height="128"></div>
-<div class="game-char game-char--m" data-game-char="mission"><img class="game-px" src="{{.CaptainURL}}" alt="{{.GameCaptainAlt}}" width="128" height="128"></div>
+<div class="game-char game-char--b" data-game-char="burroughs"><canvas class="game-px" role="img" aria-label="{{.GameBurroughsAlt}}" width="128" height="128"></canvas></div>
+<div class="game-char game-char--m" data-game-char="mission"><canvas class="game-px" role="img" aria-label="{{.GameCaptainAlt}}" width="128" height="128"></canvas></div>
 <span class="game-stamp" data-game-stamp hidden></span>
 <span class="game-speaker" data-game-speaker hidden></span>
 </div>
