@@ -320,19 +320,6 @@ body {
     text-transform: uppercase;
 }
 
-.app-member__status {
-    padding: var(--space-3);
-    border-bottom: var(--border);
-    font-size: 1.125rem;
-    letter-spacing: var(--tracking-caps);
-    text-transform: uppercase;
-}
-
-.app-member__status::before {
-    content: "■ ";
-    color: var(--color-accent);
-}
-
 .app-muted {
     color: var(--color-accent-text);
 }
@@ -344,10 +331,6 @@ body {
 
 .app-summary {
     padding: var(--space-2) 0;
-}
-
-.app-link {
-    font-size: 0.9375rem;
 }
 
 /* Анкета. */
@@ -473,672 +456,428 @@ body {
     display: none;
 }
 
-/* Игры: раздел с баннером и игра «Секретные знания». */
-
-.games-home {
-    container-type: inline-size;
-}
-
-/* Баннер: красная плашка, персонажи под lighten желтеют, как логотип. */
-.games-banner {
-    display: block;
-    color: var(--color-ink);
-    text-decoration: none;
-    /* Акцент под lighten с фоном картинок: иначе вокруг персонажей виден квадрат. */
-    background: #ee0f0e;
-    border-bottom: var(--border);
-    overflow: hidden;
-}
-
-/* «СЕКРЕТНЫЕ» ≈ 4.15 кегля: строка занимает всю ширину баннера. */
-.games-banner__title {
-    display: block;
-    padding: var(--space-2) var(--space-2) 0;
-    color: var(--color-ink);
-    font-family: var(--font-display);
-    font-size: 22cqi;
-    font-weight: 900;
-    line-height: 0.82;
-    text-transform: uppercase;
-}
-
-.games-banner__cast {
-    --char-size: 128px;
-    display: flex;
-    justify-content: space-between;
-    margin-top: -4cqi;
-}
-
-.games-banner__char {
-    display: block;
-    width: var(--char-size);
-    height: var(--char-size);
-    max-width: none;
-    image-rendering: pixelated;
-    mix-blend-mode: lighten;
-}
-
-.games-banner__play {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 64px;
-    background: var(--color-bg);
-    font-family: var(--font-display);
-    font-size: var(--font-size-headline);
-    font-weight: 900;
-    line-height: 1;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-}
-
-.games-banner__play::after {
-    content: "→";
-    margin-left: 0.3em;
-    color: var(--color-accent);
-    font-family: var(--font-site);
-    font-weight: 400;
-}
-
-.games-banner:active .games-banner__play {
-    background: var(--color-ink);
-    color: var(--color-accent);
-}
+/* Навигация: два кадра активной пиктограммы */
+.app-nav__f2 { visibility: hidden; }
 
 @media (prefers-reduced-motion: no-preference) {
-    .games-banner__char {
-        animation: game-bob 1200ms steps(1, end) infinite;
+    /* Моргает дважды при открытии раздела и замирает. */
+    .app-nav__link[aria-current="page"] .app-nav__f1 {
+        animation: nav-f1 1600ms steps(1, end) 500ms 2;
     }
+    .app-nav__link[aria-current="page"] .app-nav__f2 {
+        animation: nav-f2 1600ms steps(1, end) 500ms 2;
+    }
+    @keyframes nav-f1 { 0% { visibility: hidden; } 10%, 100% { visibility: visible; } }
+    @keyframes nav-f2 { 0% { visibility: visible; } 10%, 100% { visibility: hidden; } }
+}
 
-    .games-banner__char--right {
-        animation-delay: -600ms;
+/* Встреча: дата первой, афиша под ней */
+/* .meeting__head скрыт от скринридеров (есть visually-hidden строка),
+   поэтому order не меняет порядок чтения. */
+.app-meeting > .meeting__head { order: -1; }
+
+.app-meeting .meta {
+    justify-content: space-between;
+    gap: 6px var(--space-2);
+}
+.app-meeting .meta > :not(:last-child)::after { content: none; }
+/* День недели и время — акцидентным, место — отдельной строкой. */
+.app-meeting .meta > :nth-child(-n + 2) {
+    font-family: var(--font-display);
+    font-size: clamp(2.25rem, 13cqi, 4.5rem);
+    font-weight: 900;
+    line-height: 0.8;
+    letter-spacing: 0.01em;
+}
+.app-meeting .meta > :nth-child(3) { flex: 0 0 100%; }
+
+/* Без афиши — узкая штриховка, а не пустой квадрат. */
+.app-meeting__poster:has(> .app-meeting__poster-empty) {
+    aspect-ratio: auto;
+    height: 72px;
+}
+
+/* Широкое окно Telegram Desktop: афиша слева, текст справа. */
+@media (min-width: 600px) {
+    .meeting__head .dateline { font-size: min(46cqi, 40vh); }
+
+    .app-meeting:has(> .app-meeting__poster img) {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: auto auto auto auto 1fr;
+    }
+    .app-meeting:has(> .app-meeting__poster img) > * { grid-column: 2; }
+    .app-meeting:has(> .app-meeting__poster img) > .meeting__head,
+    .app-meeting > .app-back { grid-column: 1 / -1; }
+    .app-meeting:has(> .app-meeting__poster img) > .app-meeting__poster {
+        grid-column: 1;
+        grid-row: 2 / span 4;
+        align-self: start;
+        border-right: var(--border);
+        margin-right: -1px;
     }
 }
 
-.game {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    min-height: calc(var(--tg-viewport-stable-height, 100dvh) - var(--app-nav-height) - var(--safe-bottom));
-}
+/* «Моё» */
 
-.game-state {
+/* Пропуск: статус строкой, имя из автомата во всю ширину. */
+.me-id {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
     padding: var(--space-3);
     border-bottom: var(--border);
-    overflow-wrap: break-word;
+    container-type: inline-size;
 }
-
-.game-state > .app-muted {
-    color: var(--color-accent-text);
-}
-
-.game-screen {
-    display: flex;
-    flex-direction: column;
-    flex: 1 0 auto;
-    min-width: 0;
-}
-
-.game-cta {
-    flex: none;
-    width: 100%;
-    border: 0;
-    border-top: var(--border);
-    cursor: pointer;
-}
-
-.game-muted {
-    padding: var(--space-3);
-    color: var(--color-accent-text);
-}
-
-.game-label {
-    color: var(--color-accent-text);
-    font-size: var(--font-size-micro);
+.me-id__status {
+    font-size: var(--font-size-meta);
+    line-height: 1.3;
     letter-spacing: var(--tracking-meta);
     text-transform: uppercase;
 }
-
-/* Список уровней: «01 Разлом» и лучший результат игрока. */
-
-.game-levels__list {
-    list-style: none;
+.me-id__status::before { content: "■ "; color: var(--color-accent); }
+/* Четыре равные ячейки: «ШШШШ» и «1111» занимают одну ширину. */
+.me-id__name {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin: 0 calc(-1 * var(--space-3)) calc(-1 * var(--space-3));
+    border-top: var(--border);
+    text-decoration: none;
+    color: var(--color-accent);
+    font-family: var(--font-display);
+    font-size: min(37cqi, 15rem);
+    font-weight: 900;
+    line-height: 0.8;
+    text-align: center;
+    text-transform: uppercase;
 }
-
-.game-levels__item {
-    border-bottom: var(--border);
+.me-id__name > span { padding: 0.1em 0 0.09em; min-height: 0.99em; overflow: hidden; }
+.me-id__name > span + span { border-left: var(--border); }
+.me-id__name > span:empty { background: var(--hatch); }
+/* Имени нет — главным становится статус. */
+.me-id--noname .me-id__status {
+    font-family: var(--font-display);
+    font-size: clamp(2.5rem, 15.5cqi, 6rem);
+    font-weight: 900;
+    line-height: 0.85;
+    letter-spacing: 0.01em;
 }
+.me-id--noname .me-id__status::before { content: none; }
 
-.game-level {
+.app-me .section-head { padding-inline: var(--space-3); }
+.me-block { border-bottom: var(--border); }
+
+/* Встреча: дата красным, рядом время и ответ. */
+.me-rsvp {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    align-items: baseline;
-    gap: var(--space-2);
-    width: 100%;
-    padding: var(--space-2);
-    color: var(--color-ink);
-    font: inherit;
-    text-align: left;
-    background: transparent;
-    border: 0;
-    cursor: pointer;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3);
+}
+.me-rsvp__date {
+    color: var(--color-accent);
+    font-family: var(--font-display);
+    font-size: clamp(4rem, 18vw, 5rem);
+    font-weight: 900;
+    line-height: 0.75;
+    font-variant-numeric: tabular-nums;
+}
+.me-rsvp__info { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.me-rsvp__when {
+    font-size: var(--font-size-meta);
+    line-height: 1.3;
+    letter-spacing: var(--tracking-meta);
+    text-transform: uppercase;
+}
+.me-rsvp__state {
+    font-family: var(--font-display);
+    font-size: 2rem;
+    font-weight: 900;
+    line-height: 0.85;
+    text-transform: uppercase;
+    overflow-wrap: anywhere;
+}
+/* Состояние различается знаком, а не только цветом. */
+.me-rsvp__state::before {
+    content: "";
+    display: inline-block;
+    width: 0.5em;
+    height: 0.5em;
+    margin-right: 0.25em;
+    border: 2px solid var(--color-accent);
+}
+.me-rsvp__state[data-value="yes"]::before { background: var(--color-accent); }
+.me-rsvp__state:is([data-value="no"], [data-value="withdrawn"], [data-value="removed_by_admin"])::before {
+    background: linear-gradient(to top right, transparent 42%, var(--color-accent) 42% 58%, transparent 58%);
 }
 
-.game-level:active,
-.game-level:focus-visible {
+/* Таблица игр: игра — tbody, уровень — строка. */
+.me-games { width: 100%; border-collapse: collapse; }
+.me-games th, .me-games td { padding: 0; font-weight: 400; text-align: left; vertical-align: baseline; }
+.me-games :is(th, td):not(:first-child) { padding-left: var(--space-2); text-align: right; white-space: nowrap; }
+.me-games :is(th, td):first-child { width: 100%; padding-left: var(--space-3); }
+.me-games :is(th, td):last-child { padding-right: var(--space-3); }
+.me-games thead th {
+    padding-block: var(--space-1);
+    color: var(--color-accent-text);
+    font-size: var(--font-size-micro);
+    line-height: 1.4;
+    letter-spacing: var(--tracking-meta);
+    text-transform: uppercase;
+}
+/* Название игры стоит в шапке её таблицы. */
+.me-games thead th:first-child { color: var(--color-ink); white-space: nowrap; letter-spacing: 0.04em; }
+.me-games tbody tr { border-top: var(--border); }
+.me-games__level {
+    display: flex;
+    align-items: center;
+    gap: 0.25em;
+    min-height: 60px;
+    color: var(--color-ink);
+    font-family: var(--font-display);
+    font-size: clamp(2.25rem, 10vw, 2.75rem);
+    font-weight: 900;
+    line-height: 0.85;
+    text-decoration: none;
+    text-transform: uppercase;
+}
+.me-games__num {
+    font-family: var(--font-display);
+    font-size: clamp(2.25rem, 10vw, 2.75rem);
+    font-weight: 900;
+    line-height: 0.85;
+    font-variant-numeric: tabular-nums;
+}
+.me-games td:nth-child(2) .me-games__num { color: var(--color-accent); }
+.me-games__of { font-size: var(--font-size-micro); font-variant-numeric: tabular-nums; }
+/* Не сыграно: одна красная ячейка-действие вместо прочерков. */
+.me-games td.me-games__play { padding: 0; }
+.me-games__play a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 60px;
+    padding: 0 var(--space-3);
     background: var(--color-accent);
     color: var(--color-ink);
-}
-
-.game-level__number {
-    color: var(--color-accent-text);
     font-family: var(--font-display);
     font-size: 2rem;
     font-weight: 900;
     line-height: 1;
-    font-variant-numeric: tabular-nums;
-}
-
-.game-level:hover .game-level__number,
-.game-level:active .game-level__number,
-.game-level:focus-visible .game-level__number {
-    color: var(--color-ink);
-}
-
-.game-level__title {
-    font-family: var(--font-display);
-    font-size: clamp(4rem, 22vw, 9rem);
-    font-weight: 900;
-    line-height: 0.95;
-    letter-spacing: 0.02em;
+    text-decoration: none;
     text-transform: uppercase;
-    overflow-wrap: normal;
-    word-break: normal;
-    hyphens: none;
 }
+.me-games__level:active, .me-games__play a:active { background: var(--color-ink); color: var(--color-accent); }
 
-.game-level__best {
-    display: flex;
-    grid-column: 1 / -1;
-    align-items: baseline;
-    justify-content: space-between;
-    font-size: var(--font-size-micro);
-    letter-spacing: var(--tracking-meta);
-    text-transform: uppercase;
-    text-align: right;
-}
+/* Анкета. */
+.me-survey__text { padding: var(--space-3); }
+.me-survey .topics__list { gap: var(--space-1); padding: var(--space-3); }
+.me-survey__rating { padding: 0 var(--space-3) var(--space-3); letter-spacing: var(--tracking-caps); }
+/* Последний блок не упирается линией в пустоту. */
+.app-me .app-member > :last-child { border-bottom: var(--border); }
 
-.game-level__best-label {
-    color: var(--color-accent-text);
-}
+/* Игры: баннер раздела и «Секретные знания». --s — CSS-пикселей на пиксель рисунка, считает JS. */
 
-.game-level:is(:active, :focus-visible) .game-level__best-label {
-    color: var(--color-ink);
-}
+.game-px { display: block; max-width: none; image-rendering: pixelated; }
 
-.game-level__best-value {
-    font-size: 1.125rem;
-    font-variant-numeric: tabular-nums;
-}
-
-.game-overlay {
+/* Экран: ровно высота окна. */
+.game-screen {
+    --screen-h: calc(var(--tg-viewport-stable-height, 100dvh) - var(--safe-top) - 1px);
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
-    padding: var(--space-3);
-    border-top: var(--border);
-    border-bottom: var(--border);
-    background: var(--color-bg);
-}
-
-.game-overlay > p {
-    overflow-wrap: break-word;
-}
-
-/* Игра: счёт, номер реплики и звук сверху, персонажи и реплика ниже. */
-
-.game-play {
-    position: relative;
-}
-
-.game-hud {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto;
-    align-items: center;
-    gap: var(--space-1);
-    padding: var(--space-1) var(--space-2);
-    border-bottom: var(--border);
-    font-size: var(--font-size-micro);
-    letter-spacing: var(--tracking-meta);
-    text-transform: uppercase;
-}
-
-.game-hud__score,
-.game-hud__line {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
     min-width: 0;
-}
-
-.game-hud__label {
-    color: var(--color-accent-text);
-    white-space: nowrap;
-}
-
-.game-hud b {
-    font-weight: 400;
-    font-size: 1rem;
-    letter-spacing: 0;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-}
-
-.game-sound {
-    min-height: 36px;
-    padding: 6px 8px;
-    color: var(--color-ink);
-    font: inherit;
-    font-size: 0.6875rem;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    background: transparent;
-    border: var(--border);
-    cursor: pointer;
-}
-
-.game-sound[aria-pressed="false"] {
-    color: var(--color-accent-text);
-}
-
-/* Сцена занимает всё свободное место, персонажи стоят на нижней линии. */
-.game-stage {
-    --char-size: 128px;
-    --char-slide: 128px;
-    position: relative;
-    flex: 1 0 auto;
-    min-height: calc(var(--char-size) + 16px);
-    overflow: hidden;
-    background: var(--hatch);
-    border-bottom: var(--border);
+    min-height: calc(var(--screen-h) - var(--app-nav-height) - var(--safe-bottom));
     container-type: inline-size;
 }
+/* В раунде и на вводе имени навигации нет: +56px сцене, нет случайных уходов. */
+.is-immersive .app-nav { display: none; }
+.is-immersive .app-main { padding-bottom: 0; }
+.is-immersive .game-screen { height: var(--screen-h); min-height: 0; padding-bottom: var(--safe-bottom); overflow: hidden; }
 
-/* Название уровня за спинами: под lighten персонажи поверх него желтеют. */
-.game-stage__title {
-    padding: var(--space-2) var(--space-2) 0;
-    color: var(--color-accent);
-    font-family: var(--font-display);
-    font-size: 34cqi;
-    font-weight: 900;
-    line-height: 0.8;
-    text-transform: uppercase;
-    white-space: nowrap;
+.game-cta {
+    display: flex; align-items: center; justify-content: space-between;
+    flex: none; width: 100%; min-height: 56px; padding: 0 var(--space-2);
+    background: var(--color-accent); color: var(--color-ink); border: 0; border-radius: 0;
+    font-family: var(--font-display); font-size: 2.25rem; font-weight: 900; line-height: 1;
+    letter-spacing: 0.02em; text-transform: uppercase; text-decoration: none; cursor: pointer;
 }
+.game-cta::after { content: "→"; font-family: var(--font-site); font-weight: 400; font-size: 1.75rem; }
+.game-cta:active { background: var(--color-ink); color: var(--color-accent); }
+.game-label { color: var(--color-accent-text); font-size: var(--font-size-micro); letter-spacing: var(--tracking-meta); line-height: 1.4; text-transform: uppercase; }
 
-.game-char-slot {
-    position: absolute;
-    bottom: 0;
-    width: var(--char-size);
-    height: var(--char-size);
-    mix-blend-mode: lighten;
-    transition: transform 560ms steps(12, end);
-}
+/* Баннер. */
+.games-banner { position: relative; display: block; color: var(--color-ink); text-decoration: none; background: #ee0f0e; border-bottom: var(--border); }
+.games-banner__title { display: block; padding: 12px 12px 0; font-family: var(--font-display); font-size: 23cqi; font-weight: 900; line-height: 0.8; text-transform: uppercase; }
+/* Пара — отдельная группа: внутри перекрывают друг друга, вся группа ложится под lighten. */
+.games-banner__cast { position: relative; display: block; height: calc(var(--s) * 92px); margin-top: calc(var(--s) * -14px); overflow: hidden; isolation: isolate; mix-blend-mode: lighten; }
+.games-banner__cast .game-px { position: absolute; width: calc(var(--s) * 128px); height: calc(var(--s) * 128px); top: 0; }
+.games-banner__cast .is-b { left: calc(var(--s) * -14px); top: calc(var(--s) * -10px); z-index: 1; }
+.games-banner__cast .is-m { right: calc(var(--s) * -8px); }
+.games-empty { flex: 1 1 auto; background: var(--hatch); }
 
-.game-char-slot--left {
-    left: 0;
-    transform: translateX(calc(-1 * var(--char-slide)));
-}
+/* Уровни. */
+.game-level { display: block; width: 100%; padding: 0; color: var(--color-ink); font: inherit; text-align: left; background: none; border: 0; border-bottom: var(--border); cursor: pointer; }
+.game-level__head, .game-level__best { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; }
+.game-level__best b { font-family: var(--font-display); font-size: 2rem; font-weight: 900; line-height: 1; }
+.game-level__title { display: block; padding: 0 10px 8px; color: var(--color-accent); font-family: var(--font-display); font-size: 33.5cqi; font-weight: 900; line-height: 0.8; text-transform: uppercase; white-space: nowrap; }
+/* Полоса глаз: два окна 32 арт-пикселя высотой. */
+.game-eyes { display: grid; grid-template-columns: 1fr 1fr; border-top: var(--border); border-bottom: var(--border); }
+.game-eyes span { position: relative; display: block; height: calc(var(--s) * 32px); overflow: hidden; }
+.game-eyes span + span { border-left: var(--border); }
+.game-eyes .game-px { position: absolute; width: calc(var(--s) * 128px); height: calc(var(--s) * 128px); }
+.game-eyes .is-b { left: calc(50% - var(--s) * 62px); top: calc(var(--s) * -52px); }
+.game-eyes .is-m { left: calc(50% - var(--s) * 60px); top: calc(var(--s) * -38px); }
+.game-rules { flex: 1 1 auto; margin: 0; padding: 10px 12px; display: flex; flex-direction: column; justify-content: center; gap: 6px; list-style: none; font-size: 1rem; line-height: 1.3; }
+.game-rules li { display: grid; grid-template-columns: 1.6rem 1fr; gap: 8px; align-items: baseline; }
+.game-rules b { color: var(--color-accent-text); font-family: var(--font-display); font-size: 1.75rem; font-weight: 900; line-height: 0.9; }
 
-.game-char-slot--right {
-    right: 0;
-    transform: translateX(var(--char-slide));
-    transition-delay: 80ms;
-}
+/* Раунд. */
+.game-hud { flex: none; display: grid; grid-template-columns: 5.6rem 1fr 48px; height: 48px; border-bottom: var(--border); }
+.game-hud__score { padding: 0 12px; font-family: var(--font-display); font-size: 2.75rem; font-weight: 900; line-height: 50px; font-variant-numeric: tabular-nums; }
+.game-hud__score.is-up { background: var(--color-ink); color: var(--color-accent); }
+.game-hud__line { display: flex; flex-direction: column; justify-content: center; gap: 5px; min-width: 0; padding: 0 12px; border-left: var(--border); border-right: var(--border); }
+.game-hud__line > span:first-child { display: flex; justify-content: space-between; color: var(--color-ink); }
+.game-pips { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; height: 10px; }
+.game-pips i { border: 1px solid rgb(238 8 14 / 0.6); }
+.game-pips .is-hit { background: var(--color-accent); border-color: var(--color-accent); }
+.game-pips .is-miss { background: var(--hatch-dense); }
+.game-pips .is-now { background: var(--color-ink); border-color: var(--color-ink); }
+.game-sound { display: grid; place-items: center; width: 100%; padding: 0; color: var(--color-ink); background: none; border: 0; border-radius: 0; cursor: pointer; }
+.game-sound svg { width: 28px; height: 28px; }
+.game-sound[aria-pressed="false"] { color: var(--color-accent-text); }
+.game-sound[aria-pressed="false"] .is-wave, .game-sound[aria-pressed="true"] .is-mute { display: none; }
 
-.game-char-slot.is-entered {
-    transform: translateX(0);
-}
+.game-stage { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; background: var(--color-bg); }
+/* Название уровня растянуто на всю сцену — декорация за спинами. */
+.game-stage__title { position: absolute; left: 0; top: 0; color: var(--color-accent); font-family: var(--font-display); font-size: 100px; font-weight: 900; line-height: 1; text-transform: uppercase; white-space: nowrap; transform-origin: 0 0; }
+.game-char { position: absolute; bottom: calc(var(--sink) * var(--s) * -1px); width: calc(var(--s) * 128px); height: calc(var(--s) * 128px); z-index: 1; transform: translateX(calc(var(--x) * var(--s) * 1px)); transition: transform 330ms steps(11, end); }
+.game-char--b { left: 0; --x: -110; }
+.game-char--m { right: 0; --x: 122; }
+.game-char .game-px { width: 100%; height: 100%; filter: brightness(0.42); }
+.game-char.is-speaking { z-index: 2; }
+.game-char.is-speaking .game-px { filter: none; }
+.is-entering .game-char, .is-leaving .game-char { transition: transform 560ms steps(14, end); }
 
-.game-char-slot img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    max-width: none;
-    image-rendering: pixelated;
-    opacity: 0.35;
-    transition: opacity 160ms steps(3, end);
-}
+/* Штамп очков: угол слушателя, говорящего не закрывает. */
+.game-stamp { position: absolute; top: 10px; z-index: 3; padding: 4px 10px 0; background: var(--color-ink); color: var(--color-accent); font-family: var(--font-display); font-size: min(26cqi, 9rem); font-weight: 900; line-height: 0.86; font-variant-numeric: tabular-nums; }
+.game-stamp.is-miss { background: var(--color-bg); color: var(--color-ink); border: var(--border); font-size: min(17cqi, 6rem); line-height: 1; padding: 2px 10px; text-transform: uppercase; }
+[data-speaker="b"] .game-stamp { right: 0; }
+[data-speaker="m"] .game-stamp { left: 0; }
 
-.game-char-slot.is-speaking img {
-    opacity: 1;
-}
+/* Имя — ярлык на нижней кромке сцены, на стороне говорящего. */
+.game-speaker { position: absolute; bottom: 0; z-index: 3; padding: 5px 12px 3px; background: var(--color-accent); color: var(--color-ink); font-family: var(--font-display); font-size: 1.75rem; font-weight: 900; line-height: 1; letter-spacing: 0.04em; text-transform: uppercase; }
+[data-speaker="b"] .game-speaker { left: 0; }
+[data-speaker="m"] .game-speaker { right: 0; }
 
-.is-talking .is-speaking img {
-    animation: game-bob 280ms steps(1, end) infinite;
-}
+/* Время реплики: 20 делений, гаснут справа налево. */
+.game-time { flex: none; height: 18px; padding: 4px 0; background: var(--color-bg); border-top: 1px solid var(--color-accent); }
+.game-time i { display: block; height: 100%; background: repeating-linear-gradient(90deg, var(--color-accent) 0 calc(5% - 3px), transparent calc(5% - 3px) 5%); }
+.game-time i.is-running { animation: game-time linear both; animation-timing-function: steps(20, end); }
+.is-resolved .game-time i { animation-play-state: paused; }
+@keyframes game-time { from { clip-path: inset(0); } to { clip-path: inset(0 100% 0 0); } }
 
-/* Два кадра: на месте и на пиксель рисунка выше. */
-@keyframes game-bob {
-    50% {
-        transform: translateY(calc(var(--char-size) / -64));
-    }
-}
+/* Реплика — белая бумага: контраст 19:1, вырезка из газеты. */
+.game-paper { --fs: clamp(1.5rem, 6.9cqi, 2.375rem); flex: none; height: calc(4 * 1.36 * var(--fs) + 24px); padding: 12px; background: var(--color-ink); color: var(--color-bg); cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+.game-paper__text { font-size: var(--fs); line-height: 1.36; text-wrap: wrap; }
+.game-paper__text .w { white-space: nowrap; }
+.game-paper__text .c.is-hidden { visibility: hidden; }
+.game-paper__text .is-found { background: var(--color-accent); color: var(--color-ink); box-shadow: 0 -0.08em 0 var(--color-accent), 0 0.08em 0 var(--color-accent); }
+.game-paper.is-miss { background: var(--color-bg) var(--hatch-dense); }
+.game-paper.is-miss .game-paper__text { color: var(--color-ink); }
+.game-paper.is-miss .c { background: var(--color-bg); }
 
-@media (prefers-reduced-motion: reduce) {
-    .game-char-slot {
-        transform: none;
-        transition: none;
-    }
+@container (min-width: 600px) { .game-paper { --fs: 3rem; height: calc(3 * 1.36 * var(--fs) + 24px); } }
 
-    .is-talking .is-speaking img {
-        animation: none;
-    }
-}
+/* Результат. */
+.game-result__top h2, .game-name__top h2 { margin: 0; font: inherit; font-size: var(--font-size-micro); letter-spacing: var(--tracking-meta); }
+.game-result__top { display: flex; justify-content: space-between; padding: 10px 12px 0; }
+/* Цифры растянуты по высоте на всё свободное место, как название на сцене. */
+.game-result__score { position: relative; flex: 1 1 0; min-height: 150px; margin: 6px 12px 12px; overflow: hidden; color: var(--color-accent); font-family: var(--font-display); font-weight: 900; font-size: 100px; line-height: 1; font-variant-numeric: tabular-nums; }
+.game-result__score span { position: absolute; left: 0; top: 0; white-space: nowrap; transform-origin: 0 0; }
+.game-record { padding: 1px 6px; background: var(--color-ink); color: var(--color-accent); }
+.game-words { display: grid; grid-template-columns: 1fr 1fr; margin: 0; padding: 0; list-style: none; border-top: var(--border); }
+.game-word { display: flex; align-items: center; justify-content: space-between; min-height: 42px; padding: 0 12px; border-bottom: var(--border); font-size: 1rem; letter-spacing: var(--tracking-caps); text-transform: uppercase; }
+.game-word:nth-child(odd) { border-right: var(--border); }
+.game-word b { font-family: var(--font-display); font-size: 1.75rem; font-weight: 900; line-height: 1; letter-spacing: 0; }
+.game-word--missed { background: var(--hatch); }
 
-.game-line {
-    position: relative;
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-    min-height: 212px;
-    padding: var(--space-2);
-}
+/* Имя. */
+.game-name__top { flex: none; display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; min-height: 36px; border-bottom: var(--border); }
+.game-name__top b { font-family: var(--font-display); font-size: 1.5rem; font-weight: 900; line-height: 1; }
+.game-slots { flex: 1 1 0; min-height: 96px; display: grid; grid-template-columns: repeat(4, 1fr); }
+.game-slot { position: relative; display: grid; place-items: center; min-width: 0; padding: 0; background: none; border: 0; border-radius: 0; color: var(--color-ink); font-family: var(--font-display); font-weight: 900; font-size: min(33cqi, 24vh, 15rem); line-height: 0.8; cursor: pointer; }
+.game-slot + .game-slot { border-left: var(--border); }
+.game-slot::after { content: ""; position: absolute; right: 12px; bottom: 8px; left: 12px; height: 6px; background: rgb(238 8 14 / 0.45); }
+.game-slot.is-cursor { background: var(--color-accent); }
+.game-slot.is-cursor::after { background: var(--color-ink); }
+.game-tabs, .game-keys { flex: none; display: grid; }
+.game-tabs { grid-template-columns: repeat(4, 1fr); border-top: var(--border); }
+.game-keys { grid-template-columns: repeat(7, 1fr); grid-auto-rows: clamp(44px, 7.2vh, 64px); height: calc(5 * clamp(44px, 7.2vh, 64px)); }
+.game-tabs button, .game-keys button { min-width: 0; min-height: 44px; padding: 0; color: var(--color-ink); background: var(--color-bg); border: 0; border-radius: 0; cursor: pointer; touch-action: manipulation; }
+.game-tabs button { font: inherit; font-size: 0.875rem; letter-spacing: var(--tracking-meta); border-right: var(--border); border-bottom: var(--border); }
+.game-tabs button:last-child { border-right: 0; }
+.game-tabs [aria-pressed="true"] { background: var(--color-ink); color: var(--color-bg); }
+.game-keys button { font-family: var(--font-display); font-size: 2rem; font-weight: 900; line-height: 1; border-right: 1px solid rgb(238 8 14 / 0.4); border-bottom: 1px solid rgb(238 8 14 / 0.4); }
+.game-keys button:nth-child(7n) { border-right: 0; }
+.game-keys button:active, .game-tabs button:active { background: var(--color-accent); color: var(--color-ink); }
+.game-keys--num { grid-template-columns: repeat(5, 1fr); grid-auto-rows: 1fr; }
+.game-keys--num button:nth-child(7n) { border-right: 1px solid rgb(238 8 14 / 0.4); }
+.game-keys--num button { font-size: 3.5rem; }
+.game-cta.is-ready { background: var(--color-ink); color: var(--color-accent); }
 
-/* Имя стоит на стороне говорящего. */
-.game-line[data-speaker="mission"] .game-line__speaker {
-    text-align: right;
-}
+/* Таблица. */
+.game-table { flex: 1 1 auto; display: grid; grid-template-rows: minmax(84px, 2.4fr) repeat(9, minmax(34px, 1fr)); margin: 0; padding: 0; list-style: none; font-family: var(--font-display); font-weight: 900; text-transform: uppercase; }
+.game-table li { display: grid; grid-template-columns: 2.6rem minmax(0, 1fr) auto; align-items: center; padding: 0 12px; border-bottom: var(--border); font-size: 1.875rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.game-table li > :first-child { color: var(--color-accent-text); }
+.game-table li > :nth-child(2) { letter-spacing: 0.06em; }
+.game-table li:first-child { grid-template-columns: 2.6rem minmax(0, 1fr) auto; font-size: min(18.5cqi, 8.5rem); line-height: 0.8; }
+.game-table li:first-child > :first-child { font-size: 1.875rem; align-self: start; padding-top: 12px; }
+.game-table li:first-child > :last-child { color: var(--color-accent); }
+.game-table .is-me { background: var(--color-accent); }
+.game-table li.is-me > :nth-child(n) { color: var(--color-ink); }
+.game-table .is-empty { background: var(--hatch); }
 
-.game-line__word {
-    white-space: nowrap;
-}
-
-/* Остаток времени на реплику. */
-.game-line__time {
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    height: 6px;
-    background: var(--color-accent);
-    transform: scaleX(0);
-    transform-origin: left;
-}
-
-.game-line__time.is-running {
-    animation: game-time linear both;
-}
-
-@keyframes game-time {
-    from {
-        transform: scaleX(1);
-    }
-    to {
-        transform: scaleX(0);
-    }
-}
-
+/* Движение. */
 @media (prefers-reduced-motion: no-preference) {
-    .game-line.is-miss {
-        animation: game-shake 240ms steps(1, end);
-    }
-
-    .game-line.is-hit .is-found {
-        animation: game-flash 320ms steps(1, end);
-    }
-
-    @keyframes game-shake {
-        0%, 50% {
-            transform: translateX(-4px);
-        }
-        25%, 75% {
-            transform: translateX(4px);
-        }
-    }
-
-    @keyframes game-flash {
-        0%, 50% {
-            background: var(--color-ink);
-            color: var(--color-accent);
-        }
-        25%, 75% {
-            background: var(--color-accent);
-            color: var(--color-ink);
-        }
-    }
+    .is-talking .is-speaking .game-px { animation: game-bob 280ms steps(1, end) infinite; }
+    .game-stamp { animation: game-stamp 200ms steps(4, end) both; }
+    .is-hit .is-found { animation: game-flash 320ms steps(1, end); }
+    .game-paper.is-miss { animation: game-shake 240ms steps(1, end); }
+    .game-slot.is-cursor { animation: game-blink 800ms steps(1, end) infinite; }
+    .games-banner__cast .game-px { animation: game-bob 1200ms steps(1, end) infinite; }
+    .games-banner__cast .is-m { animation-delay: -600ms; }
 }
-
-.game-line__speaker {
-    color: var(--color-accent-text);
-    font-size: var(--font-size-micro);
-    letter-spacing: var(--tracking-meta);
-    text-transform: uppercase;
+@media (prefers-reduced-motion: reduce) {
+    .game-char { transition: none !important; }
 }
+@keyframes game-bob { 50% { transform: translateY(calc(var(--s) * -2px)); } }
+@keyframes game-stamp { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
+@keyframes game-flash { 0%, 50% { background: var(--color-bg); } 25%, 75% { background: var(--color-accent); } }
+@keyframes game-shake { 0%, 50% { transform: translateX(-4px); } 25%, 75% { transform: translateX(4px); } }
+@keyframes game-blink { 50% { background: var(--color-bg); } }
 
-.game-line__text {
-    color: var(--color-ink);
-    min-height: 0;
-    font-size: clamp(1.375rem, 6vw, 2rem);
-    line-height: 1.5;
-    touch-action: manipulation;
-    user-select: none;
-    -webkit-user-select: none;
-}
+/* Состояния и ошибки. */
+.game-state { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border-bottom: var(--border); }
+.game-overlay { border-top: var(--border); border-bottom: var(--border); background: var(--color-bg); }
+.game-overlay > p { padding: var(--space-2); }
+.game-overlay .game-cta + .game-cta { border-top: 1px solid var(--color-bg); }
+.game-play { position: relative; }
+.game-play .game-overlay { position: absolute; right: 0; bottom: 0; left: 0; z-index: 5; }
 
-.game-line.is-miss .game-line__text {
-    color: var(--color-accent-text);
-    opacity: 0.35;
-}
-
-.game-char-btn {
-    appearance: none;
-    display: inline;
-    min-width: 0.55ch;
-    padding: 0;
-    margin: 0;
-    color: inherit;
-    font: inherit;
-    line-height: inherit;
-    white-space: pre-wrap;
-    pointer-events: none;
-    background: transparent;
-    border: 0;
-    border-radius: 0;
-    cursor: pointer;
-}
-
-.game-char-btn.is-hidden {
-    visibility: hidden;
-}
-
-.game-char-btn.is-found {
-    background: var(--color-accent);
-    color: var(--color-ink);
-}
-
-.game-line.is-miss .game-char-btn,
-.game-line.is-resolved .game-char-btn {
-    cursor: default;
-}
-
-/* Результат: гигантский счёт, найденные слова и пропуски под штриховкой. */
-
-.game-result {
-    container-type: inline-size;
-    gap: var(--space-2);
-    padding-bottom: var(--space-3);
-}
-
-.game-result__label {
-    padding: var(--space-2) var(--space-2) 0;
-    color: var(--color-accent-text);
-    font-size: var(--font-size-micro);
-    letter-spacing: var(--tracking-meta);
-    text-transform: uppercase;
-}
-
-.game-result__score {
-    padding: 0 var(--space-2);
-    color: var(--color-accent);
-    font-family: var(--font-display);
-    font-size: min(66cqi, 20rem);
-    font-weight: 900;
-    line-height: 0.8;
-    font-variant-numeric: tabular-nums;
-}
-
-.game-result__found {
-    padding: 0 var(--space-2);
-    font-size: var(--font-size-meta);
-    letter-spacing: var(--tracking-meta);
-    text-transform: uppercase;
-}
-
-.game-result__found b {
-    font-weight: 400;
-    font-variant-numeric: tabular-nums;
-}
-
-.game-result__heading {
-    padding: var(--space-2) var(--space-2) 0;
-    color: var(--color-accent-text);
-    font-size: var(--font-size-micro);
-    letter-spacing: var(--tracking-meta);
-    text-transform: uppercase;
-}
-
-.game-words {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-1);
-    margin: 0 var(--space-2);
-    padding: 0;
-    list-style: none;
-}
-
-.game-word {
-    display: flex;
-    align-items: center;
-    min-height: 38px;
-    padding: var(--space-1);
-    color: var(--color-ink);
-    font-size: 1rem;
-    letter-spacing: var(--tracking-caps);
-    text-transform: uppercase;
-    border: var(--border);
-    overflow-wrap: anywhere;
-}
-
-.game-word--missed {
-    background: var(--hatch);
-}
-
-.game-result .game-cta {
-    margin-top: auto;
-}
-
-/* Турнирная таблица. */
-
-.game-table-screen {
-    padding-bottom: var(--space-2);
-}
-
-.game-table__heading {
-    padding: var(--space-2);
-    color: var(--color-ink);
-    font-family: var(--font-display);
-    font-size: clamp(4rem, 24vw, 9rem);
-    font-weight: 900;
-    line-height: 0.9;
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
-}
-
-.game-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: var(--font-size-meta);
-}
-
-.game-table thead th {
-    padding: var(--space-1) var(--space-2);
-    color: var(--color-accent-text);
-    font-size: var(--font-size-micro);
-    font-weight: 400;
-    letter-spacing: var(--tracking-meta);
-    text-align: left;
-    text-transform: uppercase;
-    border-top: var(--border);
-    border-bottom: var(--border);
-}
-
-.game-table thead th:last-child {
-    text-align: right;
-}
-
-.game-table tbody td {
-    padding: var(--space-1) var(--space-2);
-    border-bottom: var(--border);
-    overflow-wrap: anywhere;
-}
-
-.game-table tbody td:first-child {
-    width: 4ch;
-    color: var(--color-accent-text);
-    font-variant-numeric: tabular-nums;
-}
-
-.game-table tbody td:last-child {
-    width: 8ch;
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-}
-
-.game-table tbody tr.is-me td {
-    background: var(--color-accent);
-    color: var(--color-ink);
-}
-
-.game-table tbody tr.is-me td:first-child {
-    color: var(--color-ink);
-}
-
-.game-table__empty {
-    padding: var(--space-3) var(--space-2);
-    color: var(--color-accent-text);
-}
-
-.game-table__error {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    padding: var(--space-3) var(--space-2);
-    border-top: var(--border);
-    border-bottom: var(--border);
-}
-
-.game-table__me {
-    margin-top: var(--space-2);
-    border-top: var(--border);
-}
-
-.game-table__me .game-label {
-    padding: var(--space-1) var(--space-2);
-}
-
-.game-table-screen .game-cta {
-    margin-top: auto;
-}
+/* Выход из раунда нужен только там, где нет системной кнопки «Назад». */
+.game-exit { display: none; }
+html:not(.has-tg-back) .game-hud { grid-template-columns: 5.6rem 1fr 48px 48px; }
+html:not(.has-tg-back) .game-exit { display: grid; border-left: var(--border); }
+/* Своя строка — кнопка смены имени: сетка строки переходит на неё. */
+.game-table li.is-me { display: block; padding: 0; }
+.game-table button { display: grid; grid-template-columns: 2.6rem minmax(0, 1fr) auto; align-items: center; width: 100%; height: 100%; padding: 0 12px; background: none; border: 0; border-radius: 0; color: var(--color-ink); font: inherit; letter-spacing: inherit; text-align: left; text-transform: inherit; cursor: pointer; }
+.game-table button > :nth-child(2) { letter-spacing: 0.06em; }
+.game-table li:first-child button > :first-child { padding-top: 12px; align-self: start; font-size: 1.875rem; }
+.game-name__error { padding: var(--space-1) var(--space-2); background: var(--color-ink); color: var(--color-bg); }
+.game-cta:disabled { opacity: 0.4; }
 
 /* На тач-экранах :hover залипает на кнопке, вставшей под палец. */
 @media (hover: none) {
-    .game-cta:hover:not(:active) {
-        background: var(--color-accent);
-        color: var(--color-ink);
-    }
+    .bar.app-cta:hover:not(:active) { background: var(--color-accent); color: var(--color-ink); }
 }

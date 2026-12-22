@@ -46,7 +46,7 @@ docker compose -f deploy/docker-compose.test.yml exec misk /misk backup /data/ba
 ## Хост
 
 **Хост:** `misk.club` (`misk`), Debian 13.
-**Доступ:** `ssh deploy@misk.club` по ключу; вход под root запрещён. Пароль `sudo` для `deploy` лежит в связке ключей macOS:
+**Доступ:** `ssh deploy@<адрес хоста>` по ключу. Домен для SSH не подходит: он ведёт на Cloudflare. Адрес лежит в `infra/group_vars/all/vault.yml`, поэтому разовые команды удобнее выполнять из `infra/` через `ansible misk-vps --vault-password-file vault-pass.sh -m shell -a '…'`; вход под root запрещён. Пароль `sudo` для `deploy` лежит в связке ключей macOS:
 
 ```sh
 security find-generic-password -s misk-deploy-sudo -a deploy -w
@@ -226,8 +226,8 @@ misk games import <файл>
 На хосте (пример для staging):
 
 ```sh
-ssh deploy@misk.club mkdir -p /tmp/misk-games
-scp deploy/games/knowledge.json deploy@misk.club:/tmp/misk-games/
+ssh deploy@<адрес хоста> mkdir -p /tmp/misk-games
+scp deploy/games/knowledge.json deploy@<адрес хоста>:/tmp/misk-games/
 ```
 
 Затем на хосте:

@@ -16,7 +16,7 @@ import (
 // Значения по умолчанию для содержания игры.
 const (
 	DefaultGameTypeMS = 35
-	DefaultGameHoldMS = 1000
+	DefaultGameHoldMS = 3000
 )
 
 type gameImportFile struct {

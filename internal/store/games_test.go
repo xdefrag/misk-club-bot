@@ -145,14 +145,14 @@ func TestImportGameContentKeepsRunsAndReplacesLines(t *testing.T) {
 	require.Len(t, lines, 2)
 
 	_, _, run := startRun(t, st, 42, "hash-1", 1000)
-	result, err := st.TapGameLine(ctx, "hash-1", 1, 2, 1001)
+	result, err := st.TapGameLine(ctx, "hash-1", 1, 2, 0, 1001)
 	require.NoError(t, err)
 	assert.True(t, result.Hit)
 	assert.Equal(t, int64(100), result.Score)
 	finished, err := st.FinishGameRun(ctx, "hash-1", 1002)
 	require.NoError(t, err)
 	require.Len(t, finished.Found, 1)
-	assert.Equal(t, "zigzag", finished.Found[0])
+	assert.Equal(t, "zigzag", finished.Found[0].Label)
 	assert.Equal(t, run.ID, finished.Run.ID)
 
 	updatedJSON := strings.Replace(fictionalGame, `"title": "Пример"`, `"title": "Новый пример"`, 1)
@@ -184,7 +184,7 @@ func TestImportGameContentKeepsRunsAndReplacesLines(t *testing.T) {
 
 	// Новая попытка после импорта использует обновлённые реплики.
 	_, _, _ = startRun(t, st, 42, "hash-2", 2000)
-	tap, err := st.TapGameLine(ctx, "hash-2", 1, 2, 2001)
+	tap, err := st.TapGameLine(ctx, "hash-2", 1, 2, 0, 2001)
 	require.NoError(t, err)
 	assert.True(t, tap.Hit)
 }
@@ -234,7 +234,7 @@ func TestGameTapsHitToleranceMissAndValidation(t *testing.T) {
 			seedPlayer(t, s, 42, "Тест", "tester")
 			importFictional(t, s)
 			_, _, _ = startRun(t, s, 42, "hash-boundary", 1000)
-			tap, err := s.TapGameLine(context.Background(), "hash-boundary", 1, hitIndex, 1001)
+			tap, err := s.TapGameLine(context.Background(), "hash-boundary", 1, hitIndex, 0, 1001)
 			require.NoError(t, err)
 			assert.True(t, tap.Hit)
 			assert.Equal(t, int64(100), tap.Points)
@@ -249,7 +249,7 @@ func TestGameTapsHitToleranceMissAndValidation(t *testing.T) {
 			seedPlayer(t, s, 42, "Тест", "tester")
 			importFictional(t, s)
 			_, _, _ = startRun(t, s, 42, "hash-miss", 1000)
-			tap, err := s.TapGameLine(context.Background(), "hash-miss", 1, missIndex, 1001)
+			tap, err := s.TapGameLine(context.Background(), "hash-miss", 1, missIndex, 0, 1001)
 			require.NoError(t, err)
 			assert.False(t, tap.Hit)
 			assert.Zero(t, tap.Points)
@@ -268,25 +268,25 @@ func TestGameTapsHitToleranceMissAndValidation(t *testing.T) {
 		{1, -1},
 		{1, 9},
 	} {
-		_, err := st.TapGameLine(ctx, "hash-taps", tc.position, tc.charIndex, 1001)
+		_, err := st.TapGameLine(ctx, "hash-taps", tc.position, tc.charIndex, 0, 1001)
 		assert.ErrorIs(t, err, store.ErrGameInvalidTap)
 	}
-	tap, err := st.TapGameLine(ctx, "hash-taps", 1, 2, 1002)
+	tap, err := st.TapGameLine(ctx, "hash-taps", 1, 2, 0, 1002)
 	require.NoError(t, err)
 	assert.True(t, tap.Hit)
 	assert.Equal(t, int64(100), tap.Score)
 
 	// Повторное нажатие по той же реплике запрещено.
-	_, err = st.TapGameLine(ctx, "hash-taps", 1, 2, 1003)
+	_, err = st.TapGameLine(ctx, "hash-taps", 1, 2, 0, 1003)
 	assert.ErrorIs(t, err, store.ErrGameLineTapped)
 
 	// Промах по второй реплике не меняет счёт.
-	miss, err := st.TapGameLine(ctx, "hash-taps", 2, 0, 1004)
+	miss, err := st.TapGameLine(ctx, "hash-taps", 2, 0, 0, 1004)
 	require.NoError(t, err)
 	assert.False(t, miss.Hit)
 	assert.Equal(t, int64(100), miss.Score)
 
-	_, err = st.TapGameLine(ctx, "missing-token", 1, 2, 1004)
+	_, err = st.TapGameLine(ctx, "missing-token", 1, 2, 0, 1004)
 	assert.True(t, store.ErrNoRows(err))
 
 	finished, err := st.FinishGameRun(ctx, "hash-taps", 1005)
@@ -297,7 +297,7 @@ func TestGameTapsHitToleranceMissAndValidation(t *testing.T) {
 	_, err = st.FinishGameRun(ctx, "missing-token", 1005)
 	assert.True(t, store.ErrNoRows(err))
 
-	_, err = st.TapGameLine(ctx, "hash-taps", 2, 0, 1006)
+	_, err = st.TapGameLine(ctx, "hash-taps", 2, 0, 0, 1006)
 	assert.ErrorIs(t, err, store.ErrGameRunFinished)
 }
 
@@ -315,7 +315,7 @@ func TestGameTapConcurrentRequestOnlyOneWins(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			tap, err := st.TapGameLine(ctx, "hash-concurrent", 1, 2, 1001)
+			tap, err := st.TapGameLine(ctx, "hash-concurrent", 1, 2, 0, 1001)
 			if err == nil {
 				scores <- tap.Score
 			}
@@ -352,9 +352,9 @@ func TestGameRunExpiresAndFinishIsIdempotent(t *testing.T) {
 	_, _, _ = startRun(t, st, 42, "hash-ttl", 1000)
 
 	// Ровно через пять минут попытка ещё жива, дальше — 410.
-	_, err := st.TapGameLine(ctx, "hash-ttl", 1, 0, 1000+300)
+	_, err := st.TapGameLine(ctx, "hash-ttl", 1, 0, 0, 1000+300)
 	require.NoError(t, err)
-	_, err = st.TapGameLine(ctx, "hash-ttl", 2, 0, 1000+301)
+	_, err = st.TapGameLine(ctx, "hash-ttl", 2, 0, 0, 1000+301)
 	assert.ErrorIs(t, err, store.ErrGameRunExpired)
 	_, err = st.FinishGameRun(ctx, "hash-ttl", 1000+301)
 	assert.ErrorIs(t, err, store.ErrGameRunExpired)
@@ -370,7 +370,7 @@ func TestGameRunExpiresAndFinishIsIdempotent(t *testing.T) {
 	assert.Equal(t, finished.Run.Score, repeat.Run.Score)
 	assert.Equal(t, finished.Run.FinishedAt, repeat.Run.FinishedAt)
 	assert.Equal(t, finished.Found, repeat.Found)
-	_, err = st.TapGameLine(ctx, "hash-ttl", 2, 0, 1000+303)
+	_, err = st.TapGameLine(ctx, "hash-ttl", 2, 0, 0, 1000+303)
 	assert.ErrorIs(t, err, store.ErrGameRunFinished)
 }
 
@@ -387,7 +387,7 @@ func TestGameLeaderboardRules(t *testing.T) {
 		t.Helper()
 		startRun(t, st, user, token, startedAt)
 		for _, pos := range hitLines {
-			_, err := st.TapGameLine(ctx, token, pos, 2, startedAt+1)
+			_, err := st.TapGameLine(ctx, token, pos, 2, 0, startedAt+1)
 			require.NoError(t, err)
 		}
 		_, err := st.FinishGameRun(ctx, token, startedAt+2)
@@ -409,11 +409,11 @@ func TestGameLeaderboardRules(t *testing.T) {
 	leaderboard, err := st.GameLeaderboard(ctx, 1, 2, 20)
 	require.NoError(t, err)
 	require.Len(t, leaderboard.Rows, 3)
-	assert.Equal(t, "Макс", leaderboard.Rows[0].Name)
+	assert.Equal(t, "МАКС", leaderboard.Rows[0].Name)
 	assert.Equal(t, int64(100), leaderboard.Rows[0].Score)
-	assert.Equal(t, "nick", leaderboard.Rows[1].Name)
+	assert.Equal(t, "NICK", leaderboard.Rows[1].Name)
 	assert.True(t, leaderboard.Rows[1].Me)
-	assert.Equal(t, "Анна", leaderboard.Rows[2].Name)
+	assert.Equal(t, "АННА", leaderboard.Rows[2].Name)
 	assert.Equal(t, int64(100), leaderboard.Rows[2].Score)
 	assert.Nil(t, leaderboard.Me, "своя строка уже в первых местах")
 }
@@ -428,13 +428,13 @@ func TestGameLeaderboardShowsOwnRowBelowTop20(t *testing.T) {
 		seedPlayer(t, st, user, fmt.Sprintf("Игрок %d", i), "")
 		token := fmt.Sprintf("high-%d", i)
 		_, _, _ = startRun(t, st, user, token, int64(i))
-		_, err := st.TapGameLine(ctx, token, 1, 2, int64(i)+1)
+		_, err := st.TapGameLine(ctx, token, 1, 2, 0, int64(i)+1)
 		require.NoError(t, err)
 		_, err = st.FinishGameRun(ctx, token, int64(i)+2)
 		require.NoError(t, err)
 	}
 	_, _, _ = startRun(t, st, 42, "low", 1000)
-	_, err := st.TapGameLine(ctx, "low", 1, 0, 1001)
+	_, err := st.TapGameLine(ctx, "low", 1, 0, 0, 1001)
 	require.NoError(t, err)
 	_, err = st.FinishGameRun(ctx, "low", 1002)
 	require.NoError(t, err)
@@ -455,4 +455,73 @@ func TestGameLeaderboardShowsOwnRowBelowTop20(t *testing.T) {
 	require.Len(t, levels, 1)
 	assert.Equal(t, int64(2), levels[0].LinesTotal)
 	assert.Equal(t, int64(0), levels[0].BestScore)
+}
+
+func TestGamePointsDecayWithTime(t *testing.T) {
+	// «Дом арка»: 8 символов по 35 мс, слово целиком видно через 5*35 мс,
+	// реплика живёт 8*35+1000 мс.
+	const seen, end = 5*35 + store.GamePointGraceMS, 8*35 + 1000
+	for elapsed, want := range map[int64]int64{
+		0:                100,
+		seen:             100,
+		(seen + end) / 2: 65,
+		end:              30,
+		end + 60_000:     30,
+	} {
+		t.Run(fmt.Sprint(elapsed), func(t *testing.T) {
+			st, _ := openStore(t)
+			seedPlayer(t, st, 42, "Тест", "")
+			importFictional(t, st)
+			startRun(t, st, 42, "hash-speed", 1000)
+			tap, err := st.TapGameLine(context.Background(), "hash-speed", 1, 2, elapsed, 1001)
+			require.NoError(t, err)
+			assert.InDelta(t, want, tap.Points, 1)
+			assert.Equal(t, tap.Points, tap.Score)
+		})
+	}
+	st, _ := openStore(t)
+	seedPlayer(t, st, 42, "Тест", "")
+	importFictional(t, st)
+	startRun(t, st, 42, "hash-negative", 1000)
+	_, err := st.TapGameLine(context.Background(), "hash-negative", 1, 2, -1, 1001)
+	assert.ErrorIs(t, err, store.ErrGameInvalidTap)
+}
+
+func TestGameNames(t *testing.T) {
+	for raw, want := range map[string]string{"joan": "JOAN", " ёж ": "ЁЖ", "a1": "A1"} {
+		name, err := store.NormalizeGameName(raw)
+		require.NoError(t, err)
+		assert.Equal(t, want, name)
+	}
+	for _, raw := range []string{"", "  ", "ABCDE", "A B", "<b>", "ß", "😀"} {
+		_, err := store.NormalizeGameName(raw)
+		assert.ErrorIs(t, err, store.ErrGameInvalidName, raw)
+	}
+	assert.Equal(t, "КОНС", store.SuggestGameName("Константин", "kon"))
+	assert.Equal(t, "KON", store.SuggestGameName("😀", "kon"))
+	assert.Equal(t, "????", store.SuggestGameName("", ""))
+
+	st, _ := openStore(t)
+	ctx := context.Background()
+	seedPlayer(t, st, 42, "Тест", "")
+	level := importFictional(t, st)
+	name, suggested, err := st.GamePlayerName(ctx, 42)
+	require.NoError(t, err)
+	assert.Empty(t, name)
+	assert.Equal(t, "ТЕСТ", suggested)
+	for _, raw := range []string{"abc", "лис"} {
+		_, err = st.SaveGameName(ctx, 42, raw, 1)
+		require.NoError(t, err)
+	}
+	startRun(t, st, 42, "hash-name", 1000)
+	_, err = st.FinishGameRun(ctx, "hash-name", 1001)
+	require.NoError(t, err)
+	board, err := st.GameLeaderboard(ctx, level.ID, 42, 20)
+	require.NoError(t, err)
+	assert.Equal(t, "ЛИС", board.Rows[0].Name)
+	levels, err := st.GameLevels(ctx, "knowledge", 42)
+	require.NoError(t, err)
+	assert.Equal(t, 1, levels[0].Rank)
+	assert.Equal(t, 1, levels[0].Players)
+	assert.Equal(t, int64(200), levels[0].MaxScore)
 }

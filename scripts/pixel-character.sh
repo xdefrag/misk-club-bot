@@ -3,9 +3,10 @@
 # Нужен ImageMagick 7. Описание: docs/pixel-characters.md
 #
 #   scripts/pixel-character.sh convert in.webp out.png   # персонаж на холсте 128×128
+#   scripts/pixel-character.sh cutout in.png out.png     # прозрачный фон, тёмное тело и обводка
 #   scripts/pixel-character.sh reference in.png out.png  # увеличение ×8 для референса
 #
-# GRID=128 задаёт сетку вручную, THRESHOLD=45% меняет порог.
+# GRID=128 задаёт сетку вручную, THRESHOLD=45% меняет порог, GAP=5 замыкает большие разрывы контура.
 set -euo pipefail
 
 BG='#050F04'
@@ -14,7 +15,7 @@ CANVAS=128
 THRESHOLD="${THRESHOLD:-50%}"
 
 if [ $# -ne 3 ]; then
-  sed -n '2,8p' "$0" >&2
+  sed -n '2,9p' "$0" >&2
   exit 2
 fi
 mode=$1 in=$2 out=$3
@@ -56,6 +57,27 @@ convert)
     +level-colors "$BG,$INK" -background "$BG" -gravity south \
     -extent "${CANVAS}x${CANVAS}" -strip PNG24:"$out"
   echo "$out: сетка ${grid}×${grid}, холст ${CANVAS}×${CANVAS}"
+  ;;
+cutout)
+  gap="${GAP:-3}"
+  # Рисунок белым по чёрному, без соринок мельче 6 пикселей; снизу — «пол», чтобы тело было замкнуто.
+  magick "$in" -background "$BG" -alpha remove -alpha off -fuzz 20% -fill white -opaque "$INK" \
+    -fill black +opaque white -threshold 50% "$tmp/ink.png"
+  magick "$tmp/ink.png" -define connected-components:area-threshold=6 \
+    -define connected-components:mean-color=true -connected-components 8 -threshold 50% \
+    -background black -gravity north -splice 0x16 -background white -gravity south -splice 0x16 \
+    -bordercolor black -border 16x0 "$tmp/pad.png"
+  # Замкнуть контур, залить всё снаружи; остаток — тело. Затем обводка в 2 пикселя.
+  magick "$tmp/pad.png" -morphology Close "Disk:$gap" -threshold 50% -colorspace sRGB -type TrueColor \
+    -fill red -draw 'color 0,0 floodfill' -fill white +opaque red -fill black -opaque red "$tmp/solid.png"
+  magick "$tmp/solid.png" -morphology Open Disk:2 "$tmp/pad.png" -compose Lighten -composite \
+    -fill black -draw "rectangle 0,$((CANVAS + 16)) 999,999" -morphology Dilate Square:2 -threshold 50% \
+    -colorspace sRGB -type TrueColor "$tmp/body.png"
+  # Дыры внутри тела тоже непрозрачны: прозрачно только то, до чего доходит заливка снаружи.
+  magick "$tmp/body.png" -fill red -draw 'color 0,0 floodfill' -fill white +opaque red -fill black -opaque red \
+    -crop "${CANVAS}x${CANVAS}+16+16" +repage -colorspace gray -threshold 50% "$tmp/alpha.png"
+  magick "$tmp/ink.png" "$tmp/alpha.png" -compose Multiply -composite +level-colors "$BG,$INK" \
+    "$tmp/alpha.png" -alpha off -compose CopyOpacity -composite -strip -define png:color-type=6 "$out"
   ;;
 *)
   echo "неизвестная команда: $mode" >&2

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/Masterminds/squirrel"
@@ -28,8 +27,29 @@ var (
 // GameRunTTL — сколько живёт попытка от старта.
 const GameRunTTL = 5 * time.Minute
 
-// GamePointValue — стоимость попадания.
-const GamePointValue = 100
+// Очки за попадание: сотня сразу после появления слова, дальше равномерно
+// меньше, в последний миг реплики — GamePointMin.
+const (
+	GamePointValue = 100
+	GamePointMin   = 30
+	// GamePointGraceMS — время на реакцию, за которое очки не убывают.
+	GamePointGraceMS = 500
+)
+
+// gamePoints считает очки за попадание через elapsedMS от начала реплики.
+func gamePoints(level GameLevel, line GameLine, elapsedMS int64) int64 {
+	// Символ с номером i печатается через i*type_ms, слово видно целиком с последним.
+	full := (line.AnswerEnd-1)*level.TypeMS + GamePointGraceMS
+	end := int64(len([]rune(line.Text)))*level.TypeMS + line.EffectiveHoldMS(level)
+	switch {
+	case elapsedMS <= full:
+		return GamePointValue
+	case elapsedMS >= end:
+		return GamePointMin
+	default:
+		return GamePointValue - (GamePointValue-GamePointMin)*(elapsedMS-full)/(end-full)
+	}
+}
 
 // GameLevel — уровень игры.
 type GameLevel struct {
@@ -48,6 +68,10 @@ type GameLevelSummary struct {
 	Title      string `db:"title" json:"title"`
 	LinesTotal int64  `db:"lines_total" json:"lines_total"`
 	BestScore  int64  `db:"best_score" json:"best_score"`
+	MaxScore   int64  `db:"max_score" json:"max_score"`
+	// Rank — место в таблице уровня, 0 — игрок ещё не закончил ни одной попытки.
+	Rank    int `db:"rank" json:"rank"`
+	Players int `db:"players" json:"players"`
 }
 
 // GameLine — реплика уровня вместе с границами спрятанного маячка.
@@ -88,6 +112,7 @@ type GameTap struct {
 	RunID        int64  `db:"run_id"`
 	LinePosition int64  `db:"line_position"`
 	CharIndex    int64  `db:"char_index"`
+	ElapsedMS    int64  `db:"elapsed_ms"`
 	Hit          int64  `db:"hit"`
 	Points       int64  `db:"points"`
 	Label        string `db:"label"`
@@ -118,10 +143,17 @@ type GameLeaderboard struct {
 	Me   *GameLeaderboardRow  `json:"me"`
 }
 
+// GameFound — найденное слово и очки за него.
+type GameFound struct {
+	Position int64  `db:"line_position" json:"position"`
+	Label    string `db:"label" json:"label"`
+	Points   int64  `db:"points" json:"points"`
+}
+
 // GameFinishResult — итог завершённой попытки.
 type GameFinishResult struct {
 	Run         GameRun
-	Found       []string
+	Found       []GameFound
 	Leaderboard GameLeaderboard
 }
 
@@ -146,19 +178,25 @@ func (s *Store) GameLevels(ctx context.Context, game string, userTGID int64) ([]
 		if err != nil {
 			return nil, err
 		}
-		var best int64
-		if err := getSelect(ctx, s.db, &best, squirrel.Select("COALESCE(MAX(score), 0)").
-			From("game_run").
-			Where(squirrel.Eq{"level_id": level.ID, "user_tg_id": userTGID}).
-			Where("finished_at IS NOT NULL")); err != nil {
+		standings, err := gameStandings(ctx, s.db, level.ID)
+		if err != nil {
 			return nil, err
 		}
-		out = append(out, GameLevelSummary{
+		summary := GameLevelSummary{
 			Slug:       level.Slug,
 			Title:      level.Title,
 			LinesTotal: linesTotal,
-			BestScore:  best,
-		})
+			MaxScore:   linesTotal * GamePointValue,
+			Players:    len(standings),
+		}
+		for index, entry := range standings {
+			if entry.UserTGID == userTGID {
+				summary.BestScore = entry.Score
+				summary.Rank = index + 1
+				break
+			}
+		}
+		out = append(out, summary)
 	}
 	return out, nil
 }
@@ -260,7 +298,9 @@ func gameRunExpired(run GameRun, now int64) bool {
 }
 
 // TapGameLine фиксирует одно нажатие по реплике и считает очки на сервере.
-func (s *Store) TapGameLine(ctx context.Context, tokenHash string, linePosition, charIndex, now int64) (GameTapResult, error) {
+// elapsedMS — время от начала реплики по часам клиента: сервер не видит, когда
+// реплика появилась на экране.
+func (s *Store) TapGameLine(ctx context.Context, tokenHash string, linePosition, charIndex, elapsedMS, now int64) (GameTapResult, error) {
 	var result GameTapResult
 	err := s.inTx(ctx, func(tx *sqlx.Tx) error {
 		run, err := gameRunByTokenHash(ctx, tx, tokenHash)
@@ -284,14 +324,20 @@ func (s *Store) TapGameLine(ctx context.Context, tokenHash string, linePosition,
 			return err
 		}
 		runeTotal := int64(len([]rune(line.Text)))
-		if charIndex < 0 || charIndex >= runeTotal {
+		if charIndex < 0 || charIndex >= runeTotal || elapsedMS < 0 {
 			return ErrGameInvalidTap
 		}
 		hit := charIndex >= line.AnswerStart-1 && charIndex <= line.AnswerEnd
 		points := int64(0)
 		label := ""
 		if hit {
-			points = GamePointValue
+			var level GameLevel
+			if err := getSelect(ctx, tx, &level, squirrel.Select(gameLevelColumns...).
+				From("game_level").
+				Where(squirrel.Eq{"id": run.LevelID})); err != nil {
+				return err
+			}
+			points = gamePoints(level, line, elapsedMS)
 			label = line.Label
 		}
 		hitValue := int64(0)
@@ -304,6 +350,7 @@ func (s *Store) TapGameLine(ctx context.Context, tokenHash string, linePosition,
 				"run_id":        run.ID,
 				"line_position": linePosition,
 				"char_index":    charIndex,
+				"elapsed_ms":    elapsedMS,
 				"hit":           hitValue,
 				"points":        points,
 				"label":         label,
@@ -364,14 +411,14 @@ func (s *Store) FinishGameRun(ctx context.Context, tokenHash string, now int64) 
 			}
 			run.FinishedAt = sql.NullInt64{Int64: now, Valid: true}
 		}
-		if err := selectSelect(ctx, tx, &result.Found, squirrel.Select("label").
+		if err := selectSelect(ctx, tx, &result.Found, squirrel.Select("line_position", "label", "points").
 			From("game_tap").
 			Where(squirrel.Eq{"run_id": run.ID, "hit": 1}).
 			OrderBy("line_position")); err != nil {
 			return err
 		}
 		if result.Found == nil {
-			result.Found = []string{}
+			result.Found = []GameFound{}
 		}
 		leaderboard, err := gameLeaderboard(ctx, tx, run.LevelID, run.UserTGID, 20)
 		if err != nil {
@@ -399,6 +446,7 @@ type gameLeaderboardRun struct {
 	FinishedAt int64  `db:"finished_at"`
 	FirstName  string `db:"first_name"`
 	Username   string `db:"username"`
+	PlayerName string `db:"player_name"`
 }
 
 type gameLeaderboardEntry struct {
@@ -414,10 +462,8 @@ type queryer interface {
 	SelectContext(ctx context.Context, dest any, query string, args ...any) error
 }
 
-func gameLeaderboard(ctx context.Context, db queryer, levelID, userTGID int64, limit int) (GameLeaderboard, error) {
-	if limit <= 0 {
-		limit = 20
-	}
+// gameStandings возвращает всех игроков уровня по местам.
+func gameStandings(ctx context.Context, db queryer, levelID int64) ([]gameLeaderboardEntry, error) {
 	var runs []gameLeaderboardRun
 	err := selectSelect(ctx, db, &runs, squirrel.Select(
 		"r.id",
@@ -426,13 +472,15 @@ func gameLeaderboard(ctx context.Context, db queryer, levelID, userTGID int64, l
 		"r.finished_at",
 		"COALESCE(u.first_name, '') AS first_name",
 		"COALESCE(u.username, '') AS username",
+		"COALESCE(p.name, '') AS player_name",
 	).From("game_run r").
 		LeftJoin("club_user u ON u.tg_id = r.user_tg_id").
+		LeftJoin("game_player p ON p.user_tg_id = r.user_tg_id").
 		Where(squirrel.Eq{"r.level_id": levelID}).
 		Where("r.finished_at IS NOT NULL").
 		OrderBy("r.finished_at", "r.id"))
 	if err != nil {
-		return GameLeaderboard{}, err
+		return nil, err
 	}
 
 	attempts := make(map[int64]int)
@@ -447,9 +495,9 @@ func gameLeaderboard(ctx context.Context, db queryer, levelID, userTGID int64, l
 		if exists && run.Score <= current.Score {
 			continue
 		}
-		name := strings.TrimSpace(run.FirstName)
+		name := run.PlayerName
 		if name == "" {
-			name = strings.TrimSpace(run.Username)
+			name = SuggestGameName(run.FirstName, run.Username)
 		}
 		best[run.UserTGID] = gameLeaderboardEntry{
 			UserTGID:   run.UserTGID,
@@ -477,7 +525,17 @@ func gameLeaderboard(ctx context.Context, db queryer, levelID, userTGID int64, l
 		}
 		return left.UserTGID < right.UserTGID
 	})
+	return entries, nil
+}
 
+func gameLeaderboard(ctx context.Context, db queryer, levelID, userTGID int64, limit int) (GameLeaderboard, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	entries, err := gameStandings(ctx, db, levelID)
+	if err != nil {
+		return GameLeaderboard{}, err
+	}
 	leaderboard := GameLeaderboard{
 		Rows: make([]GameLeaderboardRow, 0, min(limit, len(entries))),
 	}

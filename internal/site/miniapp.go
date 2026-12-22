@@ -44,6 +44,7 @@ type miniAppMeResponse struct {
 	PersonalDataAvailable bool                `json:"personal_data_available"`
 	RSVP                  *miniAppRSVPState   `json:"rsvp,omitempty"`
 	Survey                *miniAppSurveyState `json:"survey,omitempty"`
+	Games                 *miniAppGamesState  `json:"games,omitempty"`
 }
 
 // verifiedMiniAppUser проверяет подпись initData и сохраняет профиль при
@@ -90,6 +91,7 @@ func (s *Server) miniAppMe(w http.ResponseWriter, r *http.Request) {
 	}
 	if status == miniAppMember {
 		response.RSVP, response.Survey = s.memberPersonalData(r.Context(), user.ID)
+		response.Games = s.memberGames(r.Context(), user.ID)
 	}
 	writeJSON(w, code, response)
 }

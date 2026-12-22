@@ -191,6 +191,7 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/api/miniapp/games/knowledge/levels/{level}/leaderboard", s.miniAppGameLeaderboard)
 			r.Post("/api/miniapp/games/taps", s.miniAppGameTap)
 			r.Post("/api/miniapp/games/finish", s.miniAppGameFinish)
+			r.Post("/api/miniapp/games/name", s.miniAppGameName)
 		})
 	})
 	r.NotFound(s.notFound)

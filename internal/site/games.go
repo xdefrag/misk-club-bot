@@ -1,6 +1,7 @@
 package site
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"misk-club-bot/internal/logx"
 	"misk-club-bot/internal/store"
 )
 
@@ -37,6 +39,7 @@ type gameStartResponse struct {
 type gameTapPayload struct {
 	Position  *int64 `json:"position"`
 	CharIndex *int64 `json:"char_index"`
+	ElapsedMS *int64 `json:"elapsed_ms"`
 }
 
 type gameTapResponse struct {
@@ -53,8 +56,11 @@ type gameFinishResponse struct {
 	MaxScore    int64                 `json:"max_score"`
 	Hits        int64                 `json:"hits"`
 	LinesTotal  int64                 `json:"lines_total"`
-	Found       []string              `json:"found"`
+	Found       []store.GameFound     `json:"found"`
 	Leaderboard store.GameLeaderboard `json:"leaderboard"`
+	// Name пустое, пока игрок не набрал имя; тогда клиент предлагает SuggestedName.
+	Name          string `json:"name"`
+	SuggestedName string `json:"suggested_name"`
 }
 
 // miniAppGameLevels отдаёт список уровней с лучшим результатом игрока.
@@ -68,10 +74,12 @@ func (s *Server) miniAppGameLevels(w http.ResponseWriter, r *http.Request) {
 		s.failJSON(w, r, "database.request_failed", err)
 		return
 	}
-	if levels == nil {
-		levels = []store.GameLevelSummary{}
+	name, suggested, err := s.store.GamePlayerName(r.Context(), user.ID)
+	if err != nil && !store.ErrNoRows(err) {
+		s.failJSON(w, r, "database.request_failed", err)
+		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"levels": levels})
+	writeJSON(w, http.StatusOK, miniAppGamesState{Name: name, SuggestedName: suggested, Levels: levels})
 }
 
 // miniAppGameStart создаёт попытку и отдаёт реплики без ответов и границ маячков.
@@ -146,11 +154,11 @@ func (s *Server) miniAppGameTap(w http.ResponseWriter, r *http.Request) {
 	if !decodeGameJSON(w, r, &payload) {
 		return
 	}
-	if payload.Position == nil || payload.CharIndex == nil || *payload.Position <= 0 || *payload.CharIndex < 0 {
+	if payload.Position == nil || payload.CharIndex == nil || payload.ElapsedMS == nil || *payload.Position <= 0 || *payload.CharIndex < 0 {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "invalid_tap"})
 		return
 	}
-	result, err := s.store.TapGameLine(r.Context(), tokenHash, *payload.Position, *payload.CharIndex, s.now().Unix())
+	result, err := s.store.TapGameLine(r.Context(), tokenHash, *payload.Position, *payload.CharIndex, *payload.ElapsedMS, s.now().Unix())
 	if err != nil {
 		switch {
 		case store.ErrNoRows(err):
@@ -197,18 +205,91 @@ func (s *Server) miniAppGameFinish(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	found := result.Found
-	if found == nil {
-		found = []string{}
+	name, suggested, err := s.store.GamePlayerName(r.Context(), result.Run.UserTGID)
+	if err != nil {
+		s.failJSON(w, r, "database.request_failed", err)
+		return
 	}
 	writeJSON(w, http.StatusOK, gameFinishResponse{
 		Score:       result.Run.Score,
 		MaxScore:    result.Run.LinesTotal * store.GamePointValue,
 		Hits:        result.Run.Hits,
 		LinesTotal:  result.Run.LinesTotal,
-		Found:       found,
+		Found:       result.Found,
 		Leaderboard: result.Leaderboard,
+
+		Name:          name,
+		SuggestedName: suggested,
 	})
+}
+
+// miniAppGameName сохраняет имя игрока для таблиц. После игры достаточно ключа
+// попытки: initData к этому времени может истечь.
+func (s *Server) miniAppGameName(w http.ResponseWriter, r *http.Request) {
+	var userID int64
+	if r.Header.Get("X-Game-Run") != "" {
+		tokenHash, ok := s.gameRunKey(w, r)
+		if !ok {
+			return
+		}
+		owner, err := s.store.GameRunUser(r.Context(), tokenHash)
+		if err != nil {
+			if store.ErrNoRows(err) {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
+				return
+			}
+			s.failJSON(w, r, "database.request_failed", err)
+			return
+		}
+		userID = owner
+	} else {
+		user, ok := s.miniappSurveyMember(w, r)
+		if !ok {
+			return
+		}
+		userID = user.ID
+	}
+	var payload struct {
+		Name string `json:"name"`
+	}
+	if !decodeGameJSON(w, r, &payload) {
+		return
+	}
+	name, err := s.store.SaveGameName(r.Context(), userID, payload.Name, s.now().Unix())
+	if err != nil {
+		if errors.Is(err, store.ErrGameInvalidName) {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "invalid_name"})
+			return
+		}
+		s.failJSON(w, r, "database.request_failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"name": name})
+}
+
+// miniAppGamesState — имя и результаты игрока для раздела «Моё».
+type miniAppGamesState struct {
+	Name          string                   `json:"name"`
+	SuggestedName string                   `json:"suggested_name"`
+	Levels        []store.GameLevelSummary `json:"levels"`
+}
+
+// memberGames собирает результаты игр. Сбой не прячет остальной раздел «Моё».
+func (s *Server) memberGames(ctx context.Context, userID int64) *miniAppGamesState {
+	levels, err := s.store.GameLevels(ctx, gameKnowledge, userID)
+	if err != nil {
+		logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "game_levels")
+		return nil
+	}
+	if len(levels) == 0 {
+		return nil
+	}
+	name, suggested, err := s.store.GamePlayerName(ctx, userID)
+	if err != nil && !store.ErrNoRows(err) {
+		logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "game_name")
+		return nil
+	}
+	return &miniAppGamesState{Name: name, SuggestedName: suggested, Levels: levels}
 }
 
 // gameRunKey читает ключ попытки из заголовка и хэширует его.

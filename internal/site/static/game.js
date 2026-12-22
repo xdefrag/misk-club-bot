@@ -1,4 +1,4 @@
-/* Игра «Секретные знания»: выбор уровня, раунд, результат и таблица. */
+/* Игра «Секретные знания»: уровни, раунд, результат, имя и таблица. */
 (function () {
     "use strict";
 
@@ -7,86 +7,94 @@
         return;
     }
 
+    var API = "/api/miniapp/games/";
+    var LEVELS_URL = API + "knowledge";
+    // Въезд и выезд персонажей, см. .is-entering в miniapp.css.
+    var ENTER_MS = 640;
+    // Дальше этого расстояния от букв касание не считается нажатием.
+    var TAP_RADIUS = 28;
+    // Сколько строк таблица показывает всегда: пустые места заштрихованы.
+    var TABLE_ROWS = 10;
+
     var webApp = window.Telegram && window.Telegram.WebApp;
     var initData = webApp && typeof webApp.initData === "string" ? webApp.initData : "";
-    var levelsUrl = root.getAttribute("data-levels-url");
-    var levelUrlBase = root.getAttribute("data-level-url");
-    var tapUrl = root.getAttribute("data-tap-url");
-    var finishUrl = root.getAttribute("data-finish-url");
-    var burroughsSrc = root.getAttribute("data-burroughs-src");
-    var captainSrc = root.getAttribute("data-captain-src");
     var texts = root.dataset;
+    var reducedMotion = !!window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var enterDelay = reducedMotion ? 0 : ENTER_MS;
 
-    var reducedMotion = false;
-    try {
-        reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    } catch (error) {
-        reducedMotion = false;
+    function find(name) {
+        return root.querySelector("[data-game-" + name + "]");
     }
 
-    var timers = [];
-    var generation = 0;
+    var views = root.querySelectorAll("[data-game-view]");
+    var play = root.querySelector('[data-game-view="play"]');
+    var stage = find("stage");
+    var stageTitle = find("stage-title");
+    var stamp = find("stamp");
+    var speakerNode = find("speaker");
+    var timeNode = find("time");
+    var paper = find("paper");
+    var textNode = find("text");
+    var scoreNode = find("score");
+    var runError = find("run-error");
+    var finishError = find("finish-error");
+    var characters = {
+        burroughs: root.querySelector('[data-game-char="burroughs"]'),
+        mission: root.querySelector('[data-game-char="mission"]')
+    };
+
     var view = "loading";
     var levels = [];
     var currentLevel = null;
-    var run = null;
-    var lineIndex = -1;
-    var tappedLines = {};
-    var lineResults = {};
-    var tapPromises = [];
-    var finishing = false;
-    var leaderboard = null;
     var starting = false;
-    var exitDelay = reducedMotion ? 0 : 640;
-
-    var stateNodes = root.querySelectorAll("[data-game-state]");
-    var screenNodes = root.querySelectorAll("[data-game-screen]");
-    var levelsList = root.querySelector("[data-game-levels-list]");
-    var runError = root.querySelector("[data-game-run-error]");
-    var finishError = root.querySelector("[data-game-finish-error]");
-    var textNode = root.querySelector("[data-game-text]");
-    var lineBlock = root.querySelector("[data-game-line-block]");
-    var speakerNode = root.querySelector("[data-game-speaker]");
-    var scoreNode = root.querySelector("[data-game-score]");
-    var lineCounterNode = root.querySelector("[data-game-line]");
-    var soundButton = root.querySelector("[data-game-sound]");
-    var soundText = root.querySelector("[data-game-sound-text]");
-    var stageNode = root.querySelector("[data-game-stage]");
-    var scoreResultNode = root.querySelector("[data-game-result-score]");
-    var foundResultNode = root.querySelector("[data-game-result-found]");
-    var totalResultNode = root.querySelector("[data-game-result-total]");
-    var wordsList = root.querySelector("[data-game-result-words]");
-    var timeNode = root.querySelector("[data-game-time]");
-    var stageTitle = root.querySelector("[data-game-stage-title]");
-    var tableStatus = root.querySelector("[data-game-table-status]");
-    var tableBody = root.querySelector("[data-game-table-rows]");
-    var tableEmpty = root.querySelector("[data-game-table-empty]");
-    var tableError = root.querySelector("[data-game-table-error]");
-    var tableMe = root.querySelector("[data-game-table-me]");
-    var tableMeRow = root.querySelector("[data-game-table-me-row]");
-    var playAgainButton = root.querySelector("[data-game-play-again]");
-
-    var STATES = ["loading", "telegram", "expired", "nonmember", "error", "empty"];
-    var SCREENS = ["levels", "play", "result", "table"];
+    var player = {name: "", suggested: ""};
+    var leaderboard = null;
+    // Растёт при каждом сбросе раунда: ответы и таймеры прошлого раунда не действуют.
+    var generation = 0;
+    var timers = [];
+    var run = null;
 
     function setView(next) {
         view = next;
-        for (var i = 0; i < stateNodes.length; i += 1) {
-            stateNodes[i].hidden = stateNodes[i].getAttribute("data-game-state") !== next;
+        for (var i = 0; i < views.length; i += 1) {
+            views[i].hidden = views[i].getAttribute("data-game-view") !== next;
         }
-        for (var j = 0; j < screenNodes.length; j += 1) {
-            screenNodes[j].hidden = screenNodes[j].getAttribute("data-game-screen") !== next;
+        // Иначе Enter нажимал бы скрытую кнопку прошлого экрана.
+        if (document.activeElement && document.activeElement !== document.body) {
+            document.activeElement.blur();
         }
-        if (next !== "levels" && runError) {
-            runError.hidden = true;
+        document.body.classList.toggle("is-immersive", next === "play" || next === "name");
+        document.dispatchEvent(new CustomEvent("misk:layout"));
+        window.scrollTo(0, 0);
+    }
+
+    function element(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) {
+            node.className = className;
         }
-        if (next !== "play" && finishError) {
-            finishError.hidden = true;
+        if (text !== undefined) {
+            node.textContent = text;
         }
+        return node;
     }
 
     function pad2(value) {
         return value < 10 ? "0" + value : String(value);
+    }
+
+    function later(fn, delay) {
+        var mine = generation;
+        timers.push(window.setTimeout(function () {
+            if (mine === generation) {
+                fn();
+            }
+        }, delay));
+    }
+
+    function clearTimers() {
+        timers.forEach(window.clearTimeout);
+        timers = [];
     }
 
     function haptic(kind) {
@@ -282,6 +290,9 @@
                 tone({type: "square", frequency: 660, duration: 0.07, volume: 0.07});
                 tone({type: "square", frequency: 990, duration: 0.16, volume: 0.07, delay: 0.07});
             },
+            key: function () {
+                tone({type: "square", frequency: 440, duration: 0.04, volume: 0.05});
+            },
             miss: function () {
                 tone({type: "sawtooth", frequency: 140, toFrequency: 55, duration: 0.26, volume: 0.1});
             },
@@ -294,936 +305,786 @@
         };
     })();
 
+    var soundButton = find("sound");
     function syncSoundButton() {
-        if (!soundButton || !soundText) {
-            return;
-        }
-        var enabled = Sound.isEnabled();
-        soundText.textContent = enabled ? texts.textSoundOn : texts.textSoundOff;
-        soundButton.setAttribute("aria-pressed", enabled ? "true" : "false");
-        soundButton.setAttribute("aria-label", texts.textSoundToggle);
+        soundButton.setAttribute("aria-pressed", Sound.isEnabled() ? "true" : "false");
     }
-
-    if (soundButton) {
-        soundButton.addEventListener("click", function () {
-            Sound.setEnabled(!Sound.isEnabled());
-            syncSoundButton();
-        });
-    }
+    soundButton.addEventListener("click", function () {
+        Sound.setEnabled(!Sound.isEnabled());
+        syncSoundButton();
+    });
     syncSoundButton();
 
-    /* Анимация персонажей: въезд и выезд ступенями, покачивание говорящего. */
+    /* Сцена. */
 
-    function characterSlots() {
-        return {
-            burroughs: root.querySelector('[data-game-char="burroughs"]'),
-            mission: root.querySelector('[data-game-char="mission"]')
-        };
-    }
+    // Прописные и цифры акцидентного шрифта кеглем 100px: отступ сверху и высота.
+    var CAP_TOP = 14;
+    var CAP_HEIGHT = 66;
 
-    function enterCharacters() {
-        var slots = characterSlots();
-        if (slots.burroughs) {
-            slots.burroughs.classList.add("is-entered");
-        }
-        if (slots.mission) {
-            slots.mission.classList.add("is-entered");
+    // Растягивает строку точно в прямоугольник.
+    function stretch(node, width, height) {
+        if (node.offsetWidth && width && height) {
+            node.style.transform = "scale(" + width / node.offsetWidth + "," + height / CAP_HEIGHT + ") translateY(" + -CAP_TOP + "px)";
         }
     }
 
-    function exitCharacters() {
-        var slots = characterSlots();
-        if (slots.burroughs) {
-            slots.burroughs.classList.remove("is-entered", "is-speaking");
-        }
-        if (slots.mission) {
-            slots.mission.classList.remove("is-entered", "is-speaking");
-        }
-    }
+    var positions = {burroughs: {speak: 0, listen: 0}, mission: {speak: 0, listen: 0}};
 
-    function resetCharacters() {
-        exitCharacters();
-    }
-
-    function setSpeaker(speaker) {
-        var slots = characterSlots();
-        if (slots.burroughs) {
-            slots.burroughs.classList.toggle("is-speaking", speaker === "burroughs");
-        }
-        if (slots.mission) {
-            slots.mission.classList.toggle("is-speaking", speaker === "mission");
-        }
-    }
-
-    // Говорящий покачивается, пока реплика печатается, и замирает на паузе.
-    function setTalking(talking) {
-        if (stageNode) {
-            stageNode.classList.toggle("is-talking", talking);
-        }
-    }
-
-    // Полоса под репликой показывает, сколько времени осталось.
-    function startTimeBar(duration) {
-        if (!timeNode) {
+    // Крупный план вдвоём: говорящий впереди целиком, слушатель за ним у края.
+    // Все числа — в пикселях рисунка, фигура занимает около 104 из 128.
+    function layoutStage() {
+        var width = stage.clientWidth;
+        var height = stage.clientHeight;
+        if (!width || !height) {
             return;
         }
-        timeNode.classList.remove("is-running");
-        if (duration > 0) {
-            void timeNode.offsetWidth; // перезапуск анимации
-            timeNode.style.animationDuration = duration + "ms";
-            timeNode.classList.add("is-running");
-        }
-    }
-
-    function layoutCharacters() {
-        if (!stageNode) {
-            return;
-        }
-        var width = stageNode.clientWidth || root.clientWidth || 360;
         var dpr = window.devicePixelRatio || 1;
-        var k = Math.floor((width * dpr) / (128 * 2));
-        if (!isFinite(k) || k < 1) {
-            k = 1;
-        }
-        var size = (128 * k) / dpr;
-        stageNode.style.setProperty("--char-size", size + "px");
-        stageNode.style.setProperty("--char-slide", Math.round(size) + "px");
+        var scale = Math.max(1, Math.floor(Math.min(width / 104, height / 104) * dpr + 0.001)) / dpr;
+        var columns = width / scale;
+        stage.style.setProperty("--s", scale);
+        stage.style.setProperty("--sink", Math.max(0, Math.min(14, Math.ceil(119 - height / scale))));
+        positions = {
+            burroughs: {speak: -14, listen: Math.min(-14, Math.round(columns - 178))},
+            mission: {speak: 8, listen: Math.max(8, Math.round(172 - columns))}
+        };
+        stretch(stageTitle, width, height);
     }
 
-    window.addEventListener("resize", layoutCharacters);
+    function pose(speaker) {
+        Object.keys(characters).forEach(function (id) {
+            characters[id].style.setProperty("--x", positions[id][id === speaker ? "speak" : "listen"]);
+            characters[id].classList.toggle("is-speaking", id === speaker);
+        });
+    }
+
+    function offstage() {
+        characters.burroughs.style.setProperty("--x", -110);
+        characters.mission.style.setProperty("--x", 122);
+    }
+
+    // Длинная реплика уменьшается, пока не поместится на бумагу.
+    function fitText() {
+        textNode.style.fontSize = "";
+        var size = parseFloat(window.getComputedStyle(textNode).fontSize);
+        var room = paper.clientHeight - 24;
+        while (textNode.offsetHeight > room + 1 && size > 18) {
+            size -= 1;
+            textNode.style.fontSize = size + "px";
+        }
+    }
+
+    window.addEventListener("resize", function () {
+        if (view === "play") {
+            layoutStage();
+            if (run && run.index >= 0) {
+                pose(run.lines[run.index].speaker);
+                fitText();
+            }
+        } else if (view === "result") {
+            stretchScore();
+        }
+    });
 
     function loadImage(src) {
         return new Promise(function (resolve, reject) {
             var image = new Image();
-            image.onload = function () {
-                resolve(image);
-            };
-            image.onerror = function () {
-                reject(new Error("character image failed"));
-            };
+            image.onload = resolve;
+            image.onerror = reject;
             image.src = src;
         });
     }
 
-    var charactersReady = Promise.all([loadImage(burroughsSrc), loadImage(captainSrc)]);
+    // Название уровня и счёт растягиваются по ширине строки, поэтому шрифт нужен заранее.
+    var assetsReady = null;
+    function loadAssets() {
+        if (!assetsReady) {
+            assetsReady = Promise.all([
+                loadImage(texts.burroughsSrc),
+                loadImage(texts.captainSrc),
+                document.fonts ? document.fonts.load('900 100px "Sofia Sans Extra Condensed"', "Раз0").catch(function () {}) : null
+            ]);
+            assetsReady.catch(function () {
+                assetsReady = null;
+            });
+        }
+        return assetsReady;
+    }
 
     /* Сеть. */
 
-    function apiFetch(url, options) {
-        var opts = options || {};
-        opts.cache = "no-store";
-        opts.credentials = "same-origin";
-        return fetch(url, opts);
-    }
-
-    function levelRequestHeaders() {
+    // options: method, body, run — ключ попытки вместо initData.
+    function api(url, options) {
         var headers = {};
-        if (initData) {
+        if (options.run) {
+            headers["X-Game-Run"] = options.run;
+        } else {
             headers["X-Telegram-Init-Data"] = initData;
         }
-        return headers;
-    }
-
-    function runHeaders(extra) {
-        var headers = {"X-Game-Run": run ? run.key : ""};
-        if (extra) {
-            for (var key in extra) {
-                if (Object.prototype.hasOwnProperty.call(extra, key)) {
-                    headers[key] = extra[key];
-                }
+        if (options.body) {
+            headers["Content-Type"] = "application/json";
+        }
+        return fetch(url, {
+            method: options.method || "GET",
+            headers: headers,
+            body: options.body ? JSON.stringify(options.body) : undefined,
+            cache: "no-store",
+            credentials: "same-origin"
+        }).then(function (response) {
+            if (!response.ok) {
+                var error = new Error("request failed");
+                error.status = response.status;
+                throw error;
             }
-        }
-        return headers;
+            return response.json();
+        });
     }
 
-    function routeAccessError(response) {
-        if (response.status === 401) {
+    // Возвращает false, если дело не в доступе.
+    function showAccessError(error) {
+        if (error.status === 401) {
             setView("expired");
-            return true;
-        }
-        if (response.status === 403) {
+        } else if (error.status === 403) {
             setView("nonmember");
-            return true;
+        } else {
+            return false;
         }
-        return false;
+        return true;
     }
 
     /* Уровни. */
 
     function loadLevels() {
         setView("loading");
-        return apiFetch(levelsUrl, {method: "GET", headers: levelRequestHeaders()})
-            .then(function (response) {
-                if (routeAccessError(response)) {
-                    return null;
-                }
-                if (!response.ok) {
-                    throw new Error("levels request failed");
-                }
-                return response.json();
-            })
-            .then(function (data) {
-                if (!data) {
-                    return;
-                }
-                levels = Array.isArray(data.levels) ? data.levels : [];
-                if (levels.length === 0) {
-                    setView("empty");
-                    return;
-                }
-                renderLevels();
-                setView("levels");
-            })
-            .catch(function () {
+        api(LEVELS_URL, {}).then(function (data) {
+            levels = data.levels || [];
+            player = {name: data.name, suggested: data.suggested_name};
+            if (!levels.length) {
+                setView("empty");
+                return;
+            }
+            renderLevels();
+            // «Моё» открывает игру с #name, чтобы сменить имя.
+            if (window.location.hash === "#name") {
+                window.history.replaceState(null, "", window.location.pathname);
+                openName("me");
+                return;
+            }
+            setView("levels");
+        }).catch(function (error) {
+            if (!showAccessError(error)) {
                 setView("error");
-            });
+            }
+        });
     }
 
-    function findLevel(slug) {
-        for (var i = 0; i < levels.length; i += 1) {
-            if (levels[i].slug === slug) {
-                return levels[i];
-            }
-        }
-        return null;
+    function pixelEyes() {
+        var eyes = element("span", "game-eyes");
+        eyes.setAttribute("aria-hidden", "true");
+        eyes.setAttribute("data-pixel-scale", "116");
+        [["is-b", texts.burroughsSrc], ["is-m", texts.captainSrc]].forEach(function (item) {
+            var image = element("img", "game-px " + item[0]);
+            image.src = item[1];
+            image.alt = "";
+            var cell = element("span");
+            cell.appendChild(image);
+            eyes.appendChild(cell);
+        });
+        return eyes;
     }
 
     function renderLevels() {
-        if (!levelsList) {
-            return;
-        }
-        levelsList.textContent = "";
-        for (var i = 0; i < levels.length; i += 1) {
-            var level = levels[i];
-            var item = document.createElement("li");
-            item.className = "game-levels__item";
-            var button = document.createElement("button");
+        var list = find("levels");
+        list.textContent = "";
+        levels.forEach(function (level, index) {
+            var button = element("button", "game-level");
             button.type = "button";
-            button.className = "game-level";
-            button.setAttribute("data-level-slug", level.slug);
-            var number = document.createElement("span");
-            number.className = "game-level__number";
-            number.textContent = pad2(i + 1);
-            var title = document.createElement("span");
-            title.className = "game-level__title";
-            title.textContent = level.title;
-            var best = document.createElement("span");
-            best.className = "game-level__best";
-            var bestLabel = document.createElement("span");
-            bestLabel.className = "game-level__best-label";
-            bestLabel.textContent = texts.textBest;
-            var bestValue = document.createElement("span");
-            bestValue.className = "game-level__best-value";
-            bestValue.textContent = level.best_score > 0 ? String(level.best_score) : texts.textNoScore;
-            best.appendChild(bestLabel);
-            best.appendChild(bestValue);
-            button.appendChild(number);
-            button.appendChild(title);
-            button.appendChild(best);
-            button.addEventListener("click", function () {
-                var slug = this.getAttribute("data-level-slug");
-                var chosen = findLevel(slug);
-                if (chosen) {
-                    Sound.unlock();
-                    startLevel(chosen);
-                }
+            var head = element("span", "game-level__head game-label");
+            head.appendChild(element("span", "", texts.textLevel + " " + pad2(index + 1)));
+            head.appendChild(element("span", "", texts.textLines + ": " + level.lines_total));
+            var title = element("span", "game-level__title", level.title);
+            // Шесть букв при 33.5cqi занимают всю ширину; длиннее — мельче.
+            title.style.fontSize = Math.min(33.5, 201 / Array.from(level.title).length) + "cqi";
+            var best = element("span", "game-level__best");
+            best.appendChild(element("span", "game-label", texts.textBest));
+            best.appendChild(element("b", "", level.rank > 0 ? String(level.best_score) : texts.textNoScore));
+            [head, title, pixelEyes(), best, element("span", "game-cta", texts.textStart)].forEach(function (node) {
+                button.appendChild(node);
             });
-            item.appendChild(button);
-            levelsList.appendChild(item);
-        }
+            button.addEventListener("click", function () {
+                startLevel(level);
+            });
+            list.appendChild(button);
+        });
     }
 
     /* Раунд. */
-
-    function clearTimers() {
-        for (var i = 0; i < timers.length; i += 1) {
-            window.clearTimeout(timers[i]);
-        }
-        timers = [];
-    }
-
-    function addTimer(fn, delay) {
-        var id = window.setTimeout(fn, delay);
-        timers.push(id);
-        return id;
-    }
 
     function stopRun() {
         generation += 1;
         clearTimers();
         Sound.stopAll();
-        resetCharacters();
         run = null;
-        lineIndex = -1;
-        tappedLines = {};
-        lineResults = {};
-        tapPromises = [];
-        finishing = false;
-        if (lineBlock) {
-            lineBlock.classList.remove("is-miss", "is-resolved", "is-hit");
-        }
-        startTimeBar(0);
-        if (textNode) {
-            textNode.textContent = "";
-        }
-        if (finishError) {
-            finishError.hidden = true;
-        }
+        starting = false;
     }
 
-    function abortToLevels() {
-        starting = false;
+    function backToLevels() {
         stopRun();
-        if (runError) {
-            runError.hidden = true;
-        }
-        if (levels.length > 0) {
-            setView("levels");
-        } else {
-            setView("loading");
-        }
+        runError.hidden = true;
+        setView("levels");
     }
 
     function startLevel(level) {
         if (starting) {
             return;
         }
-        starting = true;
+        // Сброс до разблокировки звука: нажатие на уровень — жест для браузера.
         stopRun();
-        currentLevel = level;
-        setView("levels");
-        if (runError) {
-            runError.hidden = true;
-        }
         Sound.unlock();
-        var myGeneration = generation;
-        charactersReady
-            .then(function () {
-                if (myGeneration !== generation) {
-                    return null;
-                }
-                return apiFetch(levelUrlBase + encodeURIComponent(level.slug) + "/runs", {
-                    method: "POST",
-                    headers: levelRequestHeaders()
-                });
-            })
-            .then(function (response) {
-                if (!response) {
-                    return null;
-                }
-                if (myGeneration !== generation) {
-                    return null;
-                }
-                if (routeAccessError(response)) {
-                    starting = false;
-                    return null;
-                }
-                if (response.status === 404) {
-                    throw new Error("level not found");
-                }
-                if (!response.ok) {
-                    throw new Error("run start failed");
-                }
-                return response.json();
-            })
-            .then(function (data) {
-                if (!data || myGeneration !== generation) {
-                    return;
-                }
-                starting = false;
-                beginRun(data);
-            })
-            .catch(function () {
-                if (myGeneration !== generation) {
-                    return;
-                }
-                starting = false;
-                if (view === "levels" && runError) {
-                    runError.hidden = false;
-                } else if (view !== "expired" && view !== "nonmember") {
-                    setView("levels");
-                    if (runError) {
-                        runError.hidden = false;
-                    }
-                }
-            });
+        starting = true;
+        currentLevel = level;
+        runError.hidden = true;
+        var mine = generation;
+        loadAssets().then(function () {
+            return mine === generation ? api(LEVELS_URL + "/levels/" + encodeURIComponent(level.slug) + "/runs", {method: "POST"}) : null;
+        }).then(function (data) {
+            if (mine !== generation) {
+                return;
+            }
+            starting = false;
+            beginRun(data);
+        }).catch(function (error) {
+            if (mine !== generation) {
+                return;
+            }
+            starting = false;
+            if (!showAccessError(error)) {
+                setView("levels");
+                runError.hidden = false;
+            }
+        });
     }
 
     function beginRun(data) {
         run = {
             key: data.run,
-            typeMs: data.type_ms > 0 ? data.type_ms : 35,
-            maxScore: data.max_score,
-            lines: data.lines || []
+            typeMs: data.type_ms,
+            lines: data.lines,
+            index: -1,
+            score: 0,
+            marks: [],
+            resolved: false,
+            startedAt: 0,
+            taps: [],
+            finishing: false
         };
-        lineIndex = -1;
-        tappedLines = {};
-        lineResults = {};
-        tapPromises = [];
-        finishing = false;
+        finishError.hidden = true;
+        play.className = "game-screen game-play is-entering";
+        paper.className = "game-paper";
+        textNode.textContent = "";
+        stamp.hidden = true;
+        speakerNode.hidden = true;
+        stageTitle.textContent = currentLevel.title;
+        setTimeBar(0);
+        renderHud();
         setView("play");
-        layoutCharacters();
-        if (scoreNode) {
-            scoreNode.textContent = "0";
-        }
-        if (speakerNode) {
-            speakerNode.textContent = "";
-        }
-        if (textNode) {
-            textNode.textContent = "";
-        }
-        if (stageTitle) {
-            stageTitle.textContent = currentLevel ? currentLevel.title : "";
-        }
-        if (lineCounterNode) {
-            lineCounterNode.textContent = pad2(1) + " / " + pad2(run.lines.length);
-        }
-        // Начальное положение за краем экрана должно попасть в отрисовку,
-        // иначе въезд проиграется без движения.
-        if (stageNode) {
-            void stageNode.offsetWidth;
-        }
-        enterCharacters();
-        var myGeneration = generation;
-        addTimer(function () {
-            if (myGeneration !== generation) {
-                return;
-            }
+        layoutStage();
+        offstage();
+        void stage.offsetWidth; // положение за кадром должно попасть в отрисовку
+        pose("");
+        later(function () {
+            play.classList.remove("is-entering");
             playLine(0);
-        }, exitDelay);
+        }, enterDelay);
     }
 
-    function speakerLabel(speaker) {
-        return speaker === "burroughs" ? texts.textBurroughs : texts.textMission;
+    function renderHud() {
+        scoreNode.textContent = String(run.score);
+        find("line").textContent = pad2(Math.max(run.index, 0) + 1) + "/" + pad2(run.lines.length);
+        var pips = find("pips");
+        pips.textContent = "";
+        run.lines.forEach(function (line, index) {
+            var mark = run.marks[index];
+            pips.appendChild(element("i", mark ? "is-" + mark : index === run.index ? "is-now" : ""));
+        });
+    }
+
+    // Полоса показывает время всей реплики: отсчёт от слова выдал бы, где оно.
+    function setTimeBar(duration) {
+        timeNode.className = "";
+        if (duration > 0) {
+            void timeNode.offsetWidth;
+            timeNode.style.animationDuration = duration + "ms";
+            timeNode.className = "is-running";
+        }
     }
 
     function playLine(index) {
-        if (!run || index < 0 || index >= run.lines.length) {
-            return;
-        }
-        var myGeneration = generation;
-        lineIndex = index;
         var line = run.lines[index];
-        lineBlock.classList.remove("is-miss", "is-resolved", "is-hit");
-        lineBlock.setAttribute("data-speaker", line.speaker);
-        if (speakerNode) {
-            speakerNode.textContent = speakerLabel(line.speaker);
-        }
-        if (lineCounterNode) {
-            lineCounterNode.textContent = pad2(index + 1) + " / " + pad2(run.lines.length);
-        }
-        setSpeaker(line.speaker);
-        setTalking(true);
-        textNode.textContent = "";
         var chars = Array.from(line.text);
-        var buttons = [];
+        var duration = chars.length * run.typeMs + line.hold_ms;
+        run.index = index;
+        run.resolved = false;
+        play.classList.remove("is-resolved", "is-hit");
+        play.classList.add("is-talking");
+        play.setAttribute("data-speaker", line.speaker === "burroughs" ? "b" : "m");
+        paper.className = "game-paper";
+        stamp.hidden = true;
+        speakerNode.hidden = false;
+        speakerNode.textContent = line.speaker === "burroughs" ? texts.textBurroughs : texts.textMission;
+
+        textNode.textContent = "";
         var word = null;
-        for (var i = 0; i < chars.length; i += 1) {
-            var button = document.createElement("button");
-            button.type = "button";
-            button.className = "game-char-btn" + (i === 0 ? "" : " is-hidden");
-            button.setAttribute("data-char-index", String(i));
-            button.textContent = chars[i];
-            button.tabIndex = -1;
+        var nodes = chars.map(function (char, position) {
+            var node = element("span", "c" + (position > 0 ? " is-hidden" : ""), char);
+            node.setAttribute("data-index", String(position));
             // Слово не рвётся при переносе: строка ломается только на пробелах.
-            if (chars[i] === " ") {
+            if (char === " ") {
                 word = null;
-                textNode.appendChild(button);
+                textNode.appendChild(node);
             } else {
                 if (!word) {
-                    word = document.createElement("span");
-                    word.className = "game-line__word";
+                    word = element("span", "w");
                     textNode.appendChild(word);
                 }
-                word.appendChild(button);
+                word.appendChild(node);
             }
-            buttons.push(button);
-        }
-        if (buttons.length === 0) {
-            scheduleLineEnd(index, 0, line.hold_ms, myGeneration);
-            return;
-        }
+            return node;
+        });
+        fitText();
+        pose(line.speaker);
+        renderHud();
+        setTimeBar(duration);
+        run.startedAt = window.performance.now();
         Sound.speak(line.speaker, chars[0], 0);
-        startTimeBar(chars.length * run.typeMs + line.hold_ms);
-        var typeMs = run.typeMs;
-        for (var j = 1; j < chars.length; j += 1) {
-            (function (charIndex) {
-                addTimer(function () {
-                    if (myGeneration !== generation || lineIndex !== index) {
-                        return;
-                    }
-                    if (buttons[charIndex]) {
-                        buttons[charIndex].classList.remove("is-hidden");
-                    }
-                    Sound.speak(line.speaker, chars[charIndex], charIndex / chars.length);
-                    if (charIndex === chars.length - 1) {
-                        setTalking(false);
-                    }
-                }, charIndex * typeMs);
-            })(j);
+        for (var i = 1; i < chars.length; i += 1) {
+            later(showChar.bind(null, nodes[i], line.speaker, chars[i], i / chars.length), i * run.typeMs);
         }
-        scheduleLineEnd(index, chars.length * typeMs, line.hold_ms, myGeneration);
-    }
-
-    function scheduleLineEnd(index, typingTime, holdMs, myGeneration) {
-        addTimer(function () {
-            if (myGeneration !== generation || lineIndex !== index) {
-                return;
-            }
+        later(function () {
+            play.classList.remove("is-talking");
+        }, chars.length * run.typeMs);
+        later(function () {
             if (index + 1 < run.lines.length) {
                 playLine(index + 1);
             } else {
-                setTalking(false);
-                exitCharacters();
-                textNode.textContent = "";
-                speakerNode.textContent = "";
+                leaveStage();
                 finishRun();
             }
-        }, typingTime + holdMs);
+        }, duration);
+    }
+
+    function showChar(node, speaker, char, progress) {
+        node.classList.remove("is-hidden");
+        Sound.speak(speaker, char, progress);
+    }
+
+    function leaveStage() {
+        play.classList.add("is-leaving");
+        textNode.textContent = "";
+        stamp.hidden = true;
+        speakerNode.hidden = true;
+        run.resolved = true;
+        setTimeBar(0);
+        offstage();
     }
 
     // Буквы узкие, палец широкий: берём ближайшую к касанию видимую букву.
-    function nearestCharacter(x, y) {
-        var buttons = textNode.querySelectorAll(".game-char-btn:not(.is-hidden)");
+    function nearestChar(x, y) {
+        var nodes = textNode.querySelectorAll(".c:not(.is-hidden)");
         var best = null;
-        var bestDistance = 24 * 24;
-        for (var i = 0; i < buttons.length; i += 1) {
-            var box = buttons[i].getBoundingClientRect();
+        var bestDistance = TAP_RADIUS * TAP_RADIUS;
+        for (var i = 0; i < nodes.length; i += 1) {
+            var box = nodes[i].getBoundingClientRect();
             var dx = Math.max(box.left - x, 0, x - box.right);
             var dy = Math.max(box.top - y, 0, y - box.bottom);
             var distance = dx * dx + dy * dy;
             if (distance < bestDistance) {
                 bestDistance = distance;
-                best = buttons[i];
+                best = nodes[i];
             }
         }
         return best;
     }
 
-    function handleCharacterTap(event) {
-        if (view !== "play" || !run || lineIndex < 0) {
+    // pointerdown, а не click: реплика может смениться, пока палец на экране.
+    paper.addEventListener("pointerdown", function (event) {
+        if (!run || run.index < 0 || run.resolved || event.isPrimary === false || event.button > 0) {
             return;
         }
-        if (event.isPrimary === false || event.button > 0) {
-            return;
-        }
-        var target = nearestCharacter(event.clientX, event.clientY);
+        var target = nearestChar(event.clientX, event.clientY);
         if (!target) {
             return;
         }
-        var clickedIndex = lineIndex;
-        var line = run.lines[clickedIndex];
-        if (!line || tappedLines[line.position]) {
-            return;
-        }
-        tappedLines[line.position] = true;
-        lineBlock.classList.add("is-resolved");
-        var charIndex = parseInt(target.getAttribute("data-char-index"), 10);
-        if (isNaN(charIndex)) {
-            return;
-        }
-        var myGeneration = generation;
-        var promise = apiFetch(tapUrl, {
+        var index = run.index;
+        var elapsed = Math.max(0, Math.round(window.performance.now() - run.startedAt));
+        var mine = generation;
+        run.resolved = true;
+        play.classList.add("is-resolved");
+        run.taps.push(api(API + "taps", {
             method: "POST",
-            headers: runHeaders({"Content-Type": "application/json"}),
-            body: JSON.stringify({position: line.position, char_index: charIndex})
-        })
-            .then(function (response) {
-                if (!response.ok) {
-                    throw new Error("tap failed");
-                }
-                return response.json();
-            })
-            .then(function (data) {
-                if (myGeneration !== generation || !run) {
-                    return;
-                }
-                lineResults[line.position] = {
-                    hit: !!data.hit,
-                    label: data.label || "",
-                    start: typeof data.start === "number" ? data.start : -1,
-                    end: typeof data.end === "number" ? data.end : -1
-                };
-                if (scoreNode) {
-                    scoreNode.textContent = String(data.score);
-                }
-                var stillCurrent = lineIndex === clickedIndex && run.lines[clickedIndex] && run.lines[clickedIndex].position === line.position;
-                if (stillCurrent) {
-                    if (data.hit) {
-                        highlightAnswer(line.text, data.start, data.end);
-                        lineBlock.classList.add("is-hit");
-                    } else {
-                        lineBlock.classList.add("is-miss");
-                    }
-                }
-                if (data.hit) {
-                    Sound.hit();
-                    haptic("hit");
-                } else {
-                    Sound.miss();
-                    haptic("miss");
-                }
-            })
-            .catch(function () {
-                if (myGeneration !== generation || !run) {
-                    return;
-                }
-                lineResults[line.position] = {hit: false, label: "", start: -1, end: -1};
-                if (lineIndex === clickedIndex) {
-                    lineBlock.classList.add("is-miss");
-                }
-            });
-        tapPromises.push(promise);
-    }
+            run: run.key,
+            body: {
+                position: run.lines[index].position,
+                char_index: Number(target.getAttribute("data-index")),
+                elapsed_ms: elapsed
+            }
+        }).catch(function () {
+            return {hit: false, score: run ? run.score : 0};
+        }).then(function (result) {
+            if (mine === generation) {
+                showTap(index, result);
+            }
+        }));
+    });
 
-    function highlightAnswer(text, start, end) {
-        if (typeof start !== "number" || typeof end !== "number" || start < 0 || end <= start) {
+    function showTap(index, result) {
+        run.marks[index] = result.hit ? "hit" : "miss";
+        run.score = Math.max(run.score, result.score);
+        renderHud();
+        if (result.hit) {
+            Sound.hit();
+            scoreNode.classList.add("is-up");
+            later(function () {
+                scoreNode.classList.remove("is-up");
+            }, 240);
+        } else {
+            Sound.miss();
+        }
+        haptic(result.hit ? "hit" : "miss");
+        // Ответ мог прийти, когда на экране уже следующая реплика.
+        if (run.index !== index || !textNode.firstChild) {
             return;
         }
-        var buttons = textNode.querySelectorAll(".game-char-btn");
-        for (var i = start; i < end; i += 1) {
-            if (buttons[i]) {
-                buttons[i].classList.add("is-found");
+        stamp.hidden = false;
+        stamp.className = "game-stamp" + (result.hit ? "" : " is-miss");
+        stamp.textContent = result.hit ? "+" + result.points : texts.textMiss;
+        if (result.hit) {
+            play.classList.add("is-hit");
+            var nodes = textNode.querySelectorAll(".c");
+            for (var i = result.start; i < result.end; i += 1) {
+                nodes[i].classList.add("is-found");
             }
+        } else {
+            paper.classList.add("is-miss");
         }
-    }
-
-    if (textNode) {
-        // pointerdown, а не click: реплика может смениться, пока палец на экране.
-        textNode.addEventListener("pointerdown", handleCharacterTap);
     }
 
     function finishRun() {
-        if (!run || finishing) {
+        if (!run || run.finishing) {
             return;
         }
-        finishing = true;
-        var myGeneration = generation;
-        var activeRun = run;
-        if (finishError) {
-            finishError.hidden = true;
-        }
-        clearTimers();
-        var pending = tapPromises.slice();
-        var exitWait = new Promise(function (resolve) {
-            window.setTimeout(resolve, exitDelay);
+        run.finishing = true;
+        finishError.hidden = true;
+        var mine = generation;
+        var exit = new Promise(function (resolve) {
+            window.setTimeout(resolve, enterDelay);
         });
-        var finishPromise = Promise.all(pending).then(function () {
-            return apiFetch(finishUrl, {method: "POST", headers: runHeaders()});
+        var finished = Promise.all(run.taps).then(function () {
+            return mine === generation ? api(API + "finish", {method: "POST", run: run.key}) : null;
         });
-        Promise.all([finishPromise, exitWait])
-            .then(function (values) {
-                var response = values[0];
-                if (!response) {
-                    return null;
-                }
-                if (myGeneration !== generation) {
-                    return null;
-                }
-                if (!response.ok) {
-                    throw new Error("finish failed");
-                }
-                return response.json();
-            })
-            .then(function (data) {
-                if (myGeneration !== generation) {
-                    return;
-                }
-                finishing = false;
-                if (!data) {
-                    return;
-                }
-                Sound.finish(data.hits);
-                leaderboard = data.leaderboard || null;
-                if (currentLevel && data.score > currentLevel.best_score) {
-                    currentLevel.best_score = data.score;
-                    renderLevels();
-                }
-                showResult(data);
-            })
-            .catch(function () {
-                if (myGeneration !== generation) {
-                    return;
-                }
-                finishing = false;
-                if (finishError) {
-                    finishError.hidden = false;
-                }
-            })
-            .catch(function () {
-                /* страховка от необработанных ошибок */
-            });
+        Promise.all([finished, exit]).then(function (values) {
+            if (mine === generation) {
+                showResult(values[0]);
+            }
+        }).catch(function () {
+            if (mine === generation) {
+                run.finishing = false;
+                finishError.hidden = false;
+            }
+        });
     }
 
-    // Счёт набегает сотнями, по шагу на найденное слово.
-    function countUp(node, total) {
-        if (!node) {
+    /* Результат. */
+
+    var resultScore = find("result-score");
+
+    function stretchScore() {
+        // Ширина по итоговому числу, чтобы цифры не прыгали, пока счёт набегает.
+        var shown = resultScore.textContent;
+        resultScore.textContent = resultScore.getAttribute("data-total");
+        stretch(resultScore, resultScore.parentNode.clientWidth, resultScore.parentNode.clientHeight);
+        resultScore.textContent = shown;
+    }
+
+    function countUp(total) {
+        resultScore.setAttribute("data-total", String(total));
+        resultScore.textContent = String(total);
+        stretchScore();
+        if (reducedMotion || total === 0) {
             return;
         }
-        if (reducedMotion || !(total > 0)) {
-            node.textContent = String(total);
-            return;
+        var steps = 12;
+        for (var i = 0; i <= steps; i += 1) {
+            later(function (value) {
+                resultScore.textContent = String(value);
+            }.bind(null, Math.round(total * i / steps)), i * 60);
         }
-        var value = 0;
-        node.textContent = "0";
-        (function step() {
-            addTimer(function () {
-                value = Math.min(total, value + 100);
-                node.textContent = String(value);
-                if (value < total) {
-                    step();
-                }
-            }, 90);
-        })();
     }
 
     function showResult(data) {
-        if (!run) {
-            return;
-        }
-        countUp(scoreResultNode, data.score);
-        if (foundResultNode) {
-            foundResultNode.textContent = String(data.hits);
-        }
-        if (totalResultNode) {
-            totalResultNode.textContent = String(data.lines_total);
-        }
-        if (wordsList) {
-            wordsList.textContent = "";
-            var found = Array.isArray(data.found) ? data.found.slice() : [];
-            var lines = run.lines || [];
-            var localHits = 0;
-            for (var key in lineResults) {
-                if (Object.prototype.hasOwnProperty.call(lineResults, key) && lineResults[key].hit) {
-                    localHits += 1;
-                }
-            }
-            if (localHits === data.hits) {
-                var foundCursor = 0;
-                for (var i = 0; i < lines.length; i += 1) {
-                    var line = lines[i];
-                    var result = lineResults[line.position];
-                    var item = document.createElement("li");
-                    if (result && result.hit) {
-                        item.className = "game-word";
-                        var label = result.label || found[foundCursor] || "";
-                        if (!result.label) {
-                            foundCursor += 1;
-                        }
-                        item.textContent = label;
-                    } else {
-                        item.className = "game-word game-word--missed";
-                        item.setAttribute("aria-hidden", "true");
-                    }
-                    wordsList.appendChild(item);
-                }
+        Sound.finish(data.hits);
+        leaderboard = data.leaderboard;
+        player = {name: data.name, suggested: data.suggested_name};
+        find("record").hidden = data.score <= currentLevel.best_score;
+        find("found").textContent = data.hits + " " + texts.textOf + " " + data.lines_total;
+        find("name-score").textContent = String(data.score);
+        currentLevel.best_score = Math.max(currentLevel.best_score, data.score);
+        currentLevel.rank = currentLevel.rank || 1; // уровень сыгран: вместо прочерка — счёт
+        renderLevels();
+
+        var words = find("words");
+        words.textContent = "";
+        run.lines.forEach(function (line) {
+            var found = data.found.filter(function (item) {
+                return item.position === line.position;
+            })[0];
+            var item = element("li", "game-word" + (found ? "" : " game-word--missed"), found ? found.label : "");
+            if (found) {
+                item.appendChild(element("b", "", "+" + found.points));
             } else {
-                for (var f = 0; f < found.length; f += 1) {
-                    var foundItem = document.createElement("li");
-                    foundItem.className = "game-word";
-                    foundItem.textContent = found[f];
-                    wordsList.appendChild(foundItem);
-                }
-                var missedCount = Math.max(0, (data.lines_total || 0) - found.length);
-                for (var m = 0; m < missedCount; m += 1) {
-                    var missedItem = document.createElement("li");
-                    missedItem.className = "game-word game-word--missed";
-                    missedItem.setAttribute("aria-hidden", "true");
-                    wordsList.appendChild(missedItem);
-                }
+                item.setAttribute("aria-hidden", "true");
             }
-        }
+            words.appendChild(item);
+        });
         setView("result");
+        countUp(data.score);
     }
 
-    /* Таблица. */
+    /* Имя: четыре ячейки и сетка букв, как в аркадных автоматах. */
 
-    function loadTable() {
-        if (!currentLevel) {
+    var NAME_LENGTH = 4;
+    var PAGES = [
+        {label: "АБВ", chars: "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"},
+        {label: "ABC", chars: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+        {label: "123", chars: "1234567890"}
+    ];
+    var nameDone = find("name-done");
+    var nameError = find("name-error");
+    // fresh — на экране подсказка: первая же буква стирает её целиком.
+    var entry = {letters: [], cursor: 0, page: 0, fresh: true, from: "", saving: false};
+
+    // from — куда вернуться: "table" или "me".
+    function openName(from) {
+        var value = player.name || player.suggested;
+        entry = {
+            letters: value === "????" ? [] : Array.from(value),
+            cursor: 0,
+            page: /^[A-Z]/.test(value) ? 1 : 0,
+            fresh: true,
+            from: from,
+            saving: false
+        };
+        nameError.hidden = true;
+        if (from === "me") {
+            find("name-score").textContent = "";
+        }
+        renderName();
+        setView("name");
+    }
+
+    function typeLetter(char) {
+        if (entry.saving) {
             return;
+        }
+        if (entry.fresh) {
+            entry.letters = [];
+            entry.cursor = 0;
+            entry.fresh = false;
+        }
+        entry.cursor = Math.min(entry.cursor, NAME_LENGTH - 1);
+        entry.letters[entry.cursor] = char;
+        entry.cursor += 1;
+        Sound.key();
+        haptic("select");
+        renderName();
+    }
+
+    function eraseLetter() {
+        if (entry.saving) {
+            return;
+        }
+        if (entry.fresh) {
+            entry.cursor = entry.letters.length;
+            entry.fresh = false;
+        }
+        entry.cursor = Math.max(0, Math.min(entry.cursor, entry.letters.length) - 1);
+        entry.letters.splice(entry.cursor, 1);
+        renderName();
+    }
+
+    function keyButton(parent, label, onClick, className) {
+        var button = element("button", className, label);
+        button.type = "button";
+        button.addEventListener("click", onClick);
+        parent.appendChild(button);
+        return button;
+    }
+
+    function renderName() {
+        var slots = find("slots");
+        var tabs = find("tabs");
+        var keys = find("keys");
+        slots.textContent = "";
+        tabs.textContent = "";
+        keys.textContent = "";
+        for (var i = 0; i < NAME_LENGTH; i += 1) {
+            (function (index) {
+                var letter = entry.letters[index] || "";
+                keyButton(slots, letter, function () {
+                    entry.cursor = Math.min(index, entry.letters.length);
+                    entry.fresh = false;
+                    renderName();
+                }, "game-slot" + (index === entry.cursor ? " is-cursor" : "")).setAttribute("aria-label", texts.textSlot + " " + (index + 1) + ": " + (letter || "—"));
+            })(i);
+        }
+        PAGES.forEach(function (page, index) {
+            keyButton(tabs, page.label, function () {
+                entry.page = index;
+                renderName();
+            }).setAttribute("aria-pressed", index === entry.page ? "true" : "false");
+        });
+        keyButton(tabs, "←", eraseLetter).setAttribute("aria-label", texts.textErase);
+        keys.className = "game-keys" + (entry.page === 2 ? " game-keys--num" : "");
+        Array.from(PAGES[entry.page].chars).forEach(function (char) {
+            keyButton(keys, char, function () {
+                typeLetter(char);
+            });
+        });
+        nameDone.disabled = entry.saving || !entry.letters.length;
+        nameDone.classList.toggle("is-ready", entry.cursor >= NAME_LENGTH);
+    }
+
+    function leaveName() {
+        if (entry.from === "me") {
+            window.location.href = "/app/me";
+        } else {
+            showTable();
+        }
+    }
+
+    function saveName() {
+        if (entry.saving || !entry.letters.length) {
+            return;
+        }
+        entry.saving = true;
+        nameError.hidden = true;
+        renderName();
+        // После игры имя сохраняется по ключу попытки: initData мог истечь.
+        api(API + "name", {method: "POST", run: run ? run.key : "", body: {name: entry.letters.join("")}}).then(function (data) {
+            player.name = data.name;
+            if (leaderboard) {
+                leaderboard.rows.concat(leaderboard.me || []).forEach(function (row) {
+                    if (row.me) {
+                        row.name = data.name;
+                    }
+                });
+            }
+            Sound.hit();
+            leaveName();
+        }).catch(function () {
+            entry.saving = false;
+            nameError.hidden = false;
+            renderName();
+        });
+    }
+
+    nameDone.addEventListener("click", saveName);
+    document.addEventListener("keydown", function (event) {
+        if (view !== "name" || event.ctrlKey || event.metaKey || event.altKey) {
+            return;
+        }
+        if (event.key === "Backspace") {
+            event.preventDefault();
+            eraseLetter();
+        } else if (event.key === "Enter" && (event.target === document.body || event.target === nameDone)) {
+            event.preventDefault();
+            saveName();
+        } else if (/^[а-яёa-z0-9]$/i.test(event.key)) {
+            typeLetter(event.key.toUpperCase());
+        }
+    });
+
+    /* Таблица: приходит вместе с результатом, отдельный запрос не нужен. */
+
+    function tableRow(row) {
+        var item = element("li", row.me ? "is-me" : "");
+        var parent = item;
+        if (row.me) {
+            // Нажатие на свою строку меняет имя.
+            parent = element("button");
+            parent.type = "button";
+            parent.setAttribute("aria-label", row.rank + ". " + row.name + ", " + row.score + ". " + texts.textRename);
+            parent.addEventListener("click", function () {
+                openName("table");
+            });
+            item.appendChild(parent);
+        }
+        [row.rank, row.name, row.score].forEach(function (value) {
+            parent.appendChild(element("span", "", String(value)));
+        });
+        return item;
+    }
+
+    function showTable() {
+        var table = find("table");
+        table.textContent = "";
+        leaderboard.rows.forEach(function (row) {
+            table.appendChild(tableRow(row));
+        });
+        for (var i = leaderboard.rows.length; i < TABLE_ROWS; i += 1) {
+            var empty = element("li", "is-empty");
+            empty.setAttribute("aria-hidden", "true");
+            empty.appendChild(element("span", "", String(i + 1)));
+            table.appendChild(empty);
+        }
+        if (leaderboard.me) {
+            table.appendChild(tableRow(leaderboard.me));
         }
         setView("table");
-        if (tableStatus) {
-            tableStatus.hidden = false;
-        }
-        if (tableError) {
-            tableError.hidden = true;
-        }
-        if (tableEmpty) {
-            tableEmpty.hidden = true;
-        }
-        if (tableMe) {
-            tableMe.hidden = true;
-        }
-        if (tableBody) {
-            tableBody.textContent = "";
-        }
-        // Таблица уже пришла вместе с результатом: запрос не нужен и не зависит
-        // от 15-минутного срока initData.
-        if (leaderboard) {
-            if (tableStatus) {
-                tableStatus.hidden = true;
-            }
-            renderTable(leaderboard);
-            return;
-        }
-        apiFetch(levelUrlBase + encodeURIComponent(currentLevel.slug) + "/leaderboard", {
-            method: "GET",
-            headers: levelRequestHeaders()
-        })
-            .then(function (response) {
-                if (routeAccessError(response)) {
-                    return null;
-                }
-                if (!response.ok) {
-                    throw new Error("leaderboard request failed");
-                }
-                return response.json();
-            })
-            .then(function (data) {
-                if (!data) {
-                    return;
-                }
-                if (tableStatus) {
-                    tableStatus.hidden = true;
-                }
-                renderTable(data);
-            })
-            .catch(function () {
-                if (view !== "table") {
-                    return;
-                }
-                if (tableStatus) {
-                    tableStatus.hidden = true;
-                }
-                if (tableError) {
-                    tableError.hidden = false;
-                }
-            });
     }
 
-    function makeTableRow(row) {
-        var tr = document.createElement("tr");
-        if (row.me) {
-            tr.className = "is-me";
-        }
-        var rank = document.createElement("td");
-        rank.textContent = String(row.rank);
-        var name = document.createElement("td");
-        name.textContent = row.name || "";
-        var score = document.createElement("td");
-        score.textContent = String(row.score);
-        tr.appendChild(rank);
-        tr.appendChild(name);
-        tr.appendChild(score);
-        return tr;
-    }
+    /* Кнопки и выход. */
 
-    function renderTable(data) {
-        var rows = Array.isArray(data.rows) ? data.rows : [];
-        if (tableBody) {
-            tableBody.textContent = "";
-            if (rows.length === 0 && tableEmpty) {
-                tableEmpty.hidden = false;
-            } else if (tableEmpty) {
-                tableEmpty.hidden = true;
-            }
-            for (var i = 0; i < rows.length; i += 1) {
-                tableBody.appendChild(makeTableRow(rows[i]));
-            }
+    find("retry").addEventListener("click", loadLevels);
+    find("finish-retry").addEventListener("click", finishRun);
+    find("next").addEventListener("click", function () {
+        if (player.name) {
+            showTable();
+        } else {
+            openName("table");
         }
-        if (tableMe && tableMeRow) {
-            tableMeRow.textContent = "";
-            if (data.me) {
-                tableMe.hidden = false;
-                var table = document.createElement("table");
-                table.className = "game-table";
-                var body = document.createElement("tbody");
-                body.appendChild(makeTableRow(data.me));
-                table.appendChild(body);
-                tableMeRow.appendChild(table);
-            } else {
-                tableMe.hidden = true;
-            }
-        }
-    }
-
-    /* Кнопки и состояния. */
-
-    var retryButton = root.querySelector("[data-game-retry]");
-    if (retryButton) {
-        retryButton.addEventListener("click", function () {
-            loadLevels();
-        });
-    }
-    var runRetryButton = root.querySelector("[data-game-run-retry]");
-    if (runRetryButton) {
-        runRetryButton.addEventListener("click", function () {
-            if (currentLevel) {
-                Sound.unlock();
-                startLevel(currentLevel);
-            }
-        });
-    }
-    var finishRetryButton = root.querySelector("[data-game-finish-retry]");
-    if (finishRetryButton) {
-        finishRetryButton.addEventListener("click", function () {
-            if (run) {
-                finishRun();
-            }
-        });
-    }
+    });
+    find("play-again").addEventListener("click", function () {
+        startLevel(currentLevel);
+    });
     var backButtons = root.querySelectorAll("[data-game-back]");
     for (var b = 0; b < backButtons.length; b += 1) {
-        backButtons[b].addEventListener("click", function () {
-            abortToLevels();
-        });
-    }
-    var toTableButton = root.querySelector("[data-game-to-table]");
-    if (toTableButton) {
-        toTableButton.addEventListener("click", function () {
-            loadTable();
-        });
-    }
-    var tableRetryButton = root.querySelector("[data-game-table-retry]");
-    if (tableRetryButton) {
-        tableRetryButton.addEventListener("click", function () {
-            loadTable();
-        });
-    }
-    if (playAgainButton) {
-        playAgainButton.addEventListener("click", function () {
-            if (currentLevel) {
-                Sound.unlock();
-                startLevel(currentLevel);
-            }
-        });
+        backButtons[b].addEventListener("click", backToLevels);
     }
 
+    // Системная кнопка «Назад», см. initBackButton в miniapp.js.
     document.addEventListener("misk:back", function (event) {
-        if (view === "play" || view === "result" || view === "table") {
-            if (event && typeof event.preventDefault === "function") {
-                event.preventDefault();
-            }
-            abortToLevels();
+        if (view === "name" && entry.from === "table") {
+            event.preventDefault();
+            showTable();
+        } else if (view === "play" || view === "result" || view === "table") {
+            event.preventDefault();
+            backToLevels();
         }
     });
 
     document.addEventListener("visibilitychange", function () {
-        if (document.hidden) {
-            if (starting || (view === "play" && run)) {
-                abortToLevels();
-            } else {
-                Sound.stopAll();
-            }
+        if (!document.hidden) {
+            return;
+        }
+        if (view === "play" || starting) {
+            backToLevels();
+        } else {
+            Sound.stopAll();
         }
     });
-
     window.addEventListener("pagehide", function () {
-        clearTimers();
-        Sound.stopAll();
-        if (view === "play" && run) {
-            generation += 1;
+        if (view === "play" || starting) {
+            backToLevels();
         }
     });
 
@@ -1231,6 +1092,5 @@
         setView("telegram");
         return;
     }
-    setView("loading");
     loadLevels();
 })();

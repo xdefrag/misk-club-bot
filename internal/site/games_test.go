@@ -202,7 +202,7 @@ func TestGameAPITapFinishFlowAndErrors(t *testing.T) {
 	initData := validInitData(t)
 
 	// Промах и попадание считает сервер; ключ попытки работает без initData.
-	hitRec := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", token, `{"position":1,"char_index":2}`)
+	hitRec := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", token, `{"position":1,"char_index":2,"elapsed_ms":0}`)
 	require.Equal(t, http.StatusOK, hitRec.Code, hitRec.Body.String())
 	var hit map[string]any
 	require.NoError(t, json.Unmarshal(hitRec.Body.Bytes(), &hit))
@@ -213,21 +213,22 @@ func TestGameAPITapFinishFlowAndErrors(t *testing.T) {
 	assert.Equal(t, float64(6), hit["end"])
 	assert.Equal(t, "zigzag", hit["label"])
 
-	repeatRec := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", token, `{"position":1,"char_index":2}`)
+	repeatRec := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", token, `{"position":1,"char_index":2,"elapsed_ms":0}`)
 	assert.Equal(t, http.StatusConflict, repeatRec.Code)
 
 	// Неверные позиция и номер символа не тратят реплику.
 	for _, payload := range []string{
-		`{"position":99,"char_index":2}`,
-		`{"position":2,"char_index":99}`,
-		`{"position":2,"char_index":-1}`,
+		`{"position":99,"char_index":2,"elapsed_ms":0}`,
+		`{"position":2,"char_index":99,"elapsed_ms":0}`,
+		`{"position":2,"char_index":-1,"elapsed_ms":0}`,
 		`{}`,
+		`{"position":2,"char_index":0}`,
 	} {
 		invalid := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", token, payload)
 		assert.Equal(t, http.StatusUnprocessableEntity, invalid.Code, payload)
 	}
 
-	missRec := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", token, `{"position":2,"char_index":0}`)
+	missRec := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", token, `{"position":2,"char_index":0,"elapsed_ms":0}`)
 	require.Equal(t, http.StatusOK, missRec.Code, missRec.Body.String())
 	var miss map[string]any
 	require.NoError(t, json.Unmarshal(missRec.Body.Bytes(), &miss))
@@ -240,17 +241,17 @@ func TestGameAPITapFinishFlowAndErrors(t *testing.T) {
 
 	badJSON := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", token, `{`)
 	assert.Equal(t, http.StatusBadRequest, badJSON.Code)
-	tooLarge := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", token, `{"position":1,"char_index":2,"pad":"`+strings.Repeat("a", 5000)+`"}`)
+	tooLarge := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", token, `{"position":1,"char_index":2,"elapsed_ms":0,"pad":"`+strings.Repeat("a", 5000)+`"}`)
 	assert.Equal(t, http.StatusRequestEntityTooLarge, tooLarge.Code)
 
 	finishRec := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/finish", "", token, "")
 	require.Equal(t, http.StatusOK, finishRec.Code, finishRec.Body.String())
 	var finished struct {
-		Score       int64    `json:"score"`
-		MaxScore    int64    `json:"max_score"`
-		Hits        int64    `json:"hits"`
-		LinesTotal  int64    `json:"lines_total"`
-		Found       []string `json:"found"`
+		Score       int64             `json:"score"`
+		MaxScore    int64             `json:"max_score"`
+		Hits        int64             `json:"hits"`
+		LinesTotal  int64             `json:"lines_total"`
+		Found       []store.GameFound `json:"found"`
 		Leaderboard struct {
 			Rows []struct {
 				Rank  int    `json:"rank"`
@@ -268,10 +269,10 @@ func TestGameAPITapFinishFlowAndErrors(t *testing.T) {
 	assert.Equal(t, int64(200), finished.MaxScore)
 	assert.Equal(t, int64(1), finished.Hits)
 	assert.Equal(t, int64(2), finished.LinesTotal)
-	assert.Equal(t, []string{"zigzag"}, finished.Found)
+	assert.Equal(t, []store.GameFound{{Position: 1, Label: "zigzag", Points: 100}}, finished.Found)
 	require.Len(t, finished.Leaderboard.Rows, 1)
 	assert.Equal(t, 1, finished.Leaderboard.Rows[0].Rank)
-	assert.Equal(t, "Тест", finished.Leaderboard.Rows[0].Name)
+	assert.Equal(t, "ТЕСТ", finished.Leaderboard.Rows[0].Name)
 	assert.Equal(t, int64(100), finished.Leaderboard.Rows[0].Score)
 	assert.True(t, finished.Leaderboard.Rows[0].Me)
 	assert.Nil(t, finished.Leaderboard.Me)
@@ -280,23 +281,23 @@ func TestGameAPITapFinishFlowAndErrors(t *testing.T) {
 	repeatFinish := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/finish", "", token, "")
 	require.Equal(t, http.StatusOK, repeatFinish.Code)
 	var repeated struct {
-		Score int64    `json:"score"`
-		Found []string `json:"found"`
+		Score int64             `json:"score"`
+		Found []store.GameFound `json:"found"`
 	}
 	require.NoError(t, json.Unmarshal(repeatFinish.Body.Bytes(), &repeated))
 	assert.Equal(t, finished.Score, repeated.Score)
 	assert.Equal(t, finished.Found, repeated.Found)
 
-	tapAfterFinish := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", token, `{"position":2,"char_index":0}`)
+	tapAfterFinish := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", token, `{"position":2,"char_index":0,"elapsed_ms":0}`)
 	assert.Equal(t, http.StatusConflict, tapAfterFinish.Code)
 
 	// Ключ истёкшей попытки: 5 минут от старта, дальше 410.
 	expiringToken, _ := startGameRunAPI(t, handler)
 	clock.Set(fixedNow().Add(300 * time.Second))
-	atLimit := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", expiringToken, `{"position":1,"char_index":0}`)
+	atLimit := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", expiringToken, `{"position":1,"char_index":0,"elapsed_ms":0}`)
 	require.Equal(t, http.StatusOK, atLimit.Code, atLimit.Body.String())
 	clock.Set(fixedNow().Add(301 * time.Second))
-	expiredTap := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", expiringToken, `{"position":2,"char_index":0}`)
+	expiredTap := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", expiringToken, `{"position":2,"char_index":0,"elapsed_ms":0}`)
 	assert.Equal(t, http.StatusGone, expiredTap.Code)
 	expiredFinish := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/finish", "", expiringToken, "")
 	assert.Equal(t, http.StatusGone, expiredFinish.Code)
@@ -308,18 +309,18 @@ func TestGameAPITapFinishFlowAndErrors(t *testing.T) {
 		"auth_date": strconv.FormatInt(fixedNow().Unix()-30, 10),
 		"user":      `{"id":43,"first_name":"Другой","username":"other"}`,
 	})
-	foreignTap := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", otherInit, foreignToken, `{"position":1,"char_index":2}`)
+	foreignTap := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", otherInit, foreignToken, `{"position":1,"char_index":2,"elapsed_ms":0}`)
 	assert.Equal(t, http.StatusForbidden, foreignTap.Code)
 	staleInit := signedInitData(t, testBotToken, map[string]string{
 		"auth_date": strconv.FormatInt(fixedNow().Unix()-1000, 10),
 		"user":      testUserJSON,
 	})
-	staleTap := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", staleInit, foreignToken, `{"position":1,"char_index":2}`)
+	staleTap := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", staleInit, foreignToken, `{"position":1,"char_index":2,"elapsed_ms":0}`)
 	require.Equal(t, http.StatusOK, staleTap.Code, staleTap.Body.String())
 
-	missingKey := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", "", `{"position":1,"char_index":2}`)
+	missingKey := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", "", `{"position":1,"char_index":2,"elapsed_ms":0}`)
 	assert.Equal(t, http.StatusUnauthorized, missingKey.Code)
-	unknownKey := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", "unknown-key", `{"position":1,"char_index":2}`)
+	unknownKey := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", "unknown-key", `{"position":1,"char_index":2,"elapsed_ms":0}`)
 	assert.Equal(t, http.StatusNotFound, unknownKey.Code)
 	unknownFinish := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/finish", "", "unknown-key", "")
 	assert.Equal(t, http.StatusNotFound, unknownFinish.Code)
@@ -379,10 +380,10 @@ func TestGameLeaderboardAPI(t *testing.T) {
 	finish := func(token string, user int64, startedAt int64, hit bool) {
 		line := start(user, token, startedAt)
 		if hit {
-			_, err := st.TapGameLine(ctx, token, line.Position, line.AnswerStart, startedAt+1)
+			_, err := st.TapGameLine(ctx, token, line.Position, line.AnswerStart, 0, startedAt+1)
 			require.NoError(t, err)
 		} else {
-			_, err := st.TapGameLine(ctx, token, line.Position, 0, startedAt+1)
+			_, err := st.TapGameLine(ctx, token, line.Position, 0, 0, startedAt+1)
 			require.NoError(t, err)
 		}
 		_, err := st.FinishGameRun(ctx, token, startedAt+2)
@@ -411,10 +412,10 @@ func TestGameLeaderboardAPI(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
 	require.Len(t, payload.Rows, 2)
-	assert.Equal(t, "other", payload.Rows[0].Name, "пустое имя заменяется username")
+	assert.Equal(t, "OTHE", payload.Rows[0].Name, "без имени показывается начало username")
 	assert.Equal(t, int64(100), payload.Rows[0].Score)
 	assert.False(t, payload.Rows[0].Me)
-	assert.Equal(t, "Тест", payload.Rows[1].Name)
+	assert.Equal(t, "ТЕСТ", payload.Rows[1].Name)
 	assert.Equal(t, int64(0), payload.Rows[1].Score)
 	assert.True(t, payload.Rows[1].Me)
 	assert.Nil(t, payload.Me)
@@ -450,7 +451,7 @@ func TestGamePagesNavigationAndVersionedAssets(t *testing.T) {
 	assert.Contains(t, gamesBody, `href="/app/games/knowledge"`)
 	assert.Contains(t, gamesBody, "Секретные знания")
 	assert.Contains(t, gamesBody, "Играть")
-	assert.Contains(t, gamesBody, `viewBox="0 0 16 16"`)
+	assert.Contains(t, gamesBody, `viewBox="0 0 32 32"`)
 	assert.Contains(t, gamesBody, `shape-rendering="crispEdges"`)
 	characterPattern := regexp.MustCompile(`/static/games/knowledge/(burroughs-chan|captain-mission)\.png\?v=[0-9a-f]{8}`)
 	matches := characterPattern.FindAllString(gamesBody, -1)
@@ -467,10 +468,10 @@ func TestGamePagesNavigationAndVersionedAssets(t *testing.T) {
 	require.NotEmpty(t, scriptMatch)
 	assert.Contains(t, knowledgeBody, "/static/miniapp.js?v=")
 	for _, state := range []string{"loading", "error", "expired", "nonmember", "empty", "telegram"} {
-		assert.Contains(t, knowledgeBody, `data-game-state="`+state+`"`)
+		assert.Contains(t, knowledgeBody, `data-game-view="`+state+`"`)
 	}
-	assert.Contains(t, knowledgeBody, "data-levels-url")
-	assert.Contains(t, knowledgeBody, "data-game-levels-list")
+	assert.Contains(t, knowledgeBody, "data-game-paper")
+	assert.Contains(t, knowledgeBody, "data-game-levels")
 	assert.GreaterOrEqual(t, len(characterPattern.FindAllString(knowledgeBody, -1)), 2)
 
 	// Статика с версионированным URL отдаётся.
@@ -481,4 +482,43 @@ func TestGamePagesNavigationAndVersionedAssets(t *testing.T) {
 	image := request(t, handler, http.MethodGet, imageURL)
 	require.Equal(t, http.StatusOK, image.Code)
 	assert.Equal(t, "image/png", image.Header().Get("Content-Type"))
+}
+
+func TestGameNameAPIAndProfile(t *testing.T) {
+	st, handler, _ := newGameSite(t)
+	me := func() map[string]any {
+		rec := gameRequest(t, handler, http.MethodGet, "/api/miniapp/me", validInitData(t), "", "")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var payload map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+		games, _ := payload["games"].(map[string]any)
+		return games
+	}
+	assert.Nil(t, me(), "без импортированных уровней блока нет")
+	seedFictionalGame(t, st)
+	games := me()
+	assert.Equal(t, "", games["name"])
+	assert.Equal(t, "ТЕСТ", games["suggested_name"])
+	level := games["levels"].([]any)[0].(map[string]any)
+	assert.Equal(t, float64(0), level["rank"])
+	assert.Equal(t, float64(200), level["max_score"])
+
+	const path = "/api/miniapp/games/name"
+	token, _ := startGameRunAPI(t, handler)
+	// После игры хватает ключа попытки, из профиля — initData.
+	rec := gameRequest(t, handler, http.MethodPost, path, "", token, `{"name":"лис"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.JSONEq(t, `{"name":"ЛИС"}`, rec.Body.String())
+	rec = gameRequest(t, handler, http.MethodPost, path, validInitData(t), "", `{"name":"fox1"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, http.StatusUnprocessableEntity, gameRequest(t, handler, http.MethodPost, path, "", token, `{"name":"слишком"}`).Code)
+	assert.Equal(t, http.StatusUnauthorized, gameRequest(t, handler, http.MethodPost, path, "", "", `{"name":"FOX"}`).Code)
+	assert.Equal(t, http.StatusNotFound, gameRequest(t, handler, http.MethodPost, path, "", "nope", `{"name":"FOX"}`).Code)
+
+	finish := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/finish", "", token, "")
+	require.Equal(t, http.StatusOK, finish.Code)
+	assert.Contains(t, finish.Body.String(), `"name":"FOX1"`)
+	level = me()["levels"].([]any)[0].(map[string]any)
+	assert.Equal(t, float64(1), level["rank"])
+	assert.Equal(t, float64(1), level["players"])
 }

@@ -92,18 +92,20 @@
         document.documentElement.classList.add("has-tg-back");
     }
 
-    // Пара пиксельных персонажей: наибольший размер, при котором пиксель рисунка
-    // занимает целое число физических пикселей (docs/pixel-characters.md).
-    function layoutPixelPairs() {
-        var pairs = document.querySelectorAll("[data-pixel-pair]");
+    // Масштаб пиксельных персонажей (--s): наибольший, при котором пиксель рисунка
+    // занимает целое число физических. Атрибут — ширина блока в пикселях рисунка.
+    function layoutPixels() {
+        var nodes = document.querySelectorAll("[data-pixel-scale]");
         var dpr = window.devicePixelRatio || 1;
-        for (var index = 0; index < pairs.length; index += 1) {
-            var scale = Math.max(1, Math.floor(pairs[index].clientWidth * dpr / 256));
-            pairs[index].style.setProperty("--char-size", 128 * scale / dpr + "px");
+        for (var index = 0; index < nodes.length; index += 1) {
+            var node = nodes[index];
+            var scale = node.clientWidth / Number(node.getAttribute("data-pixel-scale"));
+            node.style.setProperty("--s", Math.max(1, Math.floor(scale * dpr + 0.001)) / dpr);
         }
     }
-    layoutPixelPairs();
-    window.addEventListener("resize", layoutPixelPairs);
+    layoutPixels();
+    window.addEventListener("resize", layoutPixels);
+    document.addEventListener("misk:layout", layoutPixels);
 
     var telegramLinks = document.querySelectorAll("a[data-telegram-link]");
     for (var i = 0; i < telegramLinks.length; i += 1) {
@@ -294,7 +296,11 @@
             setText("[data-rsvp-meeting]", rsvp.meeting_label, root);
             var label = root.querySelector("[data-rsvp-state-label='" + rsvp.state + "']");
             setText("[data-rsvp-state]", label ? label.textContent : "", root);
+            setText("[data-rsvp-date]", rsvp.date, root);
+            setText("[data-rsvp-when]", rsvp.when, root);
+            root.querySelector("[data-rsvp-state]").setAttribute("data-value", rsvp.state);
         }
+        renderGames(root, data.games);
 
         var survey = data.survey;
         if (!survey || !survey.available) {
@@ -307,11 +313,16 @@
         var open = root.querySelector("[data-survey-open]");
         if (open) {
             open.hidden = survey.state !== "open" || survey.answered;
+            // Анкета, которая ждёт ответа, важнее результатов игр.
+            var games = root.querySelector("[data-games]");
+            if (!open.hidden && games && surveyBlock) {
+                games.parentNode.insertBefore(surveyBlock, games);
+            }
         }
         var link = root.querySelector("[data-survey-link]");
         if (link) {
             link.href = "/app/survey/" + survey.id;
-            link.hidden = false;
+            link.hidden = survey.state !== "open" || survey.answered;
         }
         var available = root.querySelector("[data-summary-available]");
         var locked = root.querySelector("[data-summary-locked]");
@@ -338,6 +349,69 @@
                 blockSummary.hidden = true;
             }
         }
+    }
+
+    function element(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) {
+            node.className = className;
+        }
+        if (text !== undefined) {
+            node.textContent = text;
+        }
+        return node;
+    }
+
+    // Имя из игры — по букве в ячейке; результаты — строка на уровень.
+    function renderGames(root, games) {
+        if (!games || !games.levels || !games.levels.length) {
+            return;
+        }
+        var name = root.querySelector("[data-me-name]");
+        if (games.name) {
+            var letters = Array.from(games.name);
+            name.textContent = "";
+            for (var index = 0; index < 4; index += 1) {
+                var cell = element("span", "", letters[index] || "");
+                cell.setAttribute("aria-hidden", "true");
+                name.appendChild(cell);
+            }
+            name.setAttribute("aria-label", games.name);
+            name.hidden = false;
+            root.querySelector("[data-me-id]").classList.remove("me-id--noname");
+        }
+
+        var rows = root.querySelector("[data-games-rows]");
+        rows.textContent = "";
+        function number(value, total) {
+            var cell = element("td");
+            cell.appendChild(element("span", "me-games__num", String(value)));
+            cell.appendChild(element("span", "me-games__of", "/" + total));
+            return cell;
+        }
+        function link(className, text) {
+            var node = element("a", className, text);
+            node.href = "/app/games/knowledge";
+            return node;
+        }
+        games.levels.forEach(function (level) {
+            var row = element("tr");
+            var title = element("th");
+            title.scope = "row";
+            title.appendChild(link("me-games__level", level.title));
+            row.appendChild(title);
+            if (level.rank > 0) {
+                row.appendChild(number(level.best_score, level.max_score));
+                row.appendChild(number(level.rank, level.players));
+            } else {
+                var play = element("td", "me-games__play");
+                play.colSpan = 2;
+                play.appendChild(link("", rows.getAttribute("data-play-text")));
+                row.appendChild(play);
+            }
+            rows.appendChild(row);
+        });
+        root.querySelector("[data-games]").hidden = false;
     }
 
     function initSurvey(root) {

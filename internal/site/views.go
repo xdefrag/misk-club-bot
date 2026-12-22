@@ -280,46 +280,52 @@ type appTexts struct {
 	PostgenInvertOn                  string
 	PostgenInvertOff                 string
 
-	GamesTitle            string
-	GamesHeading          string
-	GamesBanner           string
-	GamesPlay             string
-	GameBurroughsAlt      string
-	GameCaptainAlt        string
-	KnowledgeTitle        string
-	KnowledgeHeading      string
-	GameLoading           string
-	GameRetry             string
-	GameNetworkError      string
-	GameExpired           string
-	GameMemberRequired    string
-	GameTelegramRequired  string
-	GameEmpty             string
-	GameBest              string
-	GameNoScore           string
-	GameLevelRunError     string
-	GameFinishError       string
-	GameFinishRetry       string
-	GameScoreLabel        string
-	GameLineLabel         string
-	GameSoundOn           string
-	GameSoundOff          string
-	GameSoundToggle       string
-	GameSpeakerBurroughs  string
-	GameSpeakerMission    string
-	GameResultHeading     string
-	GameFound             string
-	GameOf                string
-	GameFoundWords        string
-	GameToTable           string
-	GameTableHeading      string
-	GameRank              string
-	GamePlayer            string
-	GameTableScore        string
-	GameYourPlace         string
-	GamePlayAgain         string
-	GameBackLevels        string
-	GameTableEmpty        string
+	GamesTitle           string
+	GamesHeading         string
+	GamesBanner          string
+	GamesPlay            string
+	GameBurroughsAlt     string
+	GameCaptainAlt       string
+	KnowledgeTitle       string
+	KnowledgeHeading     string
+	GameLoading          string
+	GameRetry            string
+	GameNetworkError     string
+	GameExpired          string
+	GameMemberRequired   string
+	GameTelegramRequired string
+	GameEmpty            string
+	GameBest             string
+	GameNoScore          string
+	GameLevelRunError    string
+	GameFinishError      string
+	GameFinishRetry      string
+	GameScoreLabel       string
+	GameLineLabel        string
+	GameSoundToggle      string
+	GameSpeakerBurroughs string
+	GameSpeakerMission   string
+	GameResultHeading    string
+	GameOf               string
+	GameTableHeading     string
+	GameRank             string
+	GameTableScore       string
+	GamePlayAgain        string
+	GameBackLevels       string
+	GameLevelLabel       string
+	GameLinesCount       string
+	GameStart            string
+	GameRule1            string
+	GameRule2            string
+	GameRule3            string
+	GameMiss             string
+	GameRecord           string
+	GameNext             string
+	GameNameHeading      string
+	GameNameDone         string
+	GameNameError        string
+	GameNameErase        string
+	GameNameSlot         string
 }
 
 type appPage struct {
@@ -531,24 +537,30 @@ func (s *Server) loadAppTexts(ctx context.Context) (appTexts, error) {
 		{"site.miniapp.games.finish_retry", &texts.GameFinishRetry},
 		{"site.miniapp.games.score", &texts.GameScoreLabel},
 		{"site.miniapp.games.line", &texts.GameLineLabel},
-		{"site.miniapp.games.sound_on", &texts.GameSoundOn},
-		{"site.miniapp.games.sound_off", &texts.GameSoundOff},
 		{"site.miniapp.games.sound_toggle", &texts.GameSoundToggle},
 		{"site.miniapp.games.speaker_burroughs", &texts.GameSpeakerBurroughs},
 		{"site.miniapp.games.speaker_mission", &texts.GameSpeakerMission},
 		{"site.miniapp.games.result_heading", &texts.GameResultHeading},
-		{"site.miniapp.games.found", &texts.GameFound},
 		{"site.miniapp.games.of", &texts.GameOf},
-		{"site.miniapp.games.found_words", &texts.GameFoundWords},
-		{"site.miniapp.games.to_table", &texts.GameToTable},
 		{"site.miniapp.games.table_heading", &texts.GameTableHeading},
 		{"site.miniapp.games.rank", &texts.GameRank},
-		{"site.miniapp.games.player", &texts.GamePlayer},
 		{"site.miniapp.games.table_score", &texts.GameTableScore},
-		{"site.miniapp.games.your_place", &texts.GameYourPlace},
 		{"site.miniapp.games.play_again", &texts.GamePlayAgain},
 		{"site.miniapp.games.back_levels", &texts.GameBackLevels},
-		{"site.miniapp.games.table_empty", &texts.GameTableEmpty},
+		{"site.miniapp.games.level", &texts.GameLevelLabel},
+		{"site.miniapp.games.lines_count", &texts.GameLinesCount},
+		{"site.miniapp.games.start", &texts.GameStart},
+		{"site.miniapp.games.rule_1", &texts.GameRule1},
+		{"site.miniapp.games.rule_2", &texts.GameRule2},
+		{"site.miniapp.games.rule_3", &texts.GameRule3},
+		{"site.miniapp.games.miss", &texts.GameMiss},
+		{"site.miniapp.games.record", &texts.GameRecord},
+		{"site.miniapp.games.next", &texts.GameNext},
+		{"site.miniapp.games.name_heading", &texts.GameNameHeading},
+		{"site.miniapp.games.name_done", &texts.GameNameDone},
+		{"site.miniapp.games.name_error", &texts.GameNameError},
+		{"site.miniapp.games.name_erase", &texts.GameNameErase},
+		{"site.miniapp.games.name_slot", &texts.GameNameSlot},
 	}
 	for _, field := range fields {
 		value, err := s.text(ctx, field.key, nil)

@@ -20,7 +20,10 @@ import (
 type miniAppRSVPState struct {
 	Available    bool   `json:"available"`
 	MeetingLabel string `json:"meeting_label,omitempty"`
-	State        string `json:"state,omitempty"`
+	// Date и When — те же дата и время для крупного вывода: «25.12» и «Пятница, 19:00».
+	Date  string `json:"date,omitempty"`
+	When  string `json:"when,omitempty"`
+	State string `json:"state,omitempty"`
 }
 
 // miniAppTopicCount — обезличенное число выборов темы.
@@ -77,6 +80,8 @@ func (s *Server) memberPersonalData(ctx context.Context, userID int64) (*miniApp
 	case err == nil:
 		rsvp = &miniAppRSVPState{Available: true, State: "none"}
 		start := time.Unix(round.StartsAt, 0).In(texts.Location())
+		rsvp.Date = start.Format("02.01")
+		rsvp.When = texts.Weekday(start) + ", " + texts.Clock(start)
 		label, labelErr := s.text(ctx, "site.miniapp.me.rsvp_meeting", map[string]any{
 			"Date": texts.Date(start),
 			"Time": texts.Clock(start),
