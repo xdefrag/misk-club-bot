@@ -47,6 +47,9 @@ type Server struct {
 	appStyles  template.CSS
 	appJS      string
 	postgenJS  string
+	gameJS     string
+	burroughs  string
+	captain    string
 	static     http.Handler
 	miniapp    MiniAppDependencies
 	membership *membershipCache
@@ -80,6 +83,21 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 		return nil, err
 	}
 	postgenJSSum := sha256.Sum256(postgenJS)
+	gameJS, err := assets.ReadFile("static/game.js")
+	if err != nil {
+		return nil, err
+	}
+	gameJSSum := sha256.Sum256(gameJS)
+	burroughs, err := assets.ReadFile("static/games/knowledge/burroughs-chan.png")
+	if err != nil {
+		return nil, err
+	}
+	burroughsSum := sha256.Sum256(burroughs)
+	captain, err := assets.ReadFile("static/games/knowledge/captain-mission.png")
+	if err != nil {
+		return nil, err
+	}
+	captainSum := sha256.Sum256(captain)
 	staticFS, err := fs.Sub(assets, "static")
 	if err != nil {
 		return nil, err
@@ -97,6 +115,9 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 		appStyles:  template.CSS(appCSS),
 		appJS:      "/static/miniapp.js?v=" + hex.EncodeToString(appJSSum[:4]),
 		postgenJS:  "/static/postgen.js?v=" + hex.EncodeToString(postgenJSSum[:4]),
+		gameJS:     "/static/game.js?v=" + hex.EncodeToString(gameJSSum[:4]),
+		burroughs:  "/static/games/knowledge/burroughs-chan.png?v=" + hex.EncodeToString(burroughsSum[:4]),
+		captain:    "/static/games/knowledge/captain-mission.png?v=" + hex.EncodeToString(captainSum[:4]),
 		static:     http.FileServer(http.FS(staticFS)),
 		miniapp:    miniapp,
 		membership: newMembershipCache(membershipCacheTTL, now),
@@ -156,6 +177,8 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/app/archive", s.appArchive)
 		r.Get("/app/meetings/{slug}", s.appMeeting)
 		r.Get("/app/me", s.appMe)
+		r.Get("/app/games", s.appGames)
+		r.Get("/app/games/knowledge", s.appKnowledge)
 		r.Get("/app/survey/{id}", s.appSurvey)
 		r.Get("/postgen", s.postgen)
 		r.Group(func(r chi.Router) {
@@ -163,6 +186,11 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/api/miniapp/me", s.miniAppMe)
 			r.Get("/api/miniapp/survey/{id}", s.miniAppSurvey)
 			r.Post("/api/miniapp/survey/{id}", s.miniAppSurveySubmit)
+			r.Get("/api/miniapp/games/knowledge", s.miniAppGameLevels)
+			r.Post("/api/miniapp/games/knowledge/levels/{level}/runs", s.miniAppGameStart)
+			r.Get("/api/miniapp/games/knowledge/levels/{level}/leaderboard", s.miniAppGameLeaderboard)
+			r.Post("/api/miniapp/games/taps", s.miniAppGameTap)
+			r.Post("/api/miniapp/games/finish", s.miniAppGameFinish)
 		})
 	})
 	r.NotFound(s.notFound)
@@ -467,6 +495,27 @@ func (s *Server) appMe(w http.ResponseWriter, r *http.Request) {
 	}
 	page.Title = loaded["site.miniapp.me.title"]
 	s.render(r.Context(), w, "app_me", page)
+}
+
+func (s *Server) appGames(w http.ResponseWriter, r *http.Request) {
+	page, err := s.appPageBase(r.Context(), "games")
+	if err != nil {
+		s.fail(w, r, errorCode(err), err)
+		return
+	}
+	page.Title = page.GamesTitle
+	s.render(r.Context(), w, "app_games", page)
+}
+
+func (s *Server) appKnowledge(w http.ResponseWriter, r *http.Request) {
+	page, err := s.appPageBase(r.Context(), "games")
+	if err != nil {
+		s.fail(w, r, errorCode(err), err)
+		return
+	}
+	page.Title = page.KnowledgeTitle
+	page.GameJS = s.gameJS
+	s.render(r.Context(), w, "app_knowledge", page)
 }
 
 // legacyMeeting перенаправляет старые адреса страниц встреч на новый раздел.

@@ -213,6 +213,43 @@ misk archive import deploy/archive
 
 Для прода используйте сервис `misk-prod`, том `misk_prod-data` и образ с тегом из `/opt/misk/.env`.
 
+### Наполнение играми
+
+Содержание игры лежит вне репозитория: локально в `deploy/games/` (каталог исключён из git и Docker), на хосте — в отдельном каталоге, который монтируется в контейнер при импорте. Команде нужен только `MISK_DATA_DIR`, токен бота не требуется.
+
+```sh
+misk games import <файл>
+```
+
+Импорт проверяет файл целиком и выполняет изменения одной транзакцией: ошибка откатывает всё. Повторный запуск обновляет уровень по `(game, slug)` и заменяет его реплики, сохраняя попытки, очки и историю нажатий. В логах и ошибках нет текстов реплик и ответов — только номер реплики.
+
+На хосте (пример для staging):
+
+```sh
+ssh deploy@misk.club mkdir -p /tmp/misk-games
+scp deploy/games/knowledge.json deploy@misk.club:/tmp/misk-games/
+```
+
+Затем на хосте:
+
+```sh
+sudo bash -c '
+  set -eu
+  cd /opt/misk
+  docker compose stop misk-staging
+  docker run --rm --user 65532:65532 \
+    -e MISK_DATA_DIR=/data \
+    -v misk_staging-data:/data \
+    -v /tmp/misk-games:/games:ro \
+    ghcr.io/xdefrag/misk-club-bot:staging games import /games/knowledge.json
+  rm -r /tmp/misk-games
+  docker compose start misk-staging
+  /opt/misk/wait-healthy.sh misk-staging 90
+'
+```
+
+Для прода используйте сервис `misk-prod`, том `misk_prod-data` и образ с тегом из `/opt/misk/.env`. База staging каждую ночь заменяется снимком прода, поэтому после синхронизации содержание игр на staging импортируют заново, пока его нет в базе прода.
+
 ### Firewall и SSH
 
 - Правила nftables лежат только в таблице `inet misk`. Перечитать их: `nft -f /etc/misk/firewall.nft`. Команда `flush ruleset` на хосте запрещена: она удалит таблицы Docker.

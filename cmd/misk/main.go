@@ -59,6 +59,18 @@ func main() {
 					},
 				},
 			},
+			{
+				Name:  "games",
+				Usage: "операции с играми",
+				Commands: []*cli.Command{
+					{
+						Name:      "import",
+						Usage:     "импортировать содержание игры из файла",
+						ArgsUsage: "<файл>",
+						Action:    runGamesImport,
+					},
+				},
+			},
 		},
 	}
 	if err := cmd.Run(context.Background(), os.Args); err != nil {

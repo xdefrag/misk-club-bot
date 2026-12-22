@@ -116,6 +116,7 @@ type appTexts struct {
 	NavLabel         string
 	NavAfisha        string
 	NavArchive       string
+	NavGames         string
 	NavMe            string
 	ArchiveHeading   string
 	NoTopics         string
@@ -278,6 +279,47 @@ type appTexts struct {
 	PostgenReadoutInk                string
 	PostgenInvertOn                  string
 	PostgenInvertOff                 string
+
+	GamesTitle            string
+	GamesHeading          string
+	GamesBanner           string
+	GamesPlay             string
+	GameBurroughsAlt      string
+	GameCaptainAlt        string
+	KnowledgeTitle        string
+	KnowledgeHeading      string
+	GameLoading           string
+	GameRetry             string
+	GameNetworkError      string
+	GameExpired           string
+	GameMemberRequired    string
+	GameTelegramRequired  string
+	GameEmpty             string
+	GameBest              string
+	GameNoScore           string
+	GameLevelRunError     string
+	GameFinishError       string
+	GameFinishRetry       string
+	GameScoreLabel        string
+	GameLineLabel         string
+	GameSoundOn           string
+	GameSoundOff          string
+	GameSoundToggle       string
+	GameSpeakerBurroughs  string
+	GameSpeakerMission    string
+	GameResultHeading     string
+	GameFound             string
+	GameOf                string
+	GameFoundWords        string
+	GameToTable           string
+	GameTableHeading      string
+	GameRank              string
+	GamePlayer            string
+	GameTableScore        string
+	GameYourPlace         string
+	GamePlayAgain         string
+	GameBackLevels        string
+	GameTableEmpty        string
 }
 
 type appPage struct {
@@ -286,6 +328,9 @@ type appPage struct {
 	Active       string
 	AppCSS       template.CSS
 	AppJS        string
+	GameJS       string
+	BurroughsURL string
+	CaptainURL   string
 	ApplyURL     string
 	PosterAlt    string
 	FallbackName string
@@ -305,6 +350,7 @@ func (s *Server) loadAppTexts(ctx context.Context) (appTexts, error) {
 		{"site.miniapp.nav.label", &texts.NavLabel},
 		{"site.miniapp.nav.afisha", &texts.NavAfisha},
 		{"site.miniapp.nav.archive", &texts.NavArchive},
+		{"site.miniapp.nav.games", &texts.NavGames},
 		{"site.miniapp.nav.me", &texts.NavMe},
 		{"site.archive_heading", &texts.ArchiveHeading},
 		{"site.archive.no_topics", &texts.NoTopics},
@@ -463,6 +509,46 @@ func (s *Server) loadAppTexts(ctx context.Context) (appTexts, error) {
 		{"site.postgen.readout_ink", &texts.PostgenReadoutInk},
 		{"site.postgen.invert_on", &texts.PostgenInvertOn},
 		{"site.postgen.invert_off", &texts.PostgenInvertOff},
+		{"site.miniapp.games.title", &texts.GamesTitle},
+		{"site.miniapp.games.heading", &texts.GamesHeading},
+		{"site.miniapp.games.banner", &texts.GamesBanner},
+		{"site.miniapp.games.play", &texts.GamesPlay},
+		{"site.miniapp.games.burroughs_alt", &texts.GameBurroughsAlt},
+		{"site.miniapp.games.captain_alt", &texts.GameCaptainAlt},
+		{"site.miniapp.games.knowledge.title", &texts.KnowledgeTitle},
+		{"site.miniapp.games.knowledge.heading", &texts.KnowledgeHeading},
+		{"site.miniapp.games.loading", &texts.GameLoading},
+		{"site.miniapp.games.retry", &texts.GameRetry},
+		{"site.miniapp.games.network_error", &texts.GameNetworkError},
+		{"site.miniapp.games.expired", &texts.GameExpired},
+		{"site.miniapp.games.member_required", &texts.GameMemberRequired},
+		{"site.miniapp.games.telegram_required", &texts.GameTelegramRequired},
+		{"site.miniapp.games.empty", &texts.GameEmpty},
+		{"site.miniapp.games.best", &texts.GameBest},
+		{"site.miniapp.games.no_score", &texts.GameNoScore},
+		{"site.miniapp.games.level_run_error", &texts.GameLevelRunError},
+		{"site.miniapp.games.finish_error", &texts.GameFinishError},
+		{"site.miniapp.games.finish_retry", &texts.GameFinishRetry},
+		{"site.miniapp.games.score", &texts.GameScoreLabel},
+		{"site.miniapp.games.line", &texts.GameLineLabel},
+		{"site.miniapp.games.sound_on", &texts.GameSoundOn},
+		{"site.miniapp.games.sound_off", &texts.GameSoundOff},
+		{"site.miniapp.games.sound_toggle", &texts.GameSoundToggle},
+		{"site.miniapp.games.speaker_burroughs", &texts.GameSpeakerBurroughs},
+		{"site.miniapp.games.speaker_mission", &texts.GameSpeakerMission},
+		{"site.miniapp.games.result_heading", &texts.GameResultHeading},
+		{"site.miniapp.games.found", &texts.GameFound},
+		{"site.miniapp.games.of", &texts.GameOf},
+		{"site.miniapp.games.found_words", &texts.GameFoundWords},
+		{"site.miniapp.games.to_table", &texts.GameToTable},
+		{"site.miniapp.games.table_heading", &texts.GameTableHeading},
+		{"site.miniapp.games.rank", &texts.GameRank},
+		{"site.miniapp.games.player", &texts.GamePlayer},
+		{"site.miniapp.games.table_score", &texts.GameTableScore},
+		{"site.miniapp.games.your_place", &texts.GameYourPlace},
+		{"site.miniapp.games.play_again", &texts.GamePlayAgain},
+		{"site.miniapp.games.back_levels", &texts.GameBackLevels},
+		{"site.miniapp.games.table_empty", &texts.GameTableEmpty},
 	}
 	for _, field := range fields {
 		value, err := s.text(ctx, field.key, nil)
@@ -480,11 +566,13 @@ func (s *Server) appPageBase(ctx context.Context, active string) (appPage, error
 		return appPage{}, err
 	}
 	return appPage{
-		appTexts: texts,
-		Active:   active,
-		AppCSS:   s.appStyles,
-		AppJS:    s.appJS,
-		ApplyURL: s.applyURL(),
+		appTexts:     texts,
+		Active:       active,
+		AppCSS:       s.appStyles,
+		AppJS:        s.appJS,
+		BurroughsURL: s.burroughs,
+		CaptainURL:   s.captain,
+		ApplyURL:     s.applyURL(),
 	}, nil
 }
 

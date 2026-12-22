@@ -69,11 +69,18 @@
             fallback = "/app/archive";
         } else if (path.indexOf("/app/survey/") === 0) {
             fallback = "/app/me";
+        } else if (path === "/app/games/knowledge") {
+            fallback = "/app/games";
         }
         if (!fallback || !supports("6.1") || !webApp.BackButton) {
             return;
         }
         webApp.BackButton.onClick(function () {
+            // Игра перехватывает «Назад» внутри активного раунда.
+            var event = new CustomEvent("misk:back", {cancelable: true});
+            if (!document.dispatchEvent(event)) {
+                return;
+            }
             var sameOrigin = document.referrer && document.referrer.indexOf(window.location.origin + "/app") === 0;
             if (sameOrigin && window.history.length > 1) {
                 window.history.back();
@@ -84,6 +91,19 @@
         webApp.BackButton.show();
         document.documentElement.classList.add("has-tg-back");
     }
+
+    // Пара пиксельных персонажей: наибольший размер, при котором пиксель рисунка
+    // занимает целое число физических пикселей (docs/pixel-characters.md).
+    function layoutPixelPairs() {
+        var pairs = document.querySelectorAll("[data-pixel-pair]");
+        var dpr = window.devicePixelRatio || 1;
+        for (var index = 0; index < pairs.length; index += 1) {
+            var scale = Math.max(1, Math.floor(pairs[index].clientWidth * dpr / 256));
+            pairs[index].style.setProperty("--char-size", 128 * scale / dpr + "px");
+        }
+    }
+    layoutPixelPairs();
+    window.addEventListener("resize", layoutPixelPairs);
 
     var telegramLinks = document.querySelectorAll("a[data-telegram-link]");
     for (var i = 0; i < telegramLinks.length; i += 1) {

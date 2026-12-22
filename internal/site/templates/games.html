@@ -1,0 +1,96 @@
+{{define "app_games"}}{{template "app_head" .}}
+<div class="games-home" data-games-home>
+<h1 class="visually-hidden">{{.GamesHeading}}</h1>
+<a class="games-banner" href="/app/games/knowledge">
+<span class="games-banner__title">{{.GamesBanner}}</span>
+<span class="games-banner__cast" data-pixel-pair>
+<img class="games-banner__char games-banner__char--left" src="{{.BurroughsURL}}" alt="{{.GameBurroughsAlt}}" width="128" height="128">
+<img class="games-banner__char games-banner__char--right" src="{{.CaptainURL}}" alt="{{.GameCaptainAlt}}" width="128" height="128">
+</span>
+<span class="games-banner__play">{{.GamesPlay}}</span>
+</a>
+</div>
+{{template "app_nav" .}}{{end}}
+
+{{define "app_knowledge"}}{{template "app_head" .}}
+<div class="game" data-game
+ data-levels-url="/api/miniapp/games/knowledge"
+ data-level-url="/api/miniapp/games/knowledge/levels/"
+ data-tap-url="/api/miniapp/games/taps"
+ data-finish-url="/api/miniapp/games/finish"
+ data-burroughs-src="{{.BurroughsURL}}"
+ data-captain-src="{{.CaptainURL}}"
+ data-text-best="{{.GameBest}}"
+ data-text-no-score="{{.GameNoScore}}"
+ data-text-burroughs="{{.GameSpeakerBurroughs}}"
+ data-text-mission="{{.GameSpeakerMission}}"
+ data-text-sound-on="{{.GameSoundOn}}"
+ data-text-sound-off="{{.GameSoundOff}}"
+ data-text-sound-toggle="{{.GameSoundToggle}}"
+ data-text-loading="{{.GameLoading}}"
+ data-text-finish-error="{{.GameFinishError}}">
+<h1 class="visually-hidden">{{.KnowledgeHeading}}</h1>
+<section class="game-state" data-game-state="loading"><p class="app-muted">{{.GameLoading}}</p></section>
+<section class="game-state" data-game-state="telegram" hidden><p>{{.GameTelegramRequired}}</p></section>
+<section class="game-state" data-game-state="expired" hidden><p>{{.GameExpired}}</p></section>
+<section class="game-state" data-game-state="nonmember" hidden><p>{{.GameMemberRequired}}</p></section>
+<section class="game-state" data-game-state="error" hidden><p>{{.GameNetworkError}}</p><button class="bar bar--link game-cta" type="button" data-game-retry>{{.GameRetry}}</button></section>
+<section class="game-state" data-game-state="empty" hidden><p>{{.GameEmpty}}</p></section>
+<section class="game-screen game-levels" data-game-screen="levels" hidden>
+<ol class="game-levels__list" data-game-levels-list></ol>
+<section class="game-overlay" data-game-run-error hidden>
+<p>{{.GameLevelRunError}}</p>
+<button class="bar bar--link game-cta" type="button" data-game-run-retry>{{.GameRetry}}</button>
+<button class="bar bar--link game-cta" type="button" data-game-back>{{.GameBackLevels}}</button>
+</section>
+</section>
+<section class="game-screen game-play" data-game-screen="play" hidden>
+<header class="game-hud">
+<span class="game-hud__score"><span class="game-hud__label">{{.GameScoreLabel}}</span> <b data-game-score>0</b></span>
+<span class="game-hud__line"><span class="game-hud__label">{{.GameLineLabel}}</span> <b data-game-line>01 / 01</b></span>
+<button class="game-sound" type="button" data-game-sound aria-label="{{.GameSoundToggle}}" aria-pressed="true"><span data-game-sound-text>{{.GameSoundOn}}</span></button>
+</header>
+<div class="game-stage" data-game-stage>
+<p class="game-stage__title" data-game-stage-title aria-hidden="true"></p>
+<div class="game-char-slot game-char-slot--left" data-game-char="burroughs"><img src="{{.BurroughsURL}}" alt="{{.GameBurroughsAlt}}" width="128" height="128"></div>
+<div class="game-char-slot game-char-slot--right" data-game-char="mission"><img src="{{.CaptainURL}}" alt="{{.GameCaptainAlt}}" width="128" height="128"></div>
+</div>
+<div class="game-line" data-game-line-block>
+<p class="game-line__speaker" data-game-speaker></p>
+<div class="game-line__text" data-game-text></div>
+<span class="game-line__time" data-game-time aria-hidden="true"></span>
+</div>
+<section class="game-overlay" data-game-finish-error hidden>
+<p>{{.GameFinishError}}</p>
+<button class="bar bar--link game-cta" type="button" data-game-finish-retry>{{.GameFinishRetry}}</button>
+<button class="bar bar--link game-cta" type="button" data-game-back>{{.GameBackLevels}}</button>
+</section>
+</section>
+<section class="game-screen game-result" data-game-screen="result" hidden>
+<p class="game-result__label">{{.GameResultHeading}}</p>
+<p class="game-result__score" data-game-result-score>0</p>
+<p class="game-result__found"><span>{{.GameFound}}</span> <b data-game-result-found>0</b> <span>{{.GameOf}}</span> <b data-game-result-total>0</b></p>
+<h2 class="game-result__heading">{{.GameFoundWords}}</h2>
+<ol class="game-words" data-game-result-words></ol>
+<button class="bar bar--link game-cta" type="button" data-game-to-table>{{.GameToTable}}</button>
+</section>
+<section class="game-screen game-table-screen" data-game-screen="table" hidden>
+<h2 class="game-table__heading">{{.GameTableHeading}}</h2>
+<p class="game-muted" data-game-table-status hidden>{{.GameLoading}}</p>
+<table class="game-table">
+<thead><tr><th>{{.GameRank}}</th><th>{{.GamePlayer}}</th><th>{{.GameTableScore}}</th></tr></thead>
+<tbody data-game-table-rows></tbody>
+</table>
+<p class="game-table__empty" data-game-table-empty hidden>{{.GameTableEmpty}}</p>
+<div class="game-table__error" data-game-table-error hidden>
+<p>{{.GameNetworkError}}</p>
+<button class="bar bar--link game-cta" type="button" data-game-table-retry>{{.GameRetry}}</button>
+</div>
+<div class="game-table__me" data-game-table-me hidden>
+<p class="game-label">{{.GameYourPlace}}</p>
+<div data-game-table-me-row></div>
+</div>
+<button class="bar bar--link game-cta" type="button" data-game-play-again>{{.GamePlayAgain}}</button>
+</section>
+</div>
+{{template "app_nav" .}}{{end}}
