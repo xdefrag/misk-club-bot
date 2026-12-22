@@ -53,8 +53,6 @@
     var starting = false;
     var player = {name: "", suggested: ""};
     var leaderboard = null;
-    // Таблица открыта с баннера: «Назад» возвращает на него, а не к уровням.
-    var tableFromBanner = false;
     // Растёт при каждом сбросе раунда: ответы и таймеры прошлого раунда не действуют.
     var generation = 0;
     var timers = [];
@@ -523,9 +521,13 @@
                 return;
             }
             renderLevels();
-            if (!openByHash()) {
-                setView("levels");
+            // «Моё» открывает игру с #name, чтобы сменить имя.
+            if (window.location.hash === "#name") {
+                window.history.replaceState(null, "", window.location.pathname);
+                openName("me");
+                return;
             }
+            setView("levels");
         }).catch(function (error) {
             if (!showAccessError(error)) {
                 setView("error");
@@ -582,7 +584,7 @@
 
     // Уровень пройден: результат с местом открывает таблицу, рядом — новая попытка.
     function playedActions(level) {
-        var split = element("div", "game-split game-split--score");
+        var split = element("div", "game-split");
         var result = element("button", "game-split__result");
         result.type = "button";
         result.setAttribute("aria-label", texts.textResult + ": " + level.best_score + ", " + level.rank + "/" + level.players);
@@ -624,31 +626,6 @@
         });
     }
 
-    // Ссылки с других экранов: #name — из «Моё», #table и #play — с баннера.
-    function openByHash() {
-        var hash = window.location.hash;
-        if (hash) {
-            window.history.replaceState(null, "", window.location.pathname);
-        }
-        if (hash === "#name") {
-            openName("me");
-            return true;
-        }
-        if (hash === "#play" && levels.length === 1) {
-            startLevel(levels[0]);
-            return true;
-        }
-        var played = levels.filter(function (level) {
-            return level.rank > 0;
-        });
-        if (hash === "#table" && played.length === 1) {
-            tableFromBanner = true;
-            openTable(played[0]);
-            return true;
-        }
-        return false;
-    }
-
     /* Раунд. */
 
     function stopRun() {
@@ -673,7 +650,6 @@
         stopRun();
         Sound.unlock();
         starting = true;
-        tableFromBanner = false;
         currentLevel = level;
         runError.hidden = true;
         var mine = generation;
@@ -1166,7 +1142,6 @@
             });
         });
         nameDone.disabled = entry.saving || !entry.letters.length;
-        nameDone.classList.toggle("is-ready", entry.cursor >= NAME_LENGTH);
     }
 
     function leaveName() {
@@ -1281,18 +1256,9 @@
         if (view === "name" && entry.from === "table") {
             event.preventDefault();
             showTable();
-        } else if (view === "table" && tableFromBanner) {
-            return; // обычный переход назад
         } else if (view === "play" || view === "result" || view === "table") {
             event.preventDefault();
             backToLevels();
-        }
-    });
-
-    // Раунд, начатый ссылкой, идёт без жеста: звук включится с первым нажатием.
-    document.addEventListener("pointerdown", function () {
-        if (view === "play") {
-            Sound.unlock();
         }
     });
 

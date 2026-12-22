@@ -154,55 +154,6 @@
     window.addEventListener("resize", layoutPixels);
     document.addEventListener("misk:layout", layoutPixels);
 
-    // Баннер игры: кто уже играл, видит «Результат» и «Переиграть». Признак хранится
-    // локально, чтобы плашка стояла сразу; ответ API его сверяет.
-    function initGamesBanner() {
-        var play = document.querySelector("[data-games-play]");
-        var split = document.querySelector("[data-games-played]");
-        if (!play || !split || !webApp || !webApp.initData) {
-            return;
-        }
-        var KEY = "misk.games.played";
-
-        function show(played) {
-            play.hidden = played;
-            split.hidden = !played;
-        }
-
-        var known = false;
-        try {
-            known = window.localStorage.getItem(KEY) === "yes";
-        } catch (error) {
-            /* Хранилище запрещено: дождёмся ответа API. */
-        }
-        show(known);
-        fetch("/api/miniapp/games/knowledge", {
-            method: "GET",
-            headers: {"X-Telegram-Init-Data": webApp.initData},
-            cache: "no-store",
-            credentials: "same-origin"
-        }).then(function (response) {
-            return response.ok ? response.json() : null;
-        }).then(function (data) {
-            if (!data) {
-                return;
-            }
-            var played = (data.levels || []).some(function (level) {
-                return level.rank > 0;
-            });
-            split.classList.toggle("is-late", played && !known);
-            show(played);
-            try {
-                window.localStorage.setItem(KEY, played ? "yes" : "no");
-            } catch (error) {
-                /* Признак необязателен. */
-            }
-        }).catch(function () {
-            /* Нет связи: остаётся то, что показано. */
-        });
-    }
-    initGamesBanner();
-
     var telegramLinks = document.querySelectorAll("a[data-telegram-link]");
     for (var i = 0; i < telegramLinks.length; i += 1) {
         telegramLinks[i].addEventListener("click", function (event) {

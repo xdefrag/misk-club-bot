@@ -721,40 +721,31 @@ body {
 .game-cta:active { background: var(--color-ink); color: var(--color-accent); }
 .game-label { color: var(--color-accent-text); font-size: var(--font-size-micro); letter-spacing: var(--tracking-meta); line-height: 1.4; text-transform: uppercase; }
 
-/* Уже играл: одна плашка из двух ячеек. Белая бумага — результат, красная — действие. */
+/* Уровень пройден: слева результат на фоне, справа красная плашка — новая попытка. */
 .game-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .game-split > * {
     display: flex; flex-direction: column; justify-content: flex-end;
-    min-width: 0; min-height: 56px; padding: 0 12px 10px; margin: 0;
-    border: 0; border-radius: 0; text-align: left; text-decoration: none; text-transform: uppercase; cursor: pointer;
-    font-family: var(--font-display); font-size: min(2.25rem, 9.6cqi); font-weight: 900; line-height: 1; letter-spacing: 0.02em; white-space: nowrap;
+    min-width: 0; min-height: 104px; margin: 0; padding: 0 12px 10px;
+    border: 0; border-radius: 0; color: var(--color-ink); text-align: left; text-transform: uppercase; white-space: nowrap; cursor: pointer;
+    font-family: var(--font-display); font-size: min(2.25rem, 9.6cqi); font-weight: 900; line-height: 1; letter-spacing: 0.02em;
     touch-action: manipulation; -webkit-tap-highlight-color: transparent;
 }
-.game-split__result { background: var(--color-ink); color: var(--color-bg); }
-.game-split__replay { background: var(--color-accent); color: var(--color-ink); }
-.game-split__result:active { background: var(--color-bg); color: var(--color-ink); }
-.game-split__replay:active { background: var(--color-bg); color: var(--color-accent); }
-.game-split > :focus-visible { outline: 3px solid var(--color-bg); outline-offset: -6px; }
-
-/* На карточке уровня: та же высота, что у строки рекорда и кнопки вместе (48 + 56). */
-.game-split--score > * { min-height: 104px; }
+.game-split__result { background: var(--color-bg); }
+.game-split__replay { background: var(--color-accent); }
 .game-split__data { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: auto; padding-top: 11px; font-variant-numeric: tabular-nums; letter-spacing: 0; }
 .game-split__score { color: var(--color-accent); font-size: clamp(2.75rem, 13.5cqi, 3.375rem); line-height: 0.76; }
 .game-split__place { font-size: min(1.5rem, 6.6cqi); line-height: 0.8; text-align: right; }
 .game-split__place small { font-family: var(--font-site); font-size: var(--font-size-micro); font-weight: 400; }
 /* Стрелка — в верхнем углу красной ячейки, напротив очков. */
-.game-split--score .game-split__replay::before { content: "→"; align-self: flex-end; margin-bottom: auto; padding-top: 12px; font-family: var(--font-site); font-size: 1.75rem; font-weight: 400; letter-spacing: 0; }
-
-/* Баннер — блок с двумя соседями: рисунок-ссылка и плашка. */
-.games-banner__art { display: block; color: inherit; text-decoration: none; }
-/* Уровень, который уже пройден, — не кнопка целиком. */
-.game-level--played { cursor: default; }
-
-@media (prefers-reduced-motion: no-preference) {
-    /* Результат пришёл после показа баннера: белая ячейка выезжает слева за четыре шага. */
-    .game-split.is-late .game-split__result { animation: game-split 160ms steps(4, end) both; }
+.game-split__replay::before { content: "→"; align-self: flex-end; margin-bottom: auto; padding-top: 12px; font-family: var(--font-site); font-size: 1.75rem; font-weight: 400; letter-spacing: 0; }
+/* Инверсия — как у плашек-ссылок; на тач-экранах :hover залипает, там только нажатие. */
+.game-split > :active { background: var(--color-ink); color: var(--color-accent); }
+@media (hover: hover) {
+    .game-split > :hover { background: var(--color-ink); color: var(--color-accent); }
 }
-@keyframes game-split { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+.game-split > :focus-visible { outline-offset: -6px; }
+/* Пройденный уровень — не кнопка целиком. */
+.game-level--played { cursor: default; }
 
 /* Баннер. */
 .games-banner { position: relative; display: block; color: var(--color-ink); text-decoration: none; background: #ee0f0e; border-bottom: var(--border); }
@@ -867,14 +858,13 @@ body {
 .game-tabs button, .game-keys button { min-width: 0; min-height: 44px; padding: 0; color: var(--color-ink); background: var(--color-bg); border: 0; border-radius: 0; cursor: pointer; touch-action: manipulation; }
 .game-tabs button { font: inherit; font-size: 0.875rem; letter-spacing: var(--tracking-meta); border-right: var(--border); border-bottom: var(--border); }
 .game-tabs button:last-child { border-right: 0; }
-.game-tabs [aria-pressed="true"] { background: var(--color-ink); color: var(--color-bg); }
+.game-tabs [aria-pressed="true"] { background: var(--color-accent); color: var(--color-ink); }
 .game-keys button { font-family: var(--font-display); font-size: 2rem; font-weight: 900; line-height: 1; border-right: 1px solid rgb(238 8 14 / 0.4); border-bottom: 1px solid rgb(238 8 14 / 0.4); }
 .game-keys button:nth-child(7n) { border-right: 0; }
 .game-keys button:active, .game-tabs button:active { background: var(--color-accent); color: var(--color-ink); }
 .game-keys--num { grid-template-columns: repeat(5, 1fr); grid-auto-rows: 1fr; }
 .game-keys--num button:nth-child(7n) { border-right: 1px solid rgb(238 8 14 / 0.4); }
 .game-keys--num button { font-size: 3.5rem; }
-.game-cta.is-ready { background: var(--color-ink); color: var(--color-accent); }
 
 /* Таблица. */
 .game-table { flex: 1 1 auto; display: grid; grid-template-rows: minmax(84px, 2.4fr) repeat(9, minmax(34px, 1fr)); margin: 0; padding: 0; list-style: none; font-family: var(--font-display); font-weight: 900; text-transform: uppercase; }
