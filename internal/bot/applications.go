@@ -16,8 +16,12 @@ import (
 )
 
 // visitorMenu показывает посетителю приветствие и кнопку подачи заявки,
-// затем актуальный статус его последней заявки, если она есть.
+// затем актуальный статус его последней заявки, если она есть. Участнику
+// клуба заявка не нужна: он получает своё приветствие без кнопки.
 func (s *Service) visitorMenu(ctx context.Context, chatID int64, who actor) bool {
+	if s.membershipConfirmed(ctx, chatID) {
+		return s.sendKey(ctx, chatID, "bot.start.member", map[string]any{"Name": who.Name}, telegram.Markup{RemoveReply: true})
+	}
 	apply, ok := s.button(ctx, "bot.menu.apply")
 	if !ok {
 		return false
@@ -77,7 +81,12 @@ func applicationDate(timestamp int64) string {
 }
 
 // startApplication переводит посетителя в ввод текста заявки.
+// Участнику клуба ввод не открывается; ошибка проверки заявке не мешает.
 func (s *Service) startApplication(ctx context.Context, user models.User) error {
+	if s.membershipConfirmed(ctx, user.ID) {
+		s.sendKey(ctx, user.ID, "bot.app.already_member", nil, telegram.Markup{RemoveReply: true})
+		return nil
+	}
 	app, err := s.store.ActiveApplication(ctx, user.ID)
 	switch {
 	case err == nil:
@@ -123,7 +132,7 @@ func (s *Service) submitApplication(ctx context.Context, user models.User, text 
 		if err := s.resetDialog(ctx, user.ID); err != nil {
 			return err
 		}
-		s.sendKey(ctx, user.ID, "bot.app.already_member", nil, telegram.Markup{})
+		s.sendKey(ctx, user.ID, "bot.app.already_member", nil, telegram.Markup{RemoveReply: true})
 		return nil
 	}
 
@@ -169,7 +178,7 @@ func (s *Service) submitApplication(ctx context.Context, user models.User, text 
 	return nil
 }
 
-// membershipConfirmed проверяет членство в чате и канале. Ошибка проверки не
+// membershipConfirmed проверяет членство: достаточно чата или канала. Ошибка проверки не
 // считается подтверждённым членством, но и не подменяет неизвестный статус.
 func (s *Service) membershipConfirmed(ctx context.Context, userID int64) bool {
 	resources := s.membershipResources()

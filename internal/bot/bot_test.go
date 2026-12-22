@@ -1231,10 +1231,11 @@ func TestMissingClubIDsAreReportedAndApplicationIsAccepted(t *testing.T) {
 func TestChannelMembershipBlocksApplication(t *testing.T) {
 	st, fake, service := newService(t)
 	ctx := context.Background()
-	fake.members[-200] = map[int64]telegram.MemberState{998: telegram.MemberStateMember}
 
 	fake.send(service, 998, "/start")
 	fake.send(service, 998, "Подать заявку")
+	// Вступил, пока писал заявку.
+	fake.members[-200] = map[int64]telegram.MemberState{998: telegram.MemberStateMember}
 	fake.send(service, 998, "Заявка")
 
 	assert.Contains(t, fake.lastText().text, "уже состоите в клубе")
@@ -1274,10 +1275,11 @@ func TestNotificationDeliveryFailureKeepsApplication(t *testing.T) {
 func TestVisitorAlreadyMemberIsRejected(t *testing.T) {
 	st, fake, service := newService(t)
 	ctx := context.Background()
-	fake.members[-100] = map[int64]telegram.MemberState{999: telegram.MemberStateMember}
 
 	fake.send(service, 999, "/start")
 	fake.send(service, 999, "Подать заявку")
+	// Вступил, пока писал заявку.
+	fake.members[-100] = map[int64]telegram.MemberState{999: telegram.MemberStateMember}
 	fake.send(service, 999, "Пусть примут")
 
 	assert.Contains(t, fake.lastText().text, "уже состоите в клубе")
@@ -1864,4 +1866,32 @@ func testCallbackID(data, prefix string) (int64, bool) {
 		return 0, false
 	}
 	return id, true
+}
+
+func TestMemberIsNotOfferedApplication(t *testing.T) {
+	for name, resource := range map[string]int64{"chat only": -100, "channel only": -200} {
+		t.Run(name, func(t *testing.T) {
+			st, fake, service := newService(t)
+			ctx := context.Background()
+			fake.members[resource] = map[int64]telegram.MemberState{999: telegram.MemberStateMember}
+
+			for _, text := range []string{"/start", "привет"} {
+				fake.send(service, 999, text)
+				last := fake.lastText()
+				assert.Contains(t, last.text, "Вы участник клуба")
+				assert.Nil(t, last.markup.Reply)
+				assert.True(t, last.markup.RemoveReply)
+			}
+
+			for _, text := range []string{"/start apply", "Подать заявку"} {
+				fake.send(service, 999, text)
+				assert.Contains(t, fake.lastText().text, "уже состоите в клубе")
+				state, err := st.Dialog(ctx, 999)
+				require.NoError(t, err)
+				assert.Empty(t, state.Flow)
+			}
+			_, err := st.LatestApplication(ctx, 999)
+			assert.True(t, store.ErrNoRows(err))
+		})
+	}
 }

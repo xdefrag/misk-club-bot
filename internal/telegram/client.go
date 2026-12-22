@@ -38,6 +38,8 @@ type ReplyKeyboard struct {
 type Markup struct {
 	Inline *InlineKeyboard
 	Reply  *ReplyKeyboard
+	// RemoveReply убирает клавиатуру ответа, оставшуюся от прошлых сообщений.
+	RemoveReply bool
 }
 
 // Photo — изображение для отправки или ссылка на уже загруженный файл.
@@ -634,6 +636,9 @@ func replyMarkup(markup Markup) models.ReplyMarkup {
 			rows = append(rows, buttons)
 		}
 		return models.ReplyKeyboardMarkup{Keyboard: rows, ResizeKeyboard: true}
+	}
+	if markup.RemoveReply {
+		return models.ReplyKeyboardRemove{RemoveKeyboard: true}
 	}
 	return nil
 }
