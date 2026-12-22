@@ -783,3 +783,9 @@ func TestGameTutorialAlwaysOnlyInTestEnvironment(t *testing.T) {
 		assert.Equal(t, always, strings.Contains(rec.Body.String(), "data-tutorial-always"), env)
 	}
 }
+
+func TestPersonaFileAnswersHead(t *testing.T) {
+	_, handler, _ := newGameSite(t)
+	assert.Equal(t, http.StatusOK, request(t, handler, http.MethodHead, "/static/personas/mission/still.png").Code)
+	assert.Equal(t, http.StatusNotFound, request(t, handler, http.MethodHead, "/static/personas/mission/persona.json").Code)
+}

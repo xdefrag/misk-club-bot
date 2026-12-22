@@ -204,6 +204,7 @@ func (s *Server) Handler() http.Handler {
 	r.Get("/meetings/{slug}", s.legacyMeeting)
 	r.Get("/media/posters/{id}", s.poster)
 	r.Get("/static/personas/{slug}/{file}", s.personaFile)
+	r.Head("/static/personas/{slug}/{file}", s.personaFile)
 	r.Handle("/static/*", s.staticFiles())
 	r.Get("/robots.txt", s.robots)
 	r.Get("/sitemap.xml", s.sitemap)
