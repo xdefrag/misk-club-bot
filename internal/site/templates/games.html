@@ -1,11 +1,17 @@
 {{define "app_games"}}{{template "app_head" .}}
 <section class="game-screen">
 <h1 class="visually-hidden">{{.GamesHeading}}</h1>
-<a class="games-banner" href="/app/games/knowledge" data-pixel-scale="150">
+<div class="games-banner" data-pixel-scale="150">
+<a class="games-banner__art" href="/app/games/knowledge">
 <span class="games-banner__title">{{.GamesBanner}}</span>
 <span class="games-banner__cast"><img class="game-px is-m" src="{{.CaptainURL}}" alt="{{.GameCaptainAlt}}" width="128" height="128"><img class="game-px is-b" src="{{.BurroughsURL}}" alt="{{.GameBurroughsAlt}}" width="128" height="128"></span>
-<span class="game-cta">{{.GamesPlay}}</span>
 </a>
+<a class="game-cta" href="/app/games/knowledge" data-games-play>{{.GamesPlay}}</a>
+<div class="game-split" data-games-played hidden>
+<a class="game-split__result" href="/app/games/knowledge#table">{{.GameResultHeading}}</a>
+<a class="game-split__replay" href="/app/games/knowledge#play">{{.GameReplay}}</a>
+</div>
+</div>
 <div class="games-empty" aria-hidden="true"></div>
 </section>
 {{template "app_nav" .}}{{end}}
@@ -19,6 +25,8 @@
  data-text-best="{{.GameBest}}"
  data-text-no-score="{{.GameNoScore}}"
  data-text-start="{{.GameStart}}"
+ data-text-result="{{.GameResultHeading}}"
+ data-text-replay="{{.GameReplay}}"
  data-text-of="{{.GameOf}}"
  data-text-miss="{{.GameMiss}}"
  data-text-burroughs="{{.GameSpeakerBurroughs}}"

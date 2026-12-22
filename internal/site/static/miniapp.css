@@ -721,6 +721,41 @@ body {
 .game-cta:active { background: var(--color-ink); color: var(--color-accent); }
 .game-label { color: var(--color-accent-text); font-size: var(--font-size-micro); letter-spacing: var(--tracking-meta); line-height: 1.4; text-transform: uppercase; }
 
+/* Уже играл: одна плашка из двух ячеек. Белая бумага — результат, красная — действие. */
+.game-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.game-split > * {
+    display: flex; flex-direction: column; justify-content: flex-end;
+    min-width: 0; min-height: 56px; padding: 0 12px 10px; margin: 0;
+    border: 0; border-radius: 0; text-align: left; text-decoration: none; text-transform: uppercase; cursor: pointer;
+    font-family: var(--font-display); font-size: min(2.25rem, 9.6cqi); font-weight: 900; line-height: 1; letter-spacing: 0.02em; white-space: nowrap;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+.game-split__result { background: var(--color-ink); color: var(--color-bg); }
+.game-split__replay { background: var(--color-accent); color: var(--color-ink); }
+.game-split__result:active { background: var(--color-bg); color: var(--color-ink); }
+.game-split__replay:active { background: var(--color-bg); color: var(--color-accent); }
+.game-split > :focus-visible { outline: 3px solid var(--color-bg); outline-offset: -6px; }
+
+/* На карточке уровня: та же высота, что у строки рекорда и кнопки вместе (48 + 56). */
+.game-split--score > * { min-height: 104px; }
+.game-split__data { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: auto; padding-top: 11px; font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.game-split__score { color: var(--color-accent); font-size: clamp(2.75rem, 13.5cqi, 3.375rem); line-height: 0.76; }
+.game-split__place { font-size: min(1.5rem, 6.6cqi); line-height: 0.8; text-align: right; }
+.game-split__place small { font-family: var(--font-site); font-size: var(--font-size-micro); font-weight: 400; }
+/* Стрелка — в верхнем углу красной ячейки, напротив очков. */
+.game-split--score .game-split__replay::before { content: "→"; align-self: flex-end; margin-bottom: auto; padding-top: 12px; font-family: var(--font-site); font-size: 1.75rem; font-weight: 400; letter-spacing: 0; }
+
+/* Баннер — блок с двумя соседями: рисунок-ссылка и плашка. */
+.games-banner__art { display: block; color: inherit; text-decoration: none; }
+/* Уровень, который уже пройден, — не кнопка целиком. */
+.game-level--played { cursor: default; }
+
+@media (prefers-reduced-motion: no-preference) {
+    /* Результат пришёл после показа баннера: белая ячейка выезжает слева за четыре шага. */
+    .game-split.is-late .game-split__result { animation: game-split 160ms steps(4, end) both; }
+}
+@keyframes game-split { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+
 /* Баннер. */
 .games-banner { position: relative; display: block; color: var(--color-ink); text-decoration: none; background: #ee0f0e; border-bottom: var(--border); }
 .games-banner__title { display: block; padding: 12px 12px 0; font-family: var(--font-display); font-size: 23cqi; font-weight: 900; line-height: 0.8; text-transform: uppercase; }

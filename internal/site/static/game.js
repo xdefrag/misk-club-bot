@@ -53,6 +53,8 @@
     var starting = false;
     var player = {name: "", suggested: ""};
     var leaderboard = null;
+    // Таблица открыта с баннера: «Назад» возвращает на него, а не к уровням.
+    var tableFromBanner = false;
     // Растёт при каждом сбросе раунда: ответы и таймеры прошлого раунда не действуют.
     var generation = 0;
     var timers = [];
@@ -521,13 +523,9 @@
                 return;
             }
             renderLevels();
-            // «Моё» открывает игру с #name, чтобы сменить имя.
-            if (window.location.hash === "#name") {
-                window.history.replaceState(null, "", window.location.pathname);
-                openName("me");
-                return;
+            if (!openByHash()) {
+                setView("levels");
             }
-            setView("levels");
         }).catch(function (error) {
             if (!showAccessError(error)) {
                 setView("error");
@@ -554,25 +552,101 @@
         var list = find("levels");
         list.textContent = "";
         levels.forEach(function (level, index) {
-            var button = element("button", "game-level");
-            button.type = "button";
+            var played = level.rank > 0;
+            var card = element(played ? "div" : "button", "game-level" + (played ? " game-level--played" : ""));
             var head = element("span", "game-level__head game-label");
             head.appendChild(element("span", "", texts.textLevel + " " + pad2(index + 1)));
             head.appendChild(element("span", "", texts.textLines + ": " + level.lines_total));
             var title = element("span", "game-level__title", level.title);
             // Шесть букв при 33.5cqi занимают всю ширину; длиннее — мельче.
             title.style.fontSize = Math.min(33.5, 201 / Array.from(level.title).length) + "cqi";
-            var best = element("span", "game-level__best");
-            best.appendChild(element("span", "game-label", texts.textBest));
-            best.appendChild(element("b", "", level.rank > 0 ? String(level.best_score) : texts.textNoScore));
-            [head, title, pixelEyes(), best, element("span", "game-cta", texts.textStart)].forEach(function (node) {
-                button.appendChild(node);
+            [head, title, pixelEyes()].forEach(function (node) {
+                card.appendChild(node);
             });
-            button.addEventListener("click", function () {
-                startLevel(level);
-            });
-            list.appendChild(button);
+            if (played) {
+                card.appendChild(playedActions(level));
+            } else {
+                var best = element("span", "game-level__best");
+                best.appendChild(element("span", "game-label", texts.textBest));
+                best.appendChild(element("b", "", texts.textNoScore));
+                card.appendChild(best);
+                card.appendChild(element("span", "game-cta", texts.textStart));
+                card.type = "button";
+                card.addEventListener("click", function () {
+                    startLevel(level);
+                });
+            }
+            list.appendChild(card);
         });
+    }
+
+    // Уровень пройден: результат с местом открывает таблицу, рядом — новая попытка.
+    function playedActions(level) {
+        var split = element("div", "game-split game-split--score");
+        var result = element("button", "game-split__result");
+        result.type = "button";
+        result.setAttribute("aria-label", texts.textResult + ": " + level.best_score + ", " + level.rank + "/" + level.players);
+        var data = element("span", "game-split__data");
+        data.appendChild(element("span", "game-split__score", String(level.best_score)));
+        var place = element("span", "game-split__place", String(level.rank));
+        place.appendChild(element("small", "", "/" + level.players));
+        data.appendChild(place);
+        result.appendChild(data);
+        result.appendChild(document.createTextNode(texts.textResult));
+        result.addEventListener("click", function () {
+            openTable(level);
+        });
+        var replay = element("button", "game-split__replay", texts.textReplay);
+        replay.type = "button";
+        replay.addEventListener("click", function () {
+            startLevel(level);
+        });
+        split.appendChild(result);
+        split.appendChild(replay);
+        return split;
+    }
+
+    // Таблица без новой попытки.
+    function openTable(level) {
+        stopRun();
+        currentLevel = level;
+        runError.hidden = true;
+        var mine = generation;
+        api(LEVELS_URL + "/levels/" + encodeURIComponent(level.slug) + "/leaderboard", {}).then(function (data) {
+            if (mine === generation) {
+                leaderboard = data;
+                showTable();
+            }
+        }).catch(function (error) {
+            if (mine === generation && !showAccessError(error)) {
+                setView("error");
+            }
+        });
+    }
+
+    // Ссылки с других экранов: #name — из «Моё», #table и #play — с баннера.
+    function openByHash() {
+        var hash = window.location.hash;
+        if (hash) {
+            window.history.replaceState(null, "", window.location.pathname);
+        }
+        if (hash === "#name") {
+            openName("me");
+            return true;
+        }
+        if (hash === "#play" && levels.length === 1) {
+            startLevel(levels[0]);
+            return true;
+        }
+        var played = levels.filter(function (level) {
+            return level.rank > 0;
+        });
+        if (hash === "#table" && played.length === 1) {
+            tableFromBanner = true;
+            openTable(played[0]);
+            return true;
+        }
+        return false;
     }
 
     /* Раунд. */
@@ -599,6 +673,7 @@
         stopRun();
         Sound.unlock();
         starting = true;
+        tableFromBanner = false;
         currentLevel = level;
         runError.hidden = true;
         var mine = generation;
@@ -963,7 +1038,13 @@
         find("found").textContent = data.hits + " " + texts.textOf + " " + data.lines_total;
         find("name-score").textContent = String(data.score);
         currentLevel.best_score = Math.max(currentLevel.best_score, data.score);
-        currentLevel.rank = currentLevel.rank || 1; // уровень сыгран: вместо прочерка — счёт
+        var mine = leaderboard.me || leaderboard.rows.filter(function (row) {
+            return row.me;
+        })[0];
+        if (!currentLevel.rank) {
+            currentLevel.players += 1;
+        }
+        currentLevel.rank = mine ? mine.rank : 1;
         renderLevels();
 
         var words = find("words");
@@ -1200,9 +1281,18 @@
         if (view === "name" && entry.from === "table") {
             event.preventDefault();
             showTable();
+        } else if (view === "table" && tableFromBanner) {
+            return; // обычный переход назад
         } else if (view === "play" || view === "result" || view === "table") {
             event.preventDefault();
             backToLevels();
+        }
+    });
+
+    // Раунд, начатый ссылкой, идёт без жеста: звук включится с первым нажатием.
+    document.addEventListener("pointerdown", function () {
+        if (view === "play") {
+            Sound.unlock();
         }
     });
 
