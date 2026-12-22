@@ -1,0 +1,5 @@
+{
+  "frame": {"w": 128, "h": 128},
+  "eyes": {"x": 62, "y": 52},
+  "voice": {"type": "sawtooth", "pitch": 92, "spread": 0.08, "duration": 0.055, "volume": 0.32, "shift": 0.85, "q": 3}
+}

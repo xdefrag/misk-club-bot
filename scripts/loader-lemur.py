@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """Собирает анимацию загрузки: лемур с логотипа курит.
 
-    scripts/loader-lemur.py internal/site/static/base.css   # обновить картинку в CSS
-    scripts/loader-lemur.py out.png                         # посмотреть ленту кадров
+    scripts/loader-lemur.py internal/persona/builtin/lemur   # anims.png и still.png персоны
 
-Лента из 16 кадров 50×42, один цвет на прозрачном фоне. Она встроена в CSS как data URI:
-на медленной связи отдельный файл сам бы долго загружался. Только стандартная библиотека.
+Лента из 16 кадров 50×42, один цвет на прозрачном фоне; still.png — первый кадр.
+Только стандартная библиотека.
 """
-import base64
-import re
+import os
 import struct
 import sys
 import zlib
@@ -151,11 +149,11 @@ def render(index):
     return px
 
 
-def png():
+def png(frames):
     raw = bytearray()
-    frames = [render(i) for i in range(len(FRAMES))]
     for y in range(HEIGHT):
         bits = "".join(str(c) for frame in frames for c in frame[y])
+        bits += "0" * (-len(bits) % 8)
         raw.append(0)
         raw += int(bits, 2).to_bytes(len(bits) // 8, "big")
 
@@ -163,7 +161,7 @@ def png():
         body = kind + data
         return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
 
-    header = struct.pack(">IIBBBBB", WIDTH * len(FRAMES), HEIGHT, 1, 3, 0, 0, 0)
+    header = struct.pack(">IIBBBBB", WIDTH * len(frames), HEIGHT, 1, 3, 0, 0, 0)
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"PLTE", bytes(3) + bytes(INK))
             + chunk(b"tRNS", b"\x00") + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b""))
 
@@ -171,19 +169,13 @@ def png():
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
-    path = sys.argv[1]
-    if not path.endswith(".css"):
-        with open(path, "wb") as out:
-            out.write(png())
-        return
-    with open(path, encoding="utf-8") as source:
-        css = source.read()
-    uri = "--loader: url(data:image/png;base64," + base64.b64encode(png()).decode() + ")"
-    css, count = re.subn(r"--loader: url\([^)]*\)", lambda _: uri, css)
-    if count != 1:
-        sys.exit("в CSS нет переменной --loader")
-    with open(path, "w", encoding="utf-8") as out:
-        out.write(css)
+    dest = sys.argv[1]
+    os.makedirs(dest, exist_ok=True)
+    frames = [render(i) for i in range(len(FRAMES))]
+    with open(os.path.join(dest, "anims.png"), "wb") as out:
+        out.write(png(frames))
+    with open(os.path.join(dest, "still.png"), "wb") as out:
+        out.write(png(frames[:1]))
 
 
 if __name__ == "__main__":

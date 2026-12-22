@@ -1,0 +1,5 @@
+{
+  "frame": {"w": 128, "h": 128},
+  "eyes": {"x": 60, "y": 38},
+  "voice": {"type": "triangle", "pitch": 208, "spread": 0.14, "duration": 0.075, "volume": 0.3, "shift": 1.15, "q": 1.2}
+}
