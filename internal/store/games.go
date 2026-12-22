@@ -300,6 +300,11 @@ func gameRunExpired(run GameRun, now int64) bool {
 // TapGameLine фиксирует одно нажатие по реплике и считает очки на сервере.
 // elapsedMS — время от начала реплики по часам клиента: сервер не видит, когда
 // реплика появилась на экране.
+//
+// TODO: защитить очки от накрутки. Клиент может прислать заниженное elapsed_ms
+// и получить 100 очков за любое найденное слово. Нижнюю границу можно считать
+// по часам сервера: время с начала попытки минус длительность прошлых реплик,
+// с запасом на сеть.
 func (s *Store) TapGameLine(ctx context.Context, tokenHash string, linePosition, charIndex, elapsedMS, now int64) (GameTapResult, error) {
 	var result GameTapResult
 	err := s.inTx(ctx, func(tx *sqlx.Tx) error {

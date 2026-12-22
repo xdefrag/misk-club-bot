@@ -34,6 +34,13 @@ type gameStartResponse struct {
 	TypeMS   int64           `json:"type_ms"`
 	MaxScore int64           `json:"max_score"`
 	Lines    []gameStartLine `json:"lines"`
+	// Tutorial — границы слова в первой реплике, только для режима обучения.
+	Tutorial *gameTutorial `json:"tutorial,omitempty"`
+}
+
+type gameTutorial struct {
+	Start int64 `json:"start"`
+	End   int64 `json:"end"`
 }
 
 type gameTapPayload struct {
@@ -83,6 +90,7 @@ func (s *Server) miniAppGameLevels(w http.ResponseWriter, r *http.Request) {
 }
 
 // miniAppGameStart создаёт попытку и отдаёт реплики без ответов и границ маячков.
+// Исключение — ?tutorial=1: игра показывает новичку слово в первой реплике.
 func (s *Server) miniAppGameStart(w http.ResponseWriter, r *http.Request) {
 	user, ok := s.miniappSurveyMember(w, r)
 	if !ok {
@@ -116,6 +124,9 @@ func (s *Server) miniAppGameStart(w http.ResponseWriter, r *http.Request) {
 			Text:     line.Text,
 			HoldMS:   line.EffectiveHoldMS(level),
 		})
+	}
+	if r.URL.Query().Get("tutorial") == "1" && len(lines) > 0 {
+		response.Tutorial = &gameTutorial{Start: lines[0].AnswerStart, End: lines[0].AnswerEnd}
 	}
 	writeJSON(w, http.StatusOK, response)
 }

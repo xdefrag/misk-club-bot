@@ -3,6 +3,7 @@ package site_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -521,4 +522,29 @@ func TestGameNameAPIAndProfile(t *testing.T) {
 	level = me()["levels"].([]any)[0].(map[string]any)
 	assert.Equal(t, float64(1), level["rank"])
 	assert.Equal(t, float64(1), level["players"])
+}
+
+func TestGameTutorialShowsFirstWordOnlyOnRequest(t *testing.T) {
+	st, handler, _ := newGameSite(t)
+	seedFictionalGame(t, st)
+	start := func(query string) map[string]any {
+		rec := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/knowledge/levels/demo/runs"+query, validInitData(t), "", "")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+		return body
+	}
+
+	assert.NotContains(t, start(""), "tutorial")
+	assert.NotContains(t, start("?tutorial=0"), "tutorial")
+
+	body := start("?tutorial=1")
+	level, err := st.GameLevelBySlug(context.Background(), "knowledge", "demo")
+	require.NoError(t, err)
+	hint := body["tutorial"].(map[string]any)
+	assert.Len(t, hint, 2)
+	result := gameRequest(t, handler, http.MethodPost, "/api/miniapp/games/taps", "", body["run"].(string),
+		fmt.Sprintf(`{"position":1,"char_index":%d,"elapsed_ms":%d}`, int64(hint["start"].(float64)), (int64(hint["end"].(float64))-1)*level.TypeMS))
+	require.Equal(t, http.StatusOK, result.Code, result.Body.String())
+	assert.Contains(t, result.Body.String(), `"points":100`)
 }

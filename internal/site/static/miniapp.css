@@ -728,9 +728,6 @@ body {
 .game-eyes .game-px { position: absolute; width: calc(var(--s) * 128px); height: calc(var(--s) * 128px); }
 .game-eyes .is-b { left: calc(50% - var(--s) * 62px); top: calc(var(--s) * -52px); }
 .game-eyes .is-m { left: calc(50% - var(--s) * 60px); top: calc(var(--s) * -38px); }
-.game-rules { flex: 1 1 auto; margin: 0; padding: 10px 12px; display: flex; flex-direction: column; justify-content: center; gap: 6px; list-style: none; font-size: 1rem; line-height: 1.3; }
-.game-rules li { display: grid; grid-template-columns: 1.6rem 1fr; gap: 8px; align-items: baseline; }
-.game-rules b { color: var(--color-accent-text); font-family: var(--font-display); font-size: 1.75rem; font-weight: 900; line-height: 0.9; }
 
 /* Раунд. */
 .game-hud { flex: none; display: grid; grid-template-columns: 5.6rem 1fr 48px; height: 48px; border-bottom: var(--border); }
@@ -782,7 +779,10 @@ body {
 .game-paper__text { font-size: var(--fs); line-height: 1.36; text-wrap: wrap; }
 .game-paper__text .w { white-space: nowrap; }
 .game-paper__text .c.is-hidden { visibility: hidden; }
-.game-paper__text .is-found { background: var(--color-accent); color: var(--color-ink); box-shadow: 0 -0.08em 0 var(--color-accent), 0 0.08em 0 var(--color-accent); }
+.game-paper__text .is-found { background: var(--color-accent); color: var(--color-ink); box-shadow: 0 -0.08em 0 var(--color-accent), 0 0.08em 0 var(--color-accent); margin: 0 -1px; padding: 0 1px; }
+/* Обучение: время стоит, слово мигает и ждёт нажатия. */
+.game-paper__text .is-hint { background: var(--color-accent); color: var(--color-ink); box-shadow: 0 -0.08em 0 var(--color-accent), 0 0.08em 0 var(--color-accent); margin: 0 -1px; padding: 0 1px; }
+.is-waiting .game-time i { animation-play-state: paused; }
 .game-paper.is-miss { background: var(--color-bg) var(--hatch-dense); }
 .game-paper.is-miss .game-paper__text { color: var(--color-ink); }
 .game-paper.is-miss .c { background: var(--color-bg); }
@@ -828,12 +828,13 @@ body {
 
 /* Таблица. */
 .game-table { flex: 1 1 auto; display: grid; grid-template-rows: minmax(84px, 2.4fr) repeat(9, minmax(34px, 1fr)); margin: 0; padding: 0; list-style: none; font-family: var(--font-display); font-weight: 900; text-transform: uppercase; }
-.game-table li { display: grid; grid-template-columns: 2.6rem minmax(0, 1fr) auto; align-items: center; padding: 0 12px; border-bottom: var(--border); font-size: 1.875rem; line-height: 1; font-variant-numeric: tabular-nums; }
-.game-table li > :first-child { color: var(--color-accent-text); }
+/* Место, имя и очки стоят на одной базовой линии, в том числе у крупного первого места. */
+.game-table li { position: relative; display: grid; grid-template-columns: 2.6rem minmax(0, 1fr) auto; align-content: center; align-items: baseline; padding: 0 12px; border-bottom: var(--border); font-size: 1.875rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.game-table li > :first-child { color: var(--color-accent-text); font-size: 1.875rem; }
 .game-table li > :nth-child(2) { letter-spacing: 0.06em; }
-.game-table li:first-child { grid-template-columns: 2.6rem minmax(0, 1fr) auto; font-size: min(18.5cqi, 8.5rem); line-height: 0.8; }
-.game-table li:first-child > :first-child { font-size: 1.875rem; align-self: start; padding-top: 12px; }
-.game-table li:first-child > :last-child { color: var(--color-accent); }
+.game-table li > :nth-child(3) { text-align: right; }
+.game-table li:first-child { font-size: min(18.5cqi, 8.5rem); line-height: 0.8; }
+.game-table li:first-child > :nth-child(3) { color: var(--color-accent); }
 .game-table .is-me { background: var(--color-accent); }
 .game-table li.is-me > :nth-child(n) { color: var(--color-ink); }
 .game-table .is-empty { background: var(--hatch); }
@@ -842,6 +843,7 @@ body {
 @media (prefers-reduced-motion: no-preference) {
     .is-talking .is-speaking .game-px { animation: game-bob 280ms steps(1, end) infinite; }
     .game-stamp { animation: game-stamp 200ms steps(4, end) both; }
+    .game-paper__text .is-hint { animation: game-hint 700ms steps(1, end) infinite; }
     .is-hit .is-found { animation: game-flash 320ms steps(1, end); }
     .game-paper.is-miss { animation: game-shake 240ms steps(1, end); }
     .game-slot.is-cursor { animation: game-blink 800ms steps(1, end) infinite; }
@@ -854,6 +856,7 @@ body {
 @keyframes game-bob { 50% { transform: translateY(calc(var(--s) * -2px)); } }
 @keyframes game-stamp { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
 @keyframes game-flash { 0%, 50% { background: var(--color-bg); } 25%, 75% { background: var(--color-accent); } }
+@keyframes game-hint { 50% { background: none; color: inherit; box-shadow: none; } }
 @keyframes game-shake { 0%, 50% { transform: translateX(-4px); } 25%, 75% { transform: translateX(4px); } }
 @keyframes game-blink { 50% { background: var(--color-bg); } }
 
@@ -869,11 +872,8 @@ body {
 .game-exit { display: none; }
 html:not(.has-tg-back) .game-hud { grid-template-columns: 5.6rem 1fr 48px 48px; }
 html:not(.has-tg-back) .game-exit { display: grid; border-left: var(--border); }
-/* Своя строка — кнопка смены имени: сетка строки переходит на неё. */
-.game-table li.is-me { display: block; padding: 0; }
-.game-table button { display: grid; grid-template-columns: 2.6rem minmax(0, 1fr) auto; align-items: center; width: 100%; height: 100%; padding: 0 12px; background: none; border: 0; border-radius: 0; color: var(--color-ink); font: inherit; letter-spacing: inherit; text-align: left; text-transform: inherit; cursor: pointer; }
-.game-table button > :nth-child(2) { letter-spacing: 0.06em; }
-.game-table li:first-child button > :first-child { padding-top: 12px; align-self: start; font-size: 1.875rem; }
+/* Кнопка смены имени лежит поверх своей строки и не участвует в её сетке. */
+.game-table button { position: absolute; inset: 0; width: 100%; padding: 0; background: none; border: 0; border-radius: 0; cursor: pointer; }
 .game-name__error { padding: var(--space-1) var(--space-2); background: var(--color-ink); color: var(--color-bg); }
 .game-cta:disabled { opacity: 0.4; }
 

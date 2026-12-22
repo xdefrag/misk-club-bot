@@ -315,9 +315,6 @@ type appTexts struct {
 	GameLevelLabel       string
 	GameLinesCount       string
 	GameStart            string
-	GameRule1            string
-	GameRule2            string
-	GameRule3            string
 	GameMiss             string
 	GameRecord           string
 	GameNext             string
@@ -550,9 +547,6 @@ func (s *Server) loadAppTexts(ctx context.Context) (appTexts, error) {
 		{"site.miniapp.games.level", &texts.GameLevelLabel},
 		{"site.miniapp.games.lines_count", &texts.GameLinesCount},
 		{"site.miniapp.games.start", &texts.GameStart},
-		{"site.miniapp.games.rule_1", &texts.GameRule1},
-		{"site.miniapp.games.rule_2", &texts.GameRule2},
-		{"site.miniapp.games.rule_3", &texts.GameRule3},
 		{"site.miniapp.games.miss", &texts.GameMiss},
 		{"site.miniapp.games.record", &texts.GameRecord},
 		{"site.miniapp.games.next", &texts.GameNext},

@@ -13,6 +13,10 @@
     var ENTER_MS = 640;
     // Дальше этого расстояния от букв касание не считается нажатием.
     var TAP_RADIUS = 28;
+    // Столько виден итог нажатия, даже если время реплики уже вышло.
+    var RESULT_MS = 1200;
+    // Дольше этого ответ на нажатие реплику не держит.
+    var TAP_WAIT_MS = 4000;
     // Сколько строк таблица показывает всегда: пустые места заштрихованы.
     var TABLE_ROWS = 10;
 
@@ -451,6 +455,55 @@
         return true;
     }
 
+    /* Обучение показывается один раз. Отметка лежит в CloudStorage Telegram, общем
+       для устройств игрока; где его нет или он молчит — в localStorage. */
+
+    var Tutorial = (function () {
+        var KEY = "misk_games_tutorial";
+        var cloud = webApp && webApp.isVersionAtLeast && webApp.isVersionAtLeast("6.9") ? webApp.CloudStorage : null;
+
+        function local() {
+            try {
+                return window.localStorage.getItem(KEY) === "done";
+            } catch (error) {
+                return false;
+            }
+        }
+
+        var tutorial = {
+            passed: new Promise(function (resolve) {
+                if (local() || !cloud || !initData) {
+                    resolve(local());
+                    return;
+                }
+                window.setTimeout(resolve, 1500, false);
+                try {
+                    cloud.getItem(KEY, function (error, value) {
+                        resolve(!error && value === "done");
+                    });
+                } catch (error) {
+                    resolve(false);
+                }
+            }),
+            pass: function () {
+                tutorial.passed = Promise.resolve(true);
+                try {
+                    window.localStorage.setItem(KEY, "done");
+                } catch (error) {
+                    // Хранилище запрещено: останется отметка в CloudStorage.
+                }
+                try {
+                    if (cloud) {
+                        cloud.setItem(KEY, "done");
+                    }
+                } catch (error) {
+                    // Старый клиент: останется отметка в localStorage.
+                }
+            }
+        };
+        return tutorial;
+    })();
+
     /* Уровни. */
 
     function loadLevels() {
@@ -544,8 +597,9 @@
         currentLevel = level;
         runError.hidden = true;
         var mine = generation;
-        loadAssets().then(function () {
-            return mine === generation ? api(LEVELS_URL + "/levels/" + encodeURIComponent(level.slug) + "/runs", {method: "POST"}) : null;
+        Promise.all([Tutorial.passed, loadAssets()]).then(function (values) {
+            var url = LEVELS_URL + "/levels/" + encodeURIComponent(level.slug) + "/runs" + (values[0] ? "" : "?tutorial=1");
+            return mine === generation ? api(url, {method: "POST"}) : null;
         }).then(function (data) {
             if (mine !== generation) {
                 return;
@@ -573,6 +627,9 @@
             score: 0,
             marks: [],
             resolved: false,
+            tutorial: data.tutorial || null,
+            waiting: false,
+            seenStep: 0,
             startedAt: 0,
             taps: [],
             finishing: false
@@ -655,21 +712,85 @@
         renderHud();
         setTimeBar(duration);
         run.startedAt = window.performance.now();
+        run.nodes = nodes;
+        run.lineOver = false;
+        run.resultSeen = false;
         Sound.speak(line.speaker, chars[0], 0);
-        for (var i = 1; i < chars.length; i += 1) {
-            later(showChar.bind(null, nodes[i], line.speaker, chars[i], i / chars.length), i * run.typeMs);
+        if (index === 0 && run.tutorial) {
+            typeChars(1, run.tutorial.end);
+            later(waitForHintTap, (run.tutorial.end - 1) * run.typeMs);
+            return;
         }
+        typeToEnd(1);
+    }
+
+    // Печатает буквы [from, to), первую — через один шаг.
+    function typeChars(from, to) {
+        var speaker = run.lines[run.index].speaker;
+        for (var i = from; i < to; i += 1) {
+            later(showChar.bind(null, run.nodes[i], speaker, run.nodes[i].textContent, i / run.nodes.length), (i - from + 1) * run.typeMs);
+        }
+    }
+
+    function typeToEnd(from) {
+        var typing = (run.nodes.length - from + 1) * run.typeMs;
+        play.classList.add("is-talking");
+        typeChars(from, run.nodes.length);
         later(function () {
             play.classList.remove("is-talking");
-        }, chars.length * run.typeMs);
+        }, typing);
         later(function () {
-            if (index + 1 < run.lines.length) {
-                playLine(index + 1);
-            } else {
-                leaveStage();
-                finishRun();
+            run.lineOver = true;
+            advance();
+        }, typing + run.lines[run.index].hold_ms);
+    }
+
+    // Следующая реплика начинается, когда вышло время этой и игрок увидел итог нажатия.
+    function advance() {
+        if (!run.lineOver || (run.resolved && !run.resultSeen)) {
+            return;
+        }
+        if (run.index + 1 < run.lines.length) {
+            playLine(run.index + 1);
+        } else {
+            leaveStage();
+            finishRun();
+        }
+    }
+
+    // Новый вызов отменяет прежний срок.
+    function allowAdvance(index, delay) {
+        run.seenStep += 1;
+        var step = run.seenStep;
+        later(function () {
+            if (run.index === index && run.seenStep === step) {
+                run.resultSeen = true;
+                advance();
             }
-        }, duration);
+        }, delay);
+    }
+
+    // Обучение: слово появилось, время остановлено, слово мигает до нажатия.
+    function waitForHintTap() {
+        run.waiting = true;
+        play.classList.remove("is-talking");
+        play.classList.add("is-waiting");
+        markWord(run.tutorial, "is-hint", true);
+    }
+
+    function markWord(range, className, on) {
+        for (var i = range.start; i < range.end; i += 1) {
+            run.nodes[i].classList.toggle(className, on);
+        }
+    }
+
+    function endTutorial() {
+        var from = run.tutorial.end;
+        markWord(run.tutorial, "is-hint", false);
+        run.waiting = false;
+        run.tutorial = null;
+        play.classList.remove("is-waiting");
+        typeToEnd(from);
     }
 
     function showChar(node, speaker, char, progress) {
@@ -715,16 +836,27 @@
             return;
         }
         var index = run.index;
+        var charIndex = Number(target.getAttribute("data-index"));
         var elapsed = Math.max(0, Math.round(window.performance.now() - run.startedAt));
+        if (run.tutorial) {
+            // В обучении засчитывается только мигающее слово, время стоит на его появлении.
+            if (!run.waiting || charIndex < run.tutorial.start || charIndex >= run.tutorial.end) {
+                return;
+            }
+            elapsed = (run.tutorial.end - 1) * run.typeMs;
+            endTutorial();
+            Tutorial.pass();
+        }
         var mine = generation;
         run.resolved = true;
         play.classList.add("is-resolved");
+        allowAdvance(index, TAP_WAIT_MS);
         run.taps.push(api(API + "taps", {
             method: "POST",
             run: run.key,
             body: {
                 position: run.lines[index].position,
-                char_index: Number(target.getAttribute("data-index")),
+                char_index: charIndex,
                 elapsed_ms: elapsed
             }
         }).catch(function () {
@@ -759,13 +891,11 @@
         stamp.textContent = result.hit ? "+" + result.points : texts.textMiss;
         if (result.hit) {
             play.classList.add("is-hit");
-            var nodes = textNode.querySelectorAll(".c");
-            for (var i = result.start; i < result.end; i += 1) {
-                nodes[i].classList.add("is-found");
-            }
+            markWord(result, "is-found", true);
         } else {
             paper.classList.add("is-miss");
         }
+        allowAdvance(index, RESULT_MS);
     }
 
     function finishRun() {
@@ -1007,20 +1137,19 @@
 
     function tableRow(row) {
         var item = element("li", row.me ? "is-me" : "");
-        var parent = item;
+        [row.rank, row.name, row.score].forEach(function (value) {
+            item.appendChild(element("span", "", String(value)));
+        });
         if (row.me) {
             // Нажатие на свою строку меняет имя.
-            parent = element("button");
-            parent.type = "button";
-            parent.setAttribute("aria-label", row.rank + ". " + row.name + ", " + row.score + ". " + texts.textRename);
-            parent.addEventListener("click", function () {
+            var rename = element("button");
+            rename.type = "button";
+            rename.setAttribute("aria-label", texts.textRename);
+            rename.addEventListener("click", function () {
                 openName("table");
             });
-            item.appendChild(parent);
+            item.appendChild(rename);
         }
-        [row.rank, row.name, row.score].forEach(function (value) {
-            parent.appendChild(element("span", "", String(value)));
-        });
         return item;
     }
 
