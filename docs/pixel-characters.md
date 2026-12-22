@@ -1,17 +1,26 @@
-# Пиксельные персонажи
+# Пиксельные персонажи и персоны
 
 Персонажи для игр в стиле логотипа (`internal/site/static/logo.png`): грубый однобитный рисунок, два цвета, крупный пиксель. Рисунок делает нейросеть по референсу, точную сетку и цвета задаёт `scripts/pixel-character.sh`.
 
 ## 1. Файлы
 
-| Файл | Персонаж |
-|---|---|
-| `internal/site/static/games/knowledge/burroughs-chan.png` | Берроуз-чан: шляпа, круглые очки, костюм |
-| `internal/site/static/games/knowledge/captain-mission.png` | Капитан Миссион с лемуром на плече |
-| `internal/site/static/games/knowledge/*-anims.png` | кадры анимаций, собираются из исходника |
-| `art/knowledge-characters.px.js` | исходник анимаций для pxl |
+Встроенная персона — каталог `internal/persona/builtin/<slug>/`. Slug — имя каталога, `^[a-z][a-z0-9-]*$`; в файлах его нет, и он постоянный, потому что на него ссылается база.
 
-Формат: PNG 128×128, рисунок `#69EE61`, тело и обводка в 2 пикселя `#050F04`, вокруг прозрачно, без полутонов. Непрозрачное тело нужно, чтобы персонажи перекрывали друг друга и фон. В репозитории лежит только исходный размер, увеличивает браузер. Имя — латиницей через дефис.
+| Файл | Что внутри |
+|---|---|
+| `internal/persona/builtin/burroughs/still.png`, `anims.png`, `persona.json`, `clips.json` | Берроуз-чан: шляпа, круглые очки, костюм |
+| `internal/persona/builtin/mission/still.png`, `anims.png`, `persona.json`, `clips.json` | Капитан Миссион с лемуром на плече |
+| `internal/persona/builtin/lemur/still.png`, `anims.png`, `persona.json`, `clips.json` | Лемур заставки медленной загрузки: 16 кадров 50×42 |
+| `art/knowledge-characters.px.js` | исходник анимаций Берроуза и Миссиона для pxl |
+
+- `persona.json` задаёт `frame` (`{"w": 128, "h": 128}`), необязательные `eyes` (`{"x": 62, "y": 52}` — середина глаз по горизонтали и верх полосы глаз высотой 32 пикселя) и `voice` (`{"type": "sawtooth", "pitch": 92, "spread": 0.08, "duration": 0.055, "volume": 0.32, "shift": 0.85, "q": 3}`; тип — `sine`, `square`, `sawtooth` или `triangle`).
+- `clips.json` — карта клипов `{"idle": {"from": 0, "ms": [700, 260]}, ...}`: с какого кадра ленты начинается клип и длительности кадров. Клип `idle` обязателен; для игры с диалогом нужны ещё `talk`, `wink`, `camera`.
+- `still.png` — ровно один кадр персонажа; `anims.png` — лента кадров, размеры кратны кадру.
+- Имя и описание пользователю лежат в шаблонах `persona.<slug>.name` и `persona.<slug>.alt`; в файле персоны текстов нет.
+
+Формат PNG для персонажей игр: 128×128, рисунок `#69EE61`, тело и обводка в 2 пикселя `#050F04`, вокруг прозрачно, без полутонов. Непрозрачное тело нужно, чтобы персонажи перекрывали друг друга и фон. В репозитории лежит только исходный размер, увеличивает браузер. Имя — латиницей через дефис.
+
+Сайт отдаёт `still.png` и `anims.png` по `/static/personas/{slug}/{file}` с тем же кэшированием, что `/static/*`; `site.New` готовит версионированные адреса с `?v=<хэш>`.
 
 ## 2. Генерация
 
@@ -19,7 +28,7 @@
 
    ```sh
    scripts/pixel-character.sh reference internal/site/static/logo.png /tmp/ref-logo.png
-   scripts/pixel-character.sh reference internal/site/static/games/knowledge/captain-mission.png /tmp/ref-mission.png
+   scripts/pixel-character.sh reference internal/persona/builtin/mission/still.png /tmp/ref-mission.png
    ```
 
 2. Открыть новый чат в Gemini (Nano Banana), приложить оба файла и отправить промпт. В скобках — то, что меняется у каждого персонажа.
@@ -43,7 +52,8 @@
 3. Скачать результат и перевести в формат игры:
 
    ```sh
-   scripts/pixel-character.sh convert ~/Downloads/result.webp internal/site/static/games/knowledge/new-name.png
+   mkdir -p internal/persona/builtin/new-name
+   scripts/pixel-character.sh convert ~/Downloads/result.webp internal/persona/builtin/new-name/still.png
    ```
 
    Скрипт сам находит сетку рисунка, оставляет два цвета и ставит рисунок на холст 128×128 с прижимом к низу.
@@ -51,7 +61,7 @@
 4. Вырезать персонажа из фона:
 
    ```sh
-   scripts/pixel-character.sh cutout new-name.png new-name.png
+   scripts/pixel-character.sh cutout internal/persona/builtin/new-name/still.png internal/persona/builtin/new-name/still.png
    ```
 
    Скрипт закрывает разрывы контура, заливает тело тёмным, добавляет обводку и делает остальное прозрачным. Если фон протёк внутрь фигуры, увеличить замыкание: `GAP=5`.
@@ -85,7 +95,7 @@
 HTML:
 
 ```html
-<img class="character" src="/static/games/knowledge/captain-mission.png" width="256" height="256" alt="Капитан Миссион с лемуром на плече">
+<img class="character" src="/static/personas/mission/still.png?v=…" width="256" height="256" alt="Капитан Миссион с лемуром на плече">
 ```
 
 ```css
@@ -106,7 +116,7 @@ ctx.drawImage(image, Math.round(x), Math.round(y), 128 * scale, 128 * scale); //
 - Размер не задавать в процентах и `vw`: дробный масштаб делает пиксели разной ширины. В Mini App масштаб `--s` (CSS-пикселей на пиксель рисунка) считает JS: `k / devicePixelRatio`, где `k` — наибольшее целое, при котором рисунок помещается. Для блока с шириной в пикселях рисунка достаточно атрибута `data-pixel-scale`. Все размеры и сдвиги — `calc(var(--s) * Npx)` с целым `N`.
 - Координаты целые. Повороты и плавное масштабирование ломают сетку.
 - Перекраска в палитру сайта — как у логотипа: `mix-blend-mode: lighten` поверх `--color-accent`. Если персонажи перекрываются, режим задаётся общей группе с `isolation: isolate`.
-- Статика кэшируется на сутки. При замене картинки под тем же именем версионировать URL (`?v=…`) или дать файлу новое имя.
+- Статика кэшируется на сутки. Картинки персон отдаются по версионированному адресу `?v=<хэш>`; при замене файла меняется и адрес.
 
 ## 4. Анимация
 
@@ -119,12 +129,36 @@ ctx.drawImage(image, Math.round(x), Math.round(y), 128 * scale, 128 * scale); //
 | `wink` | говорящий, слово найдено; один раз |
 | `camera` | говорящий, промах; один раз |
 
-После правки собрать ленты кадров и таблицу длительностей в `game.js`:
+После правки собрать ленты кадров и клипы встроенных персонажей:
 
 ```sh
 scripts/character-anims.sh
 ```
 
-- Рисунок в исходнике — копия PNG персонажа. Если PNG заменён, заменить и сетку.
+Скрипт пишет `anims.png` и `clips.json` в `internal/persona/builtin/burroughs` и `internal/persona/builtin/mission`; `still.png` остаётся отдельным файлом. Повторный запуск не меняет файлы в git.
+
+- Рисунок в исходнике — копия PNG персонажа. Если `still.png` заменён, заменить и сетку.
 - Итог нажатия виден 1,2 секунды, поэтому главный кадр реакции должен появиться в первые полсекунды.
 - `wink` и `camera` начинаются без паузы: их запускает нажатие.
+- Лемур заставки собирается отдельно: `scripts/loader-lemur.py internal/persona/builtin/lemur` пишет `anims.png` и `still.png`; его `clips.json` — один клип `idle` из 16 кадров по 150 мс (цикл 2,4 с).
+
+## 5. Как добавить персону
+
+1. Создать `internal/persona/builtin/<slug>/` со slug из строчных латинских букв, цифр и дефиса (`^[a-z][a-z0-9-]*$`).
+2. Положить `persona.json`: `frame` с положительными размерами; для игры с диалогом кадр 128×128 и обязательны `eyes`; `voice` необязателен, но без него персона молчит. Для остальных страниц достаточно кадра своего размера (например, лемур 50×42 без `eyes` и `voice`).
+3. Приготовить `still.png` ровно в один кадр и `anims.png` с числом ячеек, кратным кадру.
+4. Описать в `clips.json` анимации. `idle` обязателен; `from >= 0`, длительности больше нуля, клип не выходит за число ячеек ленты. Персона для игры с диалогом должна иметь `idle`, `talk`, `wink` и `camera` — это проверяет `persona.CheckActor`.
+5. Добавить тексты `persona.<slug>.name` и `persona.<slug>.alt` миграцией (`INSERT` в `template` и `template_version`) и обновить ожидаемое число шаблонов в `TestSeedSettingsAndTemplates` (сейчас 373).
+6. Для персонажа из pxl добавить рисунок и позы в `art/knowledge-characters.px.js` и в список `scripts/character-anims.sh`, затем пересобрать. Проверить каталог: `go test ./internal/persona`.
+
+## 6. Как заменить персону в уровне
+
+Состав уровня задаётся необязательным полем `cast` в файле содержания игры:
+
+```json
+"cast": {"left": "mission", "right": "burroughs"}
+```
+
+Пропущенная роль получает значение по умолчанию: `left` — `burroughs`, `right` — `mission`. В `cast` допустимы только `left` и `right`; персона должна быть в каталоге и проходить `CheckActor`, иначе импорт завершается ошибкой с названием уровня и роли. Одна персона в двух ролях разрешена.
+
+Реплика указывает роль в поле `speaker`: `left` или `right`. Старые значения `burroughs` и `mission` остаются псевдонимами `left` и `right`, поэтому файл без `cast` импортируется без правок. Повторный импорт `misk games import <файл>` одной транзакцией заменяет реплики и состав, не трогая попытки и очки. Клиент игры получает `cast` уровня и словарь `personas` в ответе списка уровней и строит сцену, голос, подпись и полосу глаз по ролям `left`/`right`.
