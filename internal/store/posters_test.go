@@ -3,9 +3,9 @@ package store_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"image"
 	"image/png"
-	"database/sql"
 	"testing"
 
 	"github.com/stretchr/testify/assert"

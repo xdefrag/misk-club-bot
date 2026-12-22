@@ -47,7 +47,7 @@ type Service struct {
 	env           string
 	admins        *adminCache
 	now           func() time.Time
-	botUsername string
+	botUsername   string
 	// telegramGate сериализует обращения к Telegram, доступ к lastPrune и
 	// кэшу кнопок: processStored держит блокировку на одно обновление,
 	// RunSchedulerOnce — на весь проход. Вложенные захваты запрещены.
