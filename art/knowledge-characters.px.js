@@ -388,7 +388,6 @@ const B_MOUTH = {                       // от (60, 81); рот наклонё�
   round: ["............", "............", ".....###....", "....#####...", "....#####...", ".....###...."],
   flat: ["............", "............", "............", "..#########.", "............", "............"],
   smirk: ["..........#.", "..........##", "..........#.", ".#......##..", "..######....", "............"],
-  sly: ["...........#", "..........##", "#.........#.", ".##.....##..", "...#####....", "............"],
 }
 const burroughs = character({
   src: bSrc,
@@ -452,11 +451,11 @@ move("burroughs_camera", burroughs, [
   { ms: 70, ...bLook(1, 0) },
   { ms: 240, ...bLook(0, 0), mouth: "flat" },
   { ms: 90, ...bStare(2), mouth: "flat", head: D },
-  { ms: 800, ...bStare(3), mouth: "sly", head: D },
-  { ms: 70, ...bStare(5), mouth: "sly", head: D },
-  { ms: 170, ...bShut, mouth: "sly", head: D },
-  { ms: 70, ...bStare(5), mouth: "sly", head: D },
-  { ms: 620, ...bStare(3), mouth: "sly", head: D },
+  { ms: 800, ...bStare(3), mouth: "flat", head: D },
+  { ms: 70, ...bStare(5), mouth: "flat", head: D },
+  { ms: 170, ...bShut, mouth: "flat", head: D },
+  { ms: 70, ...bStare(5), mouth: "flat", head: D },
+  { ms: 620, ...bStare(3), mouth: "flat", head: D },
   { ms: 80, ...bLook(1, 0, 2), mouth: "flat" },
 ])
 
@@ -472,7 +471,6 @@ const M_MOUTH = {                       // от (52, 69)
   round: ["...............", ".....#####.....", "....#######....", "....#######....", "....#######....", ".....#####....."],
   press: ["...............", "...............", "..###########..", "...............", "..............."],
   smirk: ["............##.", ".............#.", "............#..", ".#........##...", "..########....."],
-  sly: ["..............#", ".............##", "#............#.", ".##.......###..", "...########....", "..............."],
 }
 const M_BROW_L = area(39, 42, 12, 7), M_BROW_R = area(59, 41, 15, 4)
 const mission = character({
@@ -490,7 +488,6 @@ const mission = character({
     if (p.ll) drawEye(g, lL, p.ll)
     if (p.lr) drawEye(g, lR, p.lr)
     if (p.hood) for (const eye of [lL, lR]) for (const [x, y] of eye.px) if (y < eye.y0 + p.hood) g[y][x] = "k"
-    if (p.grin) patch(g, 90, 62, LEMUR_GRIN)
     if (p.mouth) { clear(g, area(53, 70, 13, 4)); patch(g, 52, 69, M_MOUTH[p.mouth].join("\n")) }
   },
 })
@@ -498,11 +495,7 @@ const mLook = (dx, dy, lid = 4) => ({ l: { at: [44 + dx, 55 + dy], lid }, r: { a
 const mShut = { l: { shut: "soft" }, r: { shut: "soft" } }
 const mHalf = { l: { at: [47, 55], lid: 6 }, r: { at: [70, 53], lid: 7 } }
 const lShut = { ll: { shut: "soft" }, lr: { shut: "soft" } }
-const LEMUR_GRIN = `
-  ......o
-  o....o.
-  .oooo..`
-const lStare = { ll: { at: [88, 56] }, lr: { at: [99, 57] }, hood: 2, grin: true }
+const lStare = { ll: { at: [88, 56] }, lr: { at: [99, 57] }, hood: 2 }
 const lSide = { ll: { at: [87, 55] }, lr: { at: [97, 57] } }
 
 move("mission_idle", mission, [
@@ -547,12 +540,12 @@ move("mission_wink", mission, [
 move("mission_camera", mission, [
   { ms: 70, ...mLook(2, 0), ...lSide },
   { ms: 240, ...mLook(0, 0), mouth: "press", ...lSide },
-  { ms: 90, ...mLook(0, 0), browR: -1, mouth: "sly" },
-  { ms: 800, ...mLook(0, 0), browR: -2, mouth: "sly", ...lStare, lemur: D },
-  { ms: 70, l: { at: [44, 55], lid: 6 }, r: { at: [67, 53], lid: 7 }, browR: -1, mouth: "sly", ...lStare, lemur: D },
-  { ms: 170, ...mShut, mouth: "sly", head: D, ...lStare, lemur: D },
-  { ms: 70, l: { at: [44, 55], lid: 6 }, r: { at: [67, 53], lid: 7 }, mouth: "sly", head: D, ...lStare, ...lShut, lemur: D },
-  { ms: 620, ...mLook(0, 1, 5), browR: -2, mouth: "sly", head: D, ...lStare, lemur: D },
+  { ms: 90, ...mLook(0, 0), browR: -1, mouth: "press" },
+  { ms: 800, ...mLook(0, 0), browR: -2, mouth: "press", ...lStare, lemur: D },
+  { ms: 70, l: { at: [44, 55], lid: 6 }, r: { at: [67, 53], lid: 7 }, browR: -1, mouth: "press", ...lStare, lemur: D },
+  { ms: 170, ...mShut, mouth: "press", head: D, ...lStare, lemur: D },
+  { ms: 70, l: { at: [44, 55], lid: 6 }, r: { at: [67, 53], lid: 7 }, mouth: "press", head: D, ...lStare, ...lShut, lemur: D },
+  { ms: 620, ...mLook(0, 1, 5), browR: -2, mouth: "press", head: D, ...lStare, lemur: D },
   { ms: 80, ...mLook(2, 0), browR: -1, mouth: "press" },
 ])
 
