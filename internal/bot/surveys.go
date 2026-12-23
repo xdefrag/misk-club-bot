@@ -257,6 +257,13 @@ func (s *Service) launchSurvey(ctx context.Context, user models.User, meetingID 
 		s.notifyFailure(ctx, "survey.audit_link", err, 1, "survey_open_audit_error", "survey_id", survey.ID)
 	}
 	logx.From(ctx).Info("survey.launched", "survey_id", survey.ID, "meeting_id", meetingID, "message_id", sent.ID)
+
+	// Анкета уже в чате: сбой закрепления её не закрывает.
+	if err := s.tg.PinChatMessage(ctx, s.clubChatID, sent.ID); err != nil {
+		s.notifyFailure(ctx, "survey.pin_message", err, 1, "survey_open_pin_failed", "survey_id", survey.ID, "message_id", sent.ID)
+	} else {
+		logx.From(ctx).Info("survey.message_pinned", "survey_id", survey.ID, "message_id", sent.ID)
+	}
 	s.sendKey(ctx, user.ID, "bot.survey.launched", map[string]any{"SurveyID": survey.ID}, telegram.Markup{})
 	return nil
 }

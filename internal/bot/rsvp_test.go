@@ -601,6 +601,8 @@ func TestLaunchSurveySendsDirectLinkAndViewsResponses(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, past.ID, survey.MeetingID)
 	assert.NotZero(t, survey.TGMessageID)
+	require.Len(t, fake.pinned, 1)
+	assert.Equal(t, deletedMessage{chatID: -100, messageID: survey.TGMessageID}, fake.pinned[0])
 	questions, err := st.SurveyQuestions(ctx, survey.ID)
 	require.NoError(t, err)
 	require.Len(t, questions, 3)
@@ -619,6 +621,7 @@ func TestLaunchSurveySendsDirectLinkAndViewsResponses(t *testing.T) {
 	fake.callback(service, 100, fmt.Sprintf("srv:launch:%d", past.ID))
 	assert.Contains(t, fake.lastText().text, "уже открыта")
 	assert.Len(t, fake.urlTexts, 1)
+	assert.Len(t, fake.pinned, 1)
 
 	// Новая анкета закрывает предыдущую.
 	another := seedPastMeeting(t, st, now.Add(-48*time.Hour), []string{"Тема C"})
@@ -708,6 +711,32 @@ func TestLaunchSurveyLinkFailureClosesSurveyAndAudits(t *testing.T) {
 	}
 	assert.True(t, closed)
 	assert.True(t, failed)
+}
+
+func TestLaunchSurveyPinFailureKeepsSurveyOpen(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+	require.NoError(t, st.SetSetting(ctx, "errors.notification_recipients", "[100]"))
+	fake.pinErr = errors.New("not enough rights")
+	past := seedPastMeeting(t, st, now.Add(-24*time.Hour), []string{"Тема"})
+	seedAttendees(t, st, past, now.Unix(), 42)
+
+	fake.callback(service, 100, fmt.Sprintf("srv:launch:%d", past.ID))
+	assert.Len(t, fake.urlTexts, 1)
+	assert.Empty(t, fake.pinned)
+	survey, err := st.OpenSurvey(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, past.ID, survey.MeetingID)
+
+	var notified bool
+	for _, message := range fake.texts {
+		if message.chatID == 100 && strings.Contains(message.text, "survey.pin_message") {
+			notified = true
+		}
+	}
+	assert.True(t, notified)
 }
 
 func TestLaunchSurveyRequiresTopicsAndAdmin(t *testing.T) {
