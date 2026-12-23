@@ -116,6 +116,8 @@
             fallback = "/app/archive";
         } else if (path.indexOf("/app/survey/") === 0) {
             fallback = "/app/me";
+        } else if (path === "/app/me/meetings") {
+            fallback = "/app/me";
         } else if (path === "/app/games/knowledge") {
             fallback = "/app/games";
         }
@@ -225,6 +227,11 @@
         initMe(meRoot);
     } else {
         initApplyVisibility();
+    }
+
+    var meetingsRoot = document.querySelector("[data-miniapp-meetings]");
+    if (meetingsRoot) {
+        initMeetings(meetingsRoot);
     }
 
     var surveyRoot = document.querySelector("[data-miniapp-survey]");
@@ -352,53 +359,187 @@
         }
         renderGames(root, data.games);
 
-        var survey = data.survey;
-        if (!survey || !survey.available) {
-            return;
-        }
-        var surveyBlock = root.querySelector("[data-survey]");
-        if (surveyBlock) {
-            surveyBlock.hidden = false;
-        }
-        var open = root.querySelector("[data-survey-open]");
-        if (open) {
-            open.hidden = survey.state !== "open" || survey.answered || !survey.eligible;
-            // Анкета, которая ждёт ответа, важнее результатов игр.
-            var games = root.querySelector("[data-games]");
-            if (!open.hidden && games && surveyBlock) {
-                games.parentNode.insertBefore(surveyBlock, games);
+        if (data.survey) {
+            var surveyBody = root.querySelector("[data-survey-body]");
+            surveyBody.appendChild(meetingCard(root, data.survey, lockedNote(root, data.survey)));
+            if (!data.survey.answered) {
+                surveyBody.appendChild(answerLink(root, data.survey));
             }
+            root.querySelector("[data-survey]").hidden = false;
         }
-        var link = root.querySelector("[data-survey-link]");
-        if (link) {
-            link.href = "/app/survey/" + survey.id;
-            link.hidden = survey.state !== "open" || survey.answered || !survey.eligible;
+        if (data.results) {
+            var last = data.results;
+            var canAnswer = last.open && !last.answered;
+            var resultsBody = root.querySelector("[data-last-results-body]");
+            resultsBody.appendChild(meetingCard(root, last, canAnswer ? textOf(root, "still-open") : ""));
+            if (last.results.rating) {
+                resultsBody.appendChild(scoreBlock(root, last.results));
+            }
+            appendVotes(root, resultsBody, last.results);
+            if (canAnswer) {
+                resultsBody.appendChild(answerLink(root, last));
+            }
+            root.querySelector("[data-last-results]").hidden = false;
         }
-        var available = root.querySelector("[data-summary-available]");
-        var locked = root.querySelector("[data-summary-locked]");
-        var blockSummary = root.querySelector("[data-summary-block]");
-        if (survey.summary_available && survey.summary) {
-            if (available) {
-                available.hidden = false;
+    }
+
+    // Подписи блоков встреч приходят в разметке: тексты хранятся в базе.
+    function textOf(root, key) {
+        return root.querySelector("[data-text='" + key + "']").textContent;
+    }
+
+    function lockedNote(root, meeting) {
+        return (meeting.answered ? textOf(root, "accepted") + " " : "") + textOf(root, "locked");
+    }
+
+    function answerLink(root, meeting) {
+        var link = element("a", "bar bar--link app-cta", textOf(root, "answer"));
+        link.href = "/app/survey/" + meeting.survey_id;
+        return link;
+    }
+
+    function meetingCard(root, meeting, note) {
+        var card = element("div", "me-meeting");
+        var when = element("p", "me-meeting__when");
+        when.appendChild(element("span", "archive__date", meeting.date));
+        when.appendChild(element("span", "", meeting.day));
+        when.appendChild(element("span", "me-meeting__been", textOf(root, "attended")));
+        card.appendChild(when);
+        card.appendChild(element("h3", meeting.title ? "me-meeting__title" : "visually-hidden", meeting.title || meeting.label));
+        if (note) {
+            card.appendChild(element("p", "me-meeting__note", note));
+        }
+        return card;
+    }
+
+    // Средняя оценка и шкала из десяти делений; неполное закрашено на свою долю.
+    function scoreBlock(root, results) {
+        var block = element("div", "me-score");
+        block.appendChild(element("p", "me-score__value", results.rating));
+        block.appendChild(element("p", "me-score__label", textOf(root, "rating")));
+        var pips = element("div", "game-pips");
+        pips.setAttribute("aria-hidden", "true");
+        for (var index = 0; index < 10; index += 1) {
+            var part = Math.round((results.rating_value - index) * 100);
+            var pip = element("i", part >= 100 ? "is-hit" : part > 0 ? "is-part" : "");
+            if (part > 0 && part < 100) {
+                pip.style.setProperty("--part", part + "%");
             }
-            if (locked) {
-                locked.hidden = true;
+            pips.appendChild(pip);
+        }
+        block.appendChild(pips);
+        return block;
+    }
+
+    function appendVotes(root, parent, results) {
+        var head = element("h3", "me-votes__head");
+        head.appendChild(element("span", "", textOf(root, "votes")));
+        if (results.shown_label) {
+            head.appendChild(element("span", "", results.shown_label));
+        }
+        parent.appendChild(head);
+        var list = element("ol", "me-votes");
+        results.topics.forEach(function (topic) {
+            var item = element("li");
+            var count = element("span", "me-votes__num");
+            count.appendChild(element("span", "visually-hidden", textOf(root, "votes-count") + " "));
+            count.appendChild(document.createTextNode(String(topic.count)));
+            item.appendChild(count);
+            item.appendChild(element("span", "me-votes__text", topic.text));
+            list.appendChild(item);
+        });
+        parent.appendChild(list);
+    }
+
+    // Строка «Всех итогов»: с итогами раскрывается на месте, без них объясняет почему.
+    function historyRow(root, meeting, expanded) {
+        var item = element("li");
+        var results = meeting.results;
+        var row = element(results ? "summary" : "div", "me-history__row");
+        row.appendChild(element("span", "archive__date", meeting.date));
+        row.appendChild(element("span", "me-history__day", meeting.day));
+        if (results) {
+            var score = element("span", "me-history__score");
+            if (results.rating) {
+                score.appendChild(element("span", "visually-hidden", textOf(root, "rating") + ": "));
+                score.appendChild(document.createTextNode(results.rating));
             }
-            if (blockSummary) {
-                blockSummary.hidden = false;
-            }
-            renderSummary("[data-summary-topics]", "[data-summary-rating]", survey.summary);
+            row.appendChild(score);
+            var mark = element("span", "me-history__mark");
+            mark.setAttribute("aria-hidden", "true");
+            row.appendChild(mark);
         } else {
-            if (available) {
-                available.hidden = true;
-            }
-            if (locked) {
-                locked.hidden = false;
-            }
-            if (blockSummary) {
-                blockSummary.hidden = true;
-            }
+            row.appendChild(element("span", "me-history__state", textOf(root, meeting.open ? "waiting" : "none")));
         }
+        if (meeting.title) {
+            row.appendChild(element("span", "me-history__title", meeting.title));
+        }
+        var body = item;
+        if (results) {
+            body = element("details");
+            body.open = expanded;
+            item.appendChild(body);
+        } else {
+            row.appendChild(element("span", "me-history__note", meeting.open ? lockedNote(root, meeting) : textOf(root, "none-note")));
+        }
+        body.appendChild(row);
+        if (results) {
+            appendVotes(root, body, results);
+        }
+        if (meeting.open && !meeting.answered) {
+            body.appendChild(answerLink(root, meeting));
+        }
+        return item;
+    }
+
+    function initMeetings(root) {
+        function show(state) {
+            root.querySelectorAll("[data-state]").forEach(function (node) {
+                node.hidden = node.getAttribute("data-state") !== state;
+            });
+        }
+        fetch("/api/miniapp/me/meetings", {
+            method: "GET",
+            headers: {"X-Telegram-Init-Data": webApp.initData},
+            cache: "no-store",
+            credentials: "same-origin"
+        })
+            .then(function (response) {
+                if (response.status === 401 || response.status === 403) {
+                    show(response.status === 401 ? "expired" : "nonmember");
+                    return null;
+                }
+                if (!response.ok) {
+                    throw new Error("meetings request failed");
+                }
+                return response.json();
+            })
+            .then(function (data) {
+                if (!data) {
+                    return;
+                }
+                if (!data.meetings.length) {
+                    show("empty");
+                    return;
+                }
+                var list = root.querySelector("[data-meetings]");
+                var year = 0;
+                var expanded = false;
+                data.meetings.forEach(function (meeting) {
+                    if (meeting.year !== year) {
+                        year = meeting.year;
+                        list.appendChild(element("li", "archive__year", String(year)));
+                    }
+                    // Сразу раскрыта самая новая встреча с итогами.
+                    list.appendChild(historyRow(root, meeting, !!meeting.results && !expanded));
+                    expanded = expanded || !!meeting.results;
+                });
+                setText("[data-meetings-count]", String(data.meetings.length).padStart(2, "0"), root);
+                show("member");
+            })
+            .catch(function () {
+                show("error");
+            });
     }
 
     function element(tag, className, text) {
@@ -589,13 +730,13 @@
                     if (!data) {
                         return;
                     }
+                    if (data.status === "attendance_required") {
+                        setStatus("attendance-required");
+                        return;
+                    }
                     renderSurveySummary(data);
                     if (data.status === "closed") {
                         setStatus("closed");
-                        return;
-                    }
-                    if (data.status === "attendance_required") {
-                        setStatus("attendance-required");
                         return;
                     }
                     if (data.answered) {

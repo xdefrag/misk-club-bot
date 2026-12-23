@@ -150,8 +150,21 @@ type appTexts struct {
 	RsvpStateRemoved   string
 	SurveyOpen         string
 	SurveyLink         string
-	SummaryAvailable   string
+	ResultsEmpty       string
 	SummaryLocked      string
+
+	MeSurveyTitle     string
+	MeAttended        string
+	MeAnswerAccepted  string
+	MeRatingLabel     string
+	MeVotesLabel      string
+	MeVotesCount      string
+	MeAllResults      string
+	MeResultsWaiting  string
+	MeResultsNone     string
+	MeResultsNoneNote string
+	MeResultsError    string
+	MeBack            string
 
 	SurveyTitle            string
 	SurveyHeading          string
@@ -414,7 +427,19 @@ func (s *Server) loadAppTexts(ctx context.Context) (appTexts, error) {
 		{"site.miniapp.me.rsvp_state_removed", &texts.RsvpStateRemoved},
 		{"site.miniapp.me.survey_open", &texts.SurveyOpen},
 		{"site.miniapp.me.survey_link", &texts.SurveyLink},
-		{"site.miniapp.me.summary_available", &texts.SummaryAvailable},
+		{"site.miniapp.me.results_empty", &texts.ResultsEmpty},
+		{"site.miniapp.me.survey_title", &texts.MeSurveyTitle},
+		{"site.miniapp.me.attended", &texts.MeAttended},
+		{"site.miniapp.me.answer_accepted", &texts.MeAnswerAccepted},
+		{"site.miniapp.me.rating_label", &texts.MeRatingLabel},
+		{"site.miniapp.me.votes_label", &texts.MeVotesLabel},
+		{"site.miniapp.me.votes_count", &texts.MeVotesCount},
+		{"site.miniapp.me.all_results", &texts.MeAllResults},
+		{"site.miniapp.me.results_waiting", &texts.MeResultsWaiting},
+		{"site.miniapp.me.results_none", &texts.MeResultsNone},
+		{"site.miniapp.me.results_none_note", &texts.MeResultsNoneNote},
+		{"site.miniapp.me.results_error", &texts.MeResultsError},
+		{"site.miniapp.me.back", &texts.MeBack},
 		{"site.miniapp.me.summary_locked", &texts.SummaryLocked},
 		{"site.miniapp.survey.title", &texts.SurveyTitle},
 		{"site.miniapp.survey.heading", &texts.SurveyHeading},

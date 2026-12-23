@@ -129,6 +129,15 @@
 <span data-rsvp-state-label="removed_by_admin">{{.RsvpStateRemoved}}</span>
 </div>
 </section>
+<section class="me-block" data-survey hidden>
+<h2 class="section-head"><span>{{.MeSurveyTitle}}</span></h2>
+<div data-survey-body></div>
+</section>
+<section class="me-block" data-last-results hidden>
+<h2 class="section-head"><span>{{.ResultsTitle}}</span></h2>
+<div data-last-results-body></div>
+<a class="me-more" href="/app/me/meetings">{{.MeAllResults}}</a>
+</section>
 <section class="me-block" data-games hidden>
 <h2 class="section-head"><span>{{.GamesHeading}}</span></h2>
 <table class="me-games">
@@ -136,19 +145,36 @@
 <tbody data-games-rows data-play-text="{{.GamesPlay}}"></tbody>
 </table>
 </section>
-<section class="me-block me-survey" data-survey hidden>
-<h2 class="section-head"><span>{{.ResultsTitle}}</span></h2>
-<p class="me-survey__text" data-survey-open hidden>{{.SurveyOpen}}</p>
-<a class="bar bar--link app-cta" data-survey-link href="#" hidden>{{.SurveyLink}}</a>
-<p class="me-survey__text" data-summary-available hidden>{{.SummaryAvailable}}</p>
-<p class="me-survey__text" data-summary-locked hidden>{{.SummaryLocked}}</p>
-<div data-summary-block hidden>
-<h3 class="visually-hidden">{{.SurveySummaryTopics}}</h3>
-<ol class="topics__list" data-summary-topics></ol>
-<p class="me-survey__rating" data-summary-rating></p>
+{{template "me_texts" .}}
+</section>
 </div>
-</section>
-</section>
+{{template "app_nav" .}}{{end}}
+
+{{define "me_texts"}}<div hidden>
+<span data-text="attended">{{.MeAttended}}</span>
+<span data-text="accepted">{{.MeAnswerAccepted}}</span>
+<span data-text="locked">{{.SummaryLocked}}</span>
+<span data-text="still-open">{{.SurveyOpen}}</span>
+<span data-text="answer">{{.SurveyLink}}</span>
+<span data-text="rating">{{.MeRatingLabel}}</span>
+<span data-text="votes">{{.MeVotesLabel}}</span>
+<span data-text="votes-count">{{.MeVotesCount}}</span>
+<span data-text="waiting">{{.MeResultsWaiting}}</span>
+<span data-text="none">{{.MeResultsNone}}</span>
+<span data-text="none-note">{{.MeResultsNoneNote}}</span>
+</div>{{end}}
+
+{{define "app_meetings"}}{{template "app_head" .}}
+<div class="app-me" data-miniapp-meetings>
+<h1 class="section-head"><span>{{.ResultsTitle}}</span><span class="section-head__count" data-meetings-count></span></h1>
+<p class="app-muted loading" data-state="checking"><span class="loader" aria-hidden="true"></span>{{.CheckingText}}</p>
+<section class="app-card" data-state="expired" hidden><p>{{.ExpiredText}}</p></section>
+<section class="app-card" data-state="error" hidden><p>{{.MeResultsError}}</p></section>
+<section class="app-card" data-state="nonmember" hidden><p>{{.NonMemberText}}</p></section>
+<section class="app-empty" data-state="empty" hidden><p class="app-empty__line">{{.ResultsEmpty}}</p></section>
+<ol class="me-history" data-state="member" data-meetings hidden></ol>
+{{template "me_texts" .}}
+<a class="bar bar--link app-back" href="/app/me" data-back-link>{{.MeBack}}</a>
 </div>
 {{template "app_nav" .}}{{end}}
 

@@ -139,16 +139,6 @@ func (s *Store) OpenSurvey(ctx context.Context) (FeedbackSurvey, error) {
 	return survey, err
 }
 
-// LatestSurvey возвращает последнюю созданную анкету.
-func (s *Store) LatestSurvey(ctx context.Context) (FeedbackSurvey, error) {
-	var survey FeedbackSurvey
-	err := getSelect(ctx, s.db, &survey, squirrel.Select(surveyColumns...).
-		From("feedback_survey").
-		OrderBy("id DESC").
-		Limit(1))
-	return survey, err
-}
-
 // SurveyByMeeting возвращает последнюю анкету встречи.
 func (s *Store) SurveyByMeeting(ctx context.Context, meetingID int64) (FeedbackSurvey, error) {
 	var survey FeedbackSurvey
@@ -158,6 +148,34 @@ func (s *Store) SurveyByMeeting(ctx context.Context, meetingID int64) (FeedbackS
 		OrderBy("id DESC").
 		Limit(1))
 	return survey, err
+}
+
+// AttendedSurvey — последняя анкета встречи, на которой пользователь был.
+type AttendedSurvey struct {
+	ID       int64  `db:"id"`
+	State    string `db:"state"`
+	StartsAt int64  `db:"starts_at"`
+	Title    string `db:"title"`
+	Answered bool   `db:"answered"`
+}
+
+// AttendedSurveys возвращает анкеты встреч с действующей отметкой «Буду»
+// пользователя, от новых встреч к старым: по одной последней анкете на встречу,
+// без анкет, сообщение о которых не удалось отправить.
+func (s *Store) AttendedSurveys(ctx context.Context, userID int64) ([]AttendedSurvey, error) {
+	var list []AttendedSurvey
+	err := selectSelect(ctx, s.db, &list, squirrel.Select("f.id", "f.state", "m.starts_at", "m.title").
+		Column("EXISTS (SELECT 1 FROM survey_response sr WHERE sr.survey_id = f.id AND sr.user_tg_id = ?) AS answered", userID).
+		From("feedback_survey f").
+		Join("meeting m ON m.id = f.meeting_id").
+		Where(`f.id = (SELECT MAX(last.id) FROM feedback_survey last
+			WHERE last.meeting_id = f.meeting_id AND last.close_reason <> 'delivery_failed')`).
+		Where(`EXISTS (SELECT 1 FROM attendance_mark a
+			WHERE a.user_tg_id = ? AND a.state = 'yes' AND a.round_id = (
+				SELECT MAX(r.id) FROM rsvp_round r
+				WHERE r.meeting_id = f.meeting_id AND r.state IN ('open', 'closed')))`, userID).
+		OrderBy("m.starts_at DESC", "f.id DESC"))
+	return list, err
 }
 
 // SurveysPage возвращает анкеты от новых к старым.

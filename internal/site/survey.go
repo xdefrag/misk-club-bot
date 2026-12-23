@@ -38,17 +38,6 @@ type miniAppSummary struct {
 	RatingLabel string              `json:"rating_label,omitempty"`
 }
 
-// miniAppSurveyState — безопасное состояние анкеты в разделе «Моё».
-type miniAppSurveyState struct {
-	Available        bool            `json:"available"`
-	ID               int64           `json:"id,omitempty"`
-	State            string          `json:"state,omitempty"`
-	Answered         bool            `json:"answered"`
-	Eligible         bool            `json:"eligible"`
-	SummaryAvailable bool            `json:"summary_available"`
-	Summary          *miniAppSummary `json:"summary,omitempty"`
-}
-
 type miniAppSurveyTopic struct {
 	OptionID int64  `json:"option_id"`
 	Text     string `json:"text"`
@@ -72,8 +61,8 @@ type miniAppSurveySubmitPayload struct {
 	Comment   string  `json:"comment"`
 }
 
-// memberPersonalData собирает личные отметки и безопасное состояние анкеты.
-func (s *Server) memberPersonalData(ctx context.Context, userID int64) (*miniAppRSVPState, *miniAppSurveyState) {
+// memberRSVP возвращает отметку участника на ближайшую встречу.
+func (s *Server) memberRSVP(ctx context.Context, userID int64) *miniAppRSVPState {
 	now := s.now()
 	var rsvp *miniAppRSVPState
 	round, err := s.store.NextRSVPRound(ctx, now.Unix())
@@ -103,42 +92,7 @@ func (s *Server) memberPersonalData(ctx context.Context, userID int64) (*miniApp
 		logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "next_rsvp_round")
 	}
 
-	var surveyState *miniAppSurveyState
-	survey, err := s.store.LatestSurvey(ctx)
-	switch {
-	case err == nil:
-		surveyState = &miniAppSurveyState{
-			Available: true,
-			ID:        survey.ID,
-			State:     survey.State,
-		}
-		response, answerErr := s.store.SurveyResponseForUser(ctx, survey.ID, userID)
-		switch {
-		case answerErr == nil:
-			surveyState.Answered = response.ID != 0
-		case store.ErrNoRows(answerErr):
-		default:
-			logx.Fail(ctx, s.store, "database.request_failed", answerErr, "operation", "survey_response")
-		}
-		eligible, eligibleErr := s.store.MeetingAttended(ctx, survey.MeetingID, userID)
-		if eligibleErr != nil {
-			logx.Fail(ctx, s.store, "database.request_failed", eligibleErr, "operation", "survey_attendance")
-		}
-		surveyState.Eligible = eligible
-		summary, summaryErr := s.store.SurveySummary(ctx, survey.ID)
-		if summaryErr != nil {
-			logx.Fail(ctx, s.store, "database.request_failed", summaryErr, "operation", "survey_summary")
-		} else {
-			surveyState.SummaryAvailable = summary.Available
-			if summary.Available {
-				surveyState.Summary = s.summaryResponse(ctx, summary)
-			}
-		}
-	case store.ErrNoRows(err):
-	default:
-		logx.Fail(ctx, s.store, "database.request_failed", err, "operation", "latest_survey")
-	}
-	return rsvp, surveyState
+	return rsvp
 }
 
 // summaryResponse превращает агрегаты в обезличенный ответ без счётчиков участников.
@@ -148,7 +102,7 @@ func (s *Server) summaryResponse(ctx context.Context, summary store.SurveySummar
 		out.Topics = append(out.Topics, miniAppTopicCount{Text: topic.Text, Count: topic.Count})
 	}
 	if summary.RatingAverage > 0 {
-		rating := strconv.FormatFloat(summary.RatingAverage, 'f', 1, 64)
+		rating := formatRating(summary.RatingAverage)
 		if label, err := s.text(ctx, "site.miniapp.survey.summary_rating", map[string]any{"Rating": rating}); err == nil {
 			out.RatingLabel = label
 		}
@@ -177,13 +131,12 @@ func (s *Server) miniappSurveyMember(w http.ResponseWriter, r *http.Request) (Ve
 	}
 }
 
-// miniAppSurvey отдаёт форму только открытой анкеты и обезличенную сводку.
+// miniAppSurvey отдаёт форму открытой анкеты и обезличенную сводку тем, кто был на встрече.
 func (s *Server) miniAppSurvey(w http.ResponseWriter, r *http.Request) {
 	user, ok := s.miniappSurveyMember(w, r)
 	if !ok {
 		return
 	}
-	_ = user
 	surveyID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil || surveyID <= 0 {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
@@ -201,6 +154,17 @@ func (s *Server) miniAppSurvey(w http.ResponseWriter, r *http.Request) {
 	meeting, err := s.store.Meeting(r.Context(), survey.MeetingID)
 	if err != nil {
 		s.failJSON(w, r, "database.request_failed", err)
+		return
+	}
+
+	// Форму и итоги видят только те, кто был на встрече, в том числе по прямой ссылке.
+	attended, err := s.store.MeetingAttended(r.Context(), survey.MeetingID, user.ID)
+	if err != nil {
+		s.failJSON(w, r, "database.request_failed", err)
+		return
+	}
+	if !attended {
+		writeJSON(w, http.StatusOK, miniAppSurveyForm{Status: "attendance_required", SurveyID: survey.ID})
 		return
 	}
 
@@ -228,18 +192,6 @@ func (s *Server) miniAppSurvey(w http.ResponseWriter, r *http.Request) {
 	if survey.State != "open" {
 		writeJSON(w, http.StatusOK, form)
 		return
-	}
-	if !form.Answered {
-		attended, err := s.store.MeetingAttended(r.Context(), survey.MeetingID, user.ID)
-		if err != nil {
-			s.failJSON(w, r, "database.request_failed", err)
-			return
-		}
-		if !attended {
-			form.Status = "attendance_required"
-			writeJSON(w, http.StatusOK, form)
-			return
-		}
 	}
 	questions, err := s.store.SurveyQuestions(r.Context(), survey.ID)
 	if err != nil {

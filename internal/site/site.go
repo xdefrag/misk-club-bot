@@ -221,6 +221,7 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/app/archive", s.appArchive)
 		r.Get("/app/meetings/{slug}", s.appMeeting)
 		r.Get("/app/me", s.appMe)
+		r.Get("/app/me/meetings", s.appMeetings)
 		r.Get("/app/games", s.appGames)
 		r.Get("/app/games/knowledge", s.appKnowledge)
 		r.Get("/app/survey/{id}", s.appSurvey)
@@ -228,6 +229,7 @@ func (s *Server) Handler() http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(noStore)
 			r.Get("/api/miniapp/me", s.miniAppMe)
+			r.Get("/api/miniapp/me/meetings", s.miniAppMeetings)
 			r.Get("/api/miniapp/survey/{id}", s.miniAppSurvey)
 			r.Post("/api/miniapp/survey/{id}", s.miniAppSurveySubmit)
 			r.Get("/api/miniapp/games/knowledge", s.miniAppGameLevels)

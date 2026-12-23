@@ -94,6 +94,20 @@ func memberSurveySite(t *testing.T) (*store.Store, http.Handler) {
 	return st, handler
 }
 
+type meetingPayload struct {
+	SurveyID int64 `json:"survey_id"`
+	Open     bool  `json:"open"`
+	Answered bool  `json:"answered"`
+	Results  *struct {
+		Rating     string `json:"rating"`
+		ShownLabel string `json:"shown_label"`
+		Topics     []struct {
+			Text  string `json:"text"`
+			Count int64  `json:"count"`
+		} `json:"topics"`
+	} `json:"results"`
+}
+
 func TestMiniAppMeShowsPersonalRSVPAndSurveyState(t *testing.T) {
 	st, handler := memberSurveySite(t)
 	ctx := context.Background()
@@ -132,20 +146,8 @@ func TestMiniAppMeShowsPersonalRSVPAndSurveyState(t *testing.T) {
 			MeetingLabel string `json:"meeting_label"`
 			State        string `json:"state"`
 		} `json:"rsvp"`
-		Survey *struct {
-			Available        bool   `json:"available"`
-			ID               int64  `json:"id"`
-			State            string `json:"state"`
-			Answered         bool   `json:"answered"`
-			SummaryAvailable bool   `json:"summary_available"`
-			Summary          *struct {
-				Topics []struct {
-					Text  string `json:"text"`
-					Count int64  `json:"count"`
-				} `json:"topics"`
-				RatingLabel string `json:"rating_label"`
-			} `json:"summary"`
-		} `json:"survey"`
+		Survey  *meetingPayload `json:"survey"`
+		Results *meetingPayload `json:"results"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
 	assert.Equal(t, "member", payload.Status)
@@ -154,14 +156,14 @@ func TestMiniAppMeShowsPersonalRSVPAndSurveyState(t *testing.T) {
 	assert.True(t, payload.RSVP.Available)
 	assert.Equal(t, "yes", payload.RSVP.State)
 	assert.NotEmpty(t, payload.RSVP.MeetingLabel)
-	require.NotNil(t, payload.Survey)
-	assert.Equal(t, survey.ID, payload.Survey.ID)
-	assert.True(t, payload.Survey.Answered)
-	assert.True(t, payload.Survey.SummaryAvailable)
-	require.NotNil(t, payload.Survey.Summary)
-	require.Len(t, payload.Survey.Summary.Topics, 2)
-	assert.Equal(t, int64(2), payload.Survey.Summary.Topics[0].Count)
-	assert.Contains(t, payload.Survey.Summary.RatingLabel, "7.0")
+	assert.Nil(t, payload.Survey, "анкета с открытыми итогами не дублируется")
+	require.NotNil(t, payload.Results)
+	assert.Equal(t, survey.ID, payload.Results.SurveyID)
+	assert.True(t, payload.Results.Answered)
+	require.NotNil(t, payload.Results.Results)
+	require.Len(t, payload.Results.Results.Topics, 2)
+	assert.Equal(t, int64(2), payload.Results.Results.Topics[0].Count)
+	assert.Equal(t, "7,0", payload.Results.Results.Rating)
 
 	// Индивидуальные ответы, имена и комментарии не попадают в ответ.
 	assert.NotContains(t, rec.Body.String(), "Секретный комментарий")
@@ -192,10 +194,10 @@ func TestMiniAppMeHidesSummaryBeforeThreshold(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
 	surveyState, ok := payload["survey"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, false, surveyState["summary_available"])
-	_, hasSummary := surveyState["summary"]
-	assert.False(t, hasSummary)
-	assert.NotContains(t, rec.Body.String(), "rating_label")
+	assert.Equal(t, true, surveyState["answered"])
+	assert.NotContains(t, surveyState, "results")
+	assert.NotContains(t, payload, "results")
+	assert.NotContains(t, rec.Body.String(), "rating")
 	assert.NotContains(t, rec.Body.String(), "topics")
 }
 
@@ -264,7 +266,21 @@ func TestMiniAppSurveyRequiresAttendance(t *testing.T) {
 
 	me := miniAppMeRequest(t, handler, "/api/miniapp/me", validInitData(t))
 	require.Equal(t, http.StatusOK, me.Code)
-	assert.Contains(t, me.Body.String(), `"eligible":false`)
+	assert.NotContains(t, me.Body.String(), `"survey"`)
+
+	// Итоги закрыты для не бывшего на встрече и по прямой ссылке, и после закрытия анкеты.
+	_, err := st.SaveSurveyResponse(context.Background(), store.SurveyResponse{
+		SurveyID: survey.ID, UserTGID: 43, Rating: sql.NullInt64{Int64: 8, Valid: true},
+	}, []int64{options[0]}, now, store.AuditEntry{})
+	require.NoError(t, err)
+	_, err = st.CloseSurvey(context.Background(), survey.ID, "manual", now, store.AuditEntry{})
+	require.NoError(t, err)
+	for _, url := range []string{path, "/api/miniapp/me", "/api/miniapp/me/meetings"} {
+		rec := miniAppMeRequest(t, handler, url, validInitData(t))
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.NotContains(t, rec.Body.String(), "Тема A", url)
+		assert.NotContains(t, rec.Body.String(), "rating", url)
+	}
 }
 
 func TestMiniAppSurveyRejectsInvalidPayloads(t *testing.T) {
@@ -359,4 +375,66 @@ func TestMiniAppSurveyPageShellAndSitemap(t *testing.T) {
 	script := request(t, handler, http.MethodGet, "/static/miniapp.js")
 	require.Equal(t, http.StatusOK, script.Code)
 	assert.Contains(t, script.Body.String(), `showValidation("too_large")`)
+}
+
+func TestMiniAppMeetingsListsAttendedResults(t *testing.T) {
+	st, handler := memberSurveySite(t)
+	ctx := context.Background()
+	now := time.Now().Unix()
+	topics := []string{"Первая", "Вторая", "Третья", "Четвёртая", "Без голосов"}
+	// Отвечает только участник 43: участник 42 был на встречах, но оценок не ставил.
+	add := func(slug string, days int, answered bool) store.FeedbackSurvey {
+		meeting := seedMeeting(t, st, texts.New(st), slug, time.Now().AddDate(0, 0, -days), "manual", false, topics)
+		round := seedOpenRound(t, st, meeting.ID, now, "poll-"+slug)
+		seedYesMark(t, st, round, 42, now, int64(days*10+1))
+		seedYesMark(t, st, round, 43, now, int64(days*10+2))
+		survey, options := seedSurvey(t, st, meeting.ID, topics)
+		if answered {
+			_, err := st.SaveSurveyResponse(ctx, store.SurveyResponse{
+				SurveyID: survey.ID, UserTGID: 43, Rating: sql.NullInt64{Int64: 9, Valid: true},
+			}, options[:4], now, store.AuditEntry{})
+			require.NoError(t, err)
+		}
+		return survey
+	}
+	locked := add("meetings-locked", 60, false)
+	opened := add("meetings-opened", 30, true)
+	current := add("meetings-current", 3, false)
+
+	rec := miniAppMeRequest(t, handler, "/api/miniapp/me", validInitData(t))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var me struct {
+		Survey  *meetingPayload `json:"survey"`
+		Results *meetingPayload `json:"results"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &me))
+	require.NotNil(t, me.Survey)
+	assert.Equal(t, current.ID, me.Survey.SurveyID)
+	assert.False(t, me.Survey.Answered)
+	require.NotNil(t, me.Results, "прошлые итоги остаются, пока не открылись новые")
+	assert.Equal(t, opened.ID, me.Results.SurveyID)
+	assert.Equal(t, "9,0", me.Results.Results.Rating)
+	assert.Len(t, me.Results.Results.Topics, 4, "равенство на границе топа")
+	assert.Equal(t, "4 из 5", me.Results.Results.ShownLabel)
+
+	rec = miniAppMeRequest(t, handler, "/api/miniapp/me/meetings", validInitData(t))
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+	var list struct {
+		Meetings []meetingPayload `json:"meetings"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &list))
+	require.Len(t, list.Meetings, 3)
+	assert.Equal(t, []int64{current.ID, opened.ID, locked.ID},
+		[]int64{list.Meetings[0].SurveyID, list.Meetings[1].SurveyID, list.Meetings[2].SurveyID})
+	assert.True(t, list.Meetings[0].Open)
+	assert.Nil(t, list.Meetings[0].Results)
+	require.NotNil(t, list.Meetings[1].Results)
+	assert.Len(t, list.Meetings[1].Results.Topics, 5)
+	assert.Nil(t, list.Meetings[2].Results)
+
+	assert.Equal(t, http.StatusUnauthorized, miniAppMeRequest(t, handler, "/api/miniapp/me/meetings", "").Code)
+	page := request(t, handler, http.MethodGet, "/app/me/meetings")
+	require.Equal(t, http.StatusOK, page.Code)
+	assert.Contains(t, page.Body.String(), "data-miniapp-meetings")
 }

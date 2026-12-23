@@ -43,8 +43,10 @@ type miniAppMeResponse struct {
 	Role                  telegram.MemberRole `json:"role,omitempty"`
 	PersonalDataAvailable bool                `json:"personal_data_available"`
 	RSVP                  *miniAppRSVPState   `json:"rsvp,omitempty"`
-	Survey                *miniAppSurveyState `json:"survey,omitempty"`
-	Games                 *miniAppGamesState  `json:"games,omitempty"`
+	// Survey — открытая анкета, Results — последние итоги; только встречи, где участник был.
+	Survey  *miniAppAttendedMeeting `json:"survey,omitempty"`
+	Results *miniAppAttendedMeeting `json:"results,omitempty"`
+	Games   *miniAppGamesState      `json:"games,omitempty"`
 }
 
 // verifiedMiniAppUser проверяет подпись initData и сохраняет профиль при
@@ -90,7 +92,12 @@ func (s *Server) miniAppMe(w http.ResponseWriter, r *http.Request) {
 		PersonalDataAvailable: status == miniAppMember,
 	}
 	if status == miniAppMember {
-		response.RSVP, response.Survey = s.memberPersonalData(r.Context(), user.ID)
+		response.RSVP = s.memberRSVP(r.Context(), user.ID)
+		survey, results, err := s.memberMeetings(r.Context(), user.ID)
+		if err != nil {
+			s.logMeetingsFailure(r.Context(), err)
+		}
+		response.Survey, response.Results = survey, results
 		response.Games = s.memberGames(r.Context(), user.ID)
 	}
 	writeJSON(w, code, response)
