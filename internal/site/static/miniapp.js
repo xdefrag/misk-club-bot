@@ -240,6 +240,8 @@
         if (!buttons.length) {
             return;
         }
+        // На анкете MainButton занята отправкой: сбой запроса не должен подменить её заявкой.
+        var onSurvey = !!document.querySelector("[data-miniapp-survey]");
         var mainButtonShown = false;
         function setVisible(visible) {
             // В Telegram заявку подаём системной MainButton, в странице кнопку прячем.
@@ -271,10 +273,11 @@
                 return response.json();
             })
             .then(function (data) {
-                setVisible(!(data && data.status === "member"));
+                var status = data && data.status;
+                setVisible(onSurvey ? status === "non_member" : status !== "member");
             })
             .catch(function () {
-                setVisible(true);
+                setVisible(!onSurvey);
             });
     }
 
@@ -480,6 +483,8 @@
             if (form) {
                 form.hidden = status !== "form";
             }
+            // Пока анкету загружают и заполняют, навигация не уводит с неё.
+            document.documentElement.classList.toggle("is-survey-form", status === "form" || status === "checking");
             if (status === "form" && !mainButton && form && submit) {
                 mainButton = useMainButton(submitText, function () {
                     if (typeof form.requestSubmit === "function") {

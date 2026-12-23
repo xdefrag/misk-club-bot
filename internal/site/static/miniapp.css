@@ -464,6 +464,10 @@ body {
     margin: 0 calc(-1 * var(--space-3));
 }
 
+/* Пока анкета загружается и заполняется, навигации нет: нет случайных уходов. */
+.is-survey-form .app-nav { display: none; }
+.is-survey-form .app-main { padding-bottom: var(--safe-bottom); }
+
 /* В Telegram отправку берёт на себя MainButton. */
 .has-tg-main [data-survey-submit] {
     display: none;
