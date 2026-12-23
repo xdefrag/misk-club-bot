@@ -356,7 +356,12 @@ func (s *Service) runCloseAction(ctx context.Context, action store.ScheduledActi
 	default:
 		return s.store.FinishScheduledAction(ctx, action.ID, "cancelled", 0, now)
 	}
-	if round.ChatID != 0 && round.MessageID != 0 {
+	switch {
+	case round.ChatID == 0 || round.MessageID == 0:
+	case s.foreignPoll(round):
+		// Раунд закрывается только в локальной базе: чужой опрос закроет прод.
+		logx.From(ctx).Info("rsvp.foreign_poll_skipped", "round_id", round.ID, "chat_id", round.ChatID)
+	default:
 		if err := s.tg.StopPoll(ctx, round.ChatID, round.MessageID); err != nil && !telegram.IsPollClosed(err) {
 			attempts := action.Attempts + 1
 			errID := s.notifyFailure(ctx, "rsvp.close_poll", err, attempts, "stop_poll_retry", "round_id", round.ID, "action_id", action.ID)
@@ -394,6 +399,13 @@ func (s *Service) runCloseAction(ctx context.Context, action store.ScheduledActi
 		}
 	}
 	return nil
+}
+
+// foreignPoll сообщает, что опрос опубликован не этим экземпляром: база тестовой
+// среды — снимок прода, и её раунды ссылаются на чат прода. На проде чужой чат
+// означает ошибку конфигурации, поэтому там проверка среды отправки не обходится.
+func (s *Service) foreignPoll(round store.RSVPRound) bool {
+	return s.env == "test" && round.ChatID != s.clubChatID
 }
 
 // requeueCloseAfterLocalError возвращает действие закрытия в очередь, если

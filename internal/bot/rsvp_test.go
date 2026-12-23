@@ -17,6 +17,7 @@ import (
 
 	botpkg "misk-club-bot/internal/bot"
 	"misk-club-bot/internal/store"
+	"misk-club-bot/internal/telegram"
 	"misk-club-bot/internal/texts"
 )
 
@@ -915,6 +916,78 @@ func TestClosePollAlreadyClosedIsIdempotentSuccess(t *testing.T) {
 	errorsList, err := st.ErrorEntries(ctx, 10)
 	require.NoError(t, err)
 	assert.NotContains(t, errorOperations(errorsList), "rsvp.close_poll")
+}
+
+// База тестовой среды — снимок прода: её раунды ссылаются на чат прода.
+func TestClosePollFromForeignChat(t *testing.T) {
+	const testChatID = -300
+	tests := []struct {
+		name       string
+		env        string
+		cancel     bool
+		wantState  string
+		wantFailed bool
+	}{
+		{name: "test closes locally by deadline", env: "test", wantState: "closed"},
+		{name: "test closes locally after cancellation", env: "test", cancel: true, wantState: "stopped"},
+		{name: "production keeps retrying", env: "production", wantState: "open", wantFailed: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st, fake, prod := newService(t)
+			ctx := context.Background()
+			now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+			setClock(prod, &now)
+
+			meeting := createMeetingAt(t, st, fake, prod, now.Add(36*time.Hour))
+			prod.RunDueActions(ctx)
+			round, err := st.LatestRSVPRound(ctx, meeting.ID)
+			require.NoError(t, err)
+			require.Equal(t, "open", round.State)
+			require.Equal(t, int64(-100), round.ChatID)
+
+			service := botpkg.New(botpkg.Options{
+				Store:         st,
+				Texts:         texts.New(st),
+				Telegram:      fake,
+				ClubChatID:    testChatID,
+				ClubChannelID: -400,
+				Env:           tt.env,
+				BotUsername:   "misk_bot",
+				Now:           func() time.Time { return testNow() },
+			})
+			fake.stopErr = &telegram.GuardError{ChatID: round.ChatID, Operation: "stop_poll"}
+			if tt.cancel {
+				_, err := st.StopActiveRounds(ctx, meeting.ID, "cancelled", now.Unix(), store.AuditEntry{})
+				require.NoError(t, err)
+			} else {
+				now = time.Unix(round.DeadlineAt, 0)
+			}
+			service.RunDueActions(ctx)
+
+			stored, err := st.RSVPRound(ctx, round.ID)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantState, stored.State)
+
+			var closing int
+			due, err := st.DueScheduledActions(ctx, now.Unix()+24*60*60, 10)
+			require.NoError(t, err)
+			for _, action := range due {
+				if action.RoundID.Int64 == round.ID {
+					closing++
+				}
+			}
+			errorsList, err := st.ErrorEntries(ctx, 10)
+			require.NoError(t, err)
+			if tt.wantFailed {
+				assert.Equal(t, 1, closing)
+				assert.Contains(t, errorOperations(errorsList), "rsvp.close_poll")
+				return
+			}
+			assert.Zero(t, closing, "закрытие не остаётся в очереди")
+			assert.Empty(t, errorsList)
+		})
+	}
 }
 
 func TestPublicationTransactionFailureDoesNotRepublish(t *testing.T) {
