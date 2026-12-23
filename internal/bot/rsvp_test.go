@@ -587,9 +587,11 @@ func TestLaunchSurveySendsDirectLinkAndViewsResponses(t *testing.T) {
 
 	past := seedPastMeeting(t, st, now.Add(-24*time.Hour), []string{"Тема A", "Тема B"})
 	seedAttendees(t, st, past, now.Unix(), 42)
+	require.NoError(t, st.UpdateMeeting(ctx, past.ID, map[string]any{"title": "Клуб <А>"}, store.AuditEntry{Action: "meeting.title_changed"}))
 	fake.callback(service, 100, fmt.Sprintf("srv:launch:%d", past.ID))
 
 	require.Len(t, fake.urlTexts, 1)
+	assert.Contains(t, fake.urlTexts[0].text, "в последней встрече Клуб <А>!")
 	assert.Equal(t, int64(-100), fake.urlTexts[0].chatID)
 	assert.Equal(t, "Открыть анкету", fake.urlTexts[0].button)
 	assert.Contains(t, fake.urlTexts[0].url, "https://t.me/misk_bot?startapp=survey_")
@@ -623,6 +625,8 @@ func TestLaunchSurveySendsDirectLinkAndViewsResponses(t *testing.T) {
 	seedAttendees(t, st, another, now.Unix(), 42, 44)
 	fake.callback(service, 100, fmt.Sprintf("srv:launch:%d", another.ID))
 	require.Len(t, fake.urlTexts, 2)
+	// Без названия встречи текст остаётся связным.
+	assert.Contains(t, fake.urlTexts[1].text, "в последней встрече!")
 	closed, err := st.Survey(ctx, survey.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "closed", closed.State)

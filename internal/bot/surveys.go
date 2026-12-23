@@ -219,7 +219,8 @@ func (s *Service) launchSurvey(ctx context.Context, user models.User, meetingID 
 	}
 
 	message, ok := s.render(ctx, "survey.chat.message", map[string]any{
-		"Date": texts.Date(meetingStart(meeting)),
+		"Date":  texts.Date(meetingStart(meeting)),
+		"Title": strings.TrimSpace(meeting.Title),
 	})
 	if !ok {
 		_ = s.closeSurveyAfterFailure(ctx, survey.ID)
