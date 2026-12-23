@@ -356,8 +356,13 @@
             setText("[data-rsvp-date]", rsvp.date, root);
             setText("[data-rsvp-when]", rsvp.when, root);
             root.querySelector("[data-rsvp-state]").setAttribute("data-value", rsvp.state);
+            setText("[data-rsvp-digest-date]", rsvp.date, root);
+            setText("[data-rsvp-digest-label]", label ? label.textContent : "", root);
+            root.querySelector("[data-rsvp-digest-state]").setAttribute("data-value", rsvp.state);
+            initFold(root, "rsvp", rsvp.meeting_label);
         }
         renderGames(root, data.games);
+        initFold(root, "games", "all");
 
         if (data.survey) {
             var surveyBody = root.querySelector("[data-survey-body]");
@@ -371,16 +376,52 @@
             var last = data.results;
             var canAnswer = last.open && !last.answered;
             var resultsBody = root.querySelector("[data-last-results-body]");
-            resultsBody.appendChild(meetingCard(root, last, canAnswer ? textOf(root, "still-open") : ""));
+            resultsBody.appendChild(meetingCard(root, last, ""));
             if (last.results.rating) {
                 resultsBody.appendChild(scoreBlock(root, last.results));
+                var digest = root.querySelector("[data-results-digest]");
+                digest.appendChild(element("span", "visually-hidden", textOf(root, "rating") + ": "));
+                digest.appendChild(document.createTextNode(last.results.rating));
             }
             appendVotes(root, resultsBody, last.results);
             if (canAnswer) {
-                resultsBody.appendChild(answerLink(root, last));
+                // Вопрос без ответа остаётся на виду и при свёрнутых итогах.
+                var ask = root.querySelector("[data-last-results-ask]");
+                ask.appendChild(element("p", "me-ask", textOf(root, "still-open")));
+                ask.appendChild(answerLink(root, last));
+                ask.hidden = false;
             }
+            initFold(root, "results", String(last.survey_id));
             root.querySelector("[data-last-results]").hidden = false;
         }
+    }
+
+    // Свёрнутые блоки «Моё» запоминаются на устройстве вместе с содержимым (key):
+    // новая встреча или новые итоги снова раскрывают блок.
+    function readFolds() {
+        try {
+            return JSON.parse(window.localStorage.getItem("misk.me.collapsed")) || {};
+        } catch (error) {
+            return {};
+        }
+    }
+
+    function initFold(root, name, key) {
+        var fold = root.querySelector("[data-fold='" + name + "']");
+        fold.open = readFolds()[name] !== key;
+        fold.addEventListener("toggle", function () {
+            var folds = readFolds();
+            if (fold.open) {
+                delete folds[name];
+            } else {
+                folds[name] = key;
+            }
+            try {
+                window.localStorage.setItem("misk.me.collapsed", JSON.stringify(folds));
+            } catch (error) {
+                /* Хранилище запрещено: блок сворачивается без памяти. */
+            }
+        });
     }
 
     // Подписи блоков встреч приходят в разметке: тексты хранятся в базе.

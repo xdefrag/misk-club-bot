@@ -112,7 +112,8 @@
 <span data-role-label="owner">{{.OwnerText}}</span>
 </div>
 <section class="me-block" data-rsvp hidden>
-<h2 class="section-head"><span>{{.RsvpTitle}}</span></h2>
+<details class="me-fold" data-fold="rsvp" open>
+<summary class="section-head me-fold__head"><h2>{{.RsvpTitle}}</h2><span class="me-fold__digest"><span data-rsvp-digest-date></span><span class="me-rsvp__state" data-rsvp-digest-state><span class="visually-hidden" data-rsvp-digest-label></span></span></span><span class="me-fold__mark" aria-hidden="true"></span></summary>
 <div class="me-rsvp">
 <p class="visually-hidden" data-rsvp-meeting></p>
 <p class="me-rsvp__date" data-rsvp-date aria-hidden="true"></p>
@@ -121,6 +122,7 @@
 <p class="me-rsvp__state" data-rsvp-state></p>
 </div>
 </div>
+</details>
 <div hidden>
 <span data-rsvp-state-label="yes">{{.RsvpStateYes}}</span>
 <span data-rsvp-state-label="no">{{.RsvpStateNo}}</span>
@@ -134,16 +136,21 @@
 <div data-survey-body></div>
 </section>
 <section class="me-block" data-last-results hidden>
-<h2 class="section-head"><span>{{.ResultsTitle}}</span></h2>
+<details class="me-fold" data-fold="results" open>
+<summary class="section-head me-fold__head"><h2>{{.ResultsTitle}}</h2><span class="me-fold__digest" data-results-digest></span><span class="me-fold__mark" aria-hidden="true"></span></summary>
 <div data-last-results-body></div>
+</details>
+<div data-last-results-ask hidden></div>
 <a class="me-more" href="/app/me/meetings">{{.MeAllResults}}</a>
 </section>
 <section class="me-block" data-games hidden>
-<h2 class="section-head"><span>{{.GamesHeading}}</span></h2>
+<details class="me-fold" data-fold="games" open>
+<summary class="section-head me-fold__head"><h2>{{.GamesHeading}}</h2><span class="me-fold__mark" aria-hidden="true"></span></summary>
 <table class="me-games">
 <thead><tr><th scope="col">{{.GamesBanner}}</th><th scope="col">{{.GameTableScore}}</th><th scope="col">{{.GameRank}}</th></tr></thead>
 <tbody data-games-rows data-play-text="{{.GamesPlay}}"></tbody>
 </table>
+</details>
 </section>
 {{template "me_texts" .}}
 </section>

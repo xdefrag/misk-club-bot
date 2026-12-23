@@ -610,6 +610,32 @@ body {
 .app-me .section-head { padding-inline: var(--space-3); }
 .me-block { border-bottom: var(--border); }
 
+/* Блок «//» сворачивается целой строкой заголовка. Высота строки не меняется. */
+.me-fold__head { align-items: center; min-height: 44px; cursor: pointer; list-style: none; -webkit-tap-highlight-color: transparent; }
+.me-fold__head::-webkit-details-marker { display: none; }
+.me-fold__head > h2 { flex: 1 1 auto; min-width: 0; font: inherit; }
+/* Линию под свёрнутой строкой рисует сам блок. */
+.me-fold:not([open]) > .me-fold__head { border-bottom: 0; }
+.me-fold__mark { flex: none; width: 1.25rem; color: var(--color-accent-text); font-size: 1.5rem; line-height: 1; letter-spacing: 0; text-align: right; }
+.me-fold__mark::before { content: "+"; }
+.me-fold[open] > .me-fold__head > .me-fold__mark::before { content: "−"; }
+/* Выжимка видна только в свёрнутой строке. */
+.me-fold__digest { display: flex; flex: none; align-items: center; gap: 0.35em; color: var(--color-ink); font-family: var(--font-display); font-size: 1.75rem; font-weight: 900; line-height: 1; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.me-fold[open] > .me-fold__head > .me-fold__digest { display: none; }
+/* Знак ответа — тот же квадрат, что у .me-rsvp__state. */
+.me-fold__digest .me-rsvp__state { font-size: 1.5rem; line-height: 1; }
+.me-fold__digest .me-rsvp__state::before { display: block; margin: 0; }
+.me-fold__head:active, .me-fold__head:active .me-fold__mark { background: var(--color-accent); color: var(--color-ink); }
+/* Красный знак на красной заливке становится белым. */
+.me-fold__head:active .me-rsvp__state::before { filter: brightness(0) invert(1); }
+@media (hover: hover) { .me-fold__head:hover :is(h2, .me-fold__mark) { color: var(--color-ink); } }
+.me-fold__head:focus-visible { outline-offset: -4px; }
+/* Вопрос без ответа и «Все итоги» стоят под <details>: вопрос виден всегда, ссылка — только у раскрытых итогов. */
+.me-ask { padding: var(--space-3); }
+.me-fold[open] + div > .me-ask { border-top: var(--border); }
+.me-fold:not([open]) + div > .me-ask { padding-top: 0; }
+.me-fold:not([open]) ~ .me-more { display: none; }
+
 /* Встреча: дата красным, рядом время и ответ. */
 .me-rsvp {
     display: grid;
