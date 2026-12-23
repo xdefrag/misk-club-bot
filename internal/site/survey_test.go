@@ -204,6 +204,8 @@ func TestMiniAppSurveyFormAndSubmission(t *testing.T) {
 
 	past := seedMeeting(t, st, texts.New(st), "survey-form", time.Now().Add(-24*time.Hour), "manual", false, []string{"Тема"})
 	survey, options := seedSurvey(t, st, past.ID, []string{"Тема A", "Тема B"})
+	now := time.Now().Unix()
+	seedYesMark(t, st, seedOpenRound(t, st, past.ID, now, "poll-form"), 42, now, 9300)
 
 	path := fmt.Sprintf("/api/miniapp/survey/%d", survey.ID)
 	rec := miniAppMeRequest(t, handler, path, validInitData(t))
@@ -243,10 +245,33 @@ func TestMiniAppSurveyFormAndSubmission(t *testing.T) {
 	assert.Contains(t, answered.Body.String(), `"answered":true`)
 }
 
+func TestMiniAppSurveyRequiresAttendance(t *testing.T) {
+	st, handler := memberSurveySite(t)
+	now := time.Now().Unix()
+	past := seedMeeting(t, st, texts.New(st), "survey-attendance", time.Now().Add(-24*time.Hour), "manual", false, []string{"Тема"})
+	seedYesMark(t, st, seedOpenRound(t, st, past.ID, now, "poll-attendance"), 43, now, 9500)
+	survey, options := seedSurvey(t, st, past.ID, []string{"Тема A"})
+	path := fmt.Sprintf("/api/miniapp/survey/%d", survey.ID)
+
+	form := miniAppMeRequest(t, handler, path, validInitData(t))
+	require.Equal(t, http.StatusOK, form.Code)
+	assert.Contains(t, form.Body.String(), `"status":"attendance_required"`)
+	assert.NotContains(t, form.Body.String(), "Тема A")
+
+	rec := memberJSONRequest(t, handler, http.MethodPost, path, fmt.Sprintf(`{"option_ids":[%d],"rating":8}`, options[0]))
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Contains(t, rec.Body.String(), "attendance_required")
+
+	me := miniAppMeRequest(t, handler, "/api/miniapp/me", validInitData(t))
+	require.Equal(t, http.StatusOK, me.Code)
+	assert.Contains(t, me.Body.String(), `"eligible":false`)
+}
+
 func TestMiniAppSurveyRejectsInvalidPayloads(t *testing.T) {
 	st, handler := memberSurveySite(t)
 	now := time.Now().Unix()
 	past := seedMeeting(t, st, texts.New(st), "survey-invalid", time.Now().Add(-24*time.Hour), "manual", false, []string{"Тема"})
+	seedYesMark(t, st, seedOpenRound(t, st, past.ID, now, "poll-invalid"), 42, now, 9400)
 	survey, options := seedSurvey(t, st, past.ID, []string{"Тема A"})
 	path := fmt.Sprintf("/api/miniapp/survey/%d", survey.ID)
 
@@ -319,6 +344,7 @@ func TestMiniAppSurveyPageShellAndSitemap(t *testing.T) {
 	assert.Contains(t, body, "Анкета после встречи")
 	assert.Contains(t, body, "Интересные темы")
 	assert.Contains(t, body, `data-miniapp-survey`)
+	assert.Contains(t, body, `data-survey-status="attendance-required"`)
 	assert.Contains(t, body, `data-survey-validation="too_large"`)
 	assert.Contains(t, body, "Ответ слишком длинный")
 	assert.NotContains(t, body, "Свободный текст")

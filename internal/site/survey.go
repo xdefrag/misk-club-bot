@@ -44,6 +44,7 @@ type miniAppSurveyState struct {
 	ID               int64           `json:"id,omitempty"`
 	State            string          `json:"state,omitempty"`
 	Answered         bool            `json:"answered"`
+	Eligible         bool            `json:"eligible"`
 	SummaryAvailable bool            `json:"summary_available"`
 	Summary          *miniAppSummary `json:"summary,omitempty"`
 }
@@ -119,6 +120,11 @@ func (s *Server) memberPersonalData(ctx context.Context, userID int64) (*miniApp
 		default:
 			logx.Fail(ctx, s.store, "database.request_failed", answerErr, "operation", "survey_response")
 		}
+		eligible, eligibleErr := s.store.MeetingAttended(ctx, survey.MeetingID, userID)
+		if eligibleErr != nil {
+			logx.Fail(ctx, s.store, "database.request_failed", eligibleErr, "operation", "survey_attendance")
+		}
+		surveyState.Eligible = eligible
 		summary, summaryErr := s.store.SurveySummary(ctx, survey.ID)
 		if summaryErr != nil {
 			logx.Fail(ctx, s.store, "database.request_failed", summaryErr, "operation", "survey_summary")
@@ -223,6 +229,18 @@ func (s *Server) miniAppSurvey(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, form)
 		return
 	}
+	if !form.Answered {
+		attended, err := s.store.MeetingAttended(r.Context(), survey.MeetingID, user.ID)
+		if err != nil {
+			s.failJSON(w, r, "database.request_failed", err)
+			return
+		}
+		if !attended {
+			form.Status = "attendance_required"
+			writeJSON(w, http.StatusOK, form)
+			return
+		}
+	}
 	questions, err := s.store.SurveyQuestions(r.Context(), survey.ID)
 	if err != nil {
 		s.failJSON(w, r, "database.request_failed", err)
@@ -308,6 +326,8 @@ func (s *Server) miniAppSurveySubmit(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "survey_closed"})
 		case errors.Is(err, store.ErrSurveyAlreadyAnswered):
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "already_answered"})
+		case errors.Is(err, store.ErrSurveyAttendanceRequired):
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "attendance_required"})
 		case errors.Is(err, store.ErrSurveyOptionsInvalid):
 			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "invalid_options"})
 		case errors.Is(err, store.ErrSurveyRatingInvalid):

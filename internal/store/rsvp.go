@@ -616,8 +616,12 @@ func (s *Store) ActiveRSVPRounds(ctx context.Context) ([]RSVPRound, error) {
 // LatestValidRSVPRound возвращает последний незавершённый административно
 // раунд встречи, по которому считается число пришедших.
 func (s *Store) LatestValidRSVPRound(ctx context.Context, meetingID int64) (RSVPRound, error) {
+	return latestValidRSVPRound(ctx, s.db, meetingID)
+}
+
+func latestValidRSVPRound(ctx context.Context, q reader, meetingID int64) (RSVPRound, error) {
 	var round RSVPRound
-	err := getSelect(ctx, s.db, &round, squirrel.Select(rsvpRoundColumns...).
+	err := getSelect(ctx, q, &round, squirrel.Select(rsvpRoundColumns...).
 		From("rsvp_round").
 		Where(squirrel.Eq{"meeting_id": meetingID}).
 		Where(squirrel.Eq{"state": []string{"open", "closed"}}).

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -36,6 +37,63 @@ func newTestSurvey(t *testing.T, st *store.Store, meetingID int64, now int64, to
 		ids = append(ids, option.ID)
 	}
 	return survey, ids
+}
+
+// markAttended ставит пользователям отметку «Буду» в новом раунде встречи.
+func markAttended(t *testing.T, st *store.Store, meetingID, now int64, users ...int64) store.RSVPRound {
+	t.Helper()
+	ctx := context.Background()
+	round := newTestRound(t, st, meetingID, now-7200, now+7200)
+	require.NoError(t, st.MarkRoundOpen(ctx, round.ID, fmt.Sprintf("poll-attended-%d", round.ID), -100, 9, now))
+	for _, id := range users {
+		_, err := st.ApplyPollAnswer(ctx, round.ID, id, "yes", "Участник", 0, now, store.AuditEntry{})
+		require.NoError(t, err)
+	}
+	return round
+}
+
+func TestSurveyResponseRequiresAttendance(t *testing.T) {
+	st, _ := openStore(t)
+	ctx := context.Background()
+	now := time.Now().Unix()
+	m := newTestMeeting(t, st, time.Now().Add(-24*time.Hour))
+	survey, options := newTestSurvey(t, st, m.ID, now, []string{"Тема"})
+	for id := int64(42); id <= 46; id++ {
+		require.NoError(t, st.SaveUser(ctx, store.ClubUser{TGID: id, FirstName: "Участник"}))
+	}
+	submit := func(userID int64) error {
+		_, err := st.SaveSurveyResponse(ctx, store.SurveyResponse{
+			SurveyID: survey.ID, UserTGID: userID,
+			Rating: sql.NullInt64{Int64: 7, Valid: true},
+		}, []int64{options[0]}, now+1, store.AuditEntry{})
+		return err
+	}
+
+	// Без раунда ответить не может никто.
+	require.ErrorIs(t, submit(42), store.ErrSurveyAttendanceRequired)
+
+	round := markAttended(t, st, m.ID, now, 42, 44, 45)
+	_, err := st.ApplyPollAnswer(ctx, round.ID, 43, "no", "Участник", 0, now, store.AuditEntry{})
+	require.NoError(t, err)
+	_, err = st.ApplyPollAnswer(ctx, round.ID, 44, "withdrawn", "Участник", 0, now, store.AuditEntry{})
+	require.NoError(t, err)
+	_, err = st.AdminRemoveMark(ctx, round.ID, 45, now, store.AuditEntry{ActorTGID: 100})
+	require.NoError(t, err)
+
+	for _, id := range []int64{43, 44, 45, 46} {
+		assert.ErrorIs(t, submit(id), store.ErrSurveyAttendanceRequired, "user %d", id)
+	}
+	_, err = st.CloseRound(ctx, round.ID, "deadline", now, store.AuditEntry{Action: "rsvp.round_closed"})
+	require.NoError(t, err)
+	require.NoError(t, submit(42))
+
+	// Снятие отметки после ответа не стирает его.
+	_, err = st.AdminRemoveMark(ctx, round.ID, 42, now+2, store.AuditEntry{ActorTGID: 100})
+	require.NoError(t, err)
+	require.ErrorIs(t, submit(42), store.ErrSurveyAlreadyAnswered)
+	count, err := st.CountSurveyResponses(ctx, survey.ID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), count)
 }
 
 func TestSurveyClosesPreviousAndSnapshotsQuestions(t *testing.T) {
@@ -78,6 +136,7 @@ func TestSaveSurveyResponseValidatesAndIsAtomic(t *testing.T) {
 
 	require.NoError(t, st.SaveUser(ctx, store.ClubUser{TGID: 42, FirstName: "Анна"}))
 	require.NoError(t, st.SaveUser(ctx, store.ClubUser{TGID: 43, FirstName: "Борис"}))
+	markAttended(t, st, m.ID, now, 42, 43)
 
 	_, err := st.SaveSurveyResponse(ctx, store.SurveyResponse{
 		SurveyID: second.ID, UserTGID: 43,
@@ -132,6 +191,7 @@ func TestSurveyResponseImmutabilityTriggers(t *testing.T) {
 	m := newTestMeeting(t, st, time.Now().Add(-24*time.Hour))
 	survey, options := newTestSurvey(t, st, m.ID, now, []string{"Тема"})
 	require.NoError(t, st.SaveUser(ctx, store.ClubUser{TGID: 42, FirstName: "Анна"}))
+	markAttended(t, st, m.ID, now, 42)
 	response, err := st.SaveSurveyResponse(ctx, store.SurveyResponse{
 		SurveyID: survey.ID, UserTGID: 42,
 		Rating: sql.NullInt64{Int64: 7, Valid: true}, Comment: "текст",
@@ -222,11 +282,16 @@ func TestSurveySummaryClosedWithoutAttendees(t *testing.T) {
 	for _, id := range []int64{42, 43} {
 		require.NoError(t, st.SaveUser(ctx, store.ClubUser{TGID: id, FirstName: "Участник"}))
 	}
+	round := markAttended(t, st, past.ID, now, 42, 43)
 	for _, id := range []int64{42, 43} {
 		_, err := st.SaveSurveyResponse(ctx, store.SurveyResponse{
 			SurveyID: survey.ID, UserTGID: id,
 			Rating: sql.NullInt64{Int64: 7, Valid: true},
 		}, []int64{options[0]}, now+1, store.AuditEntry{})
+		require.NoError(t, err)
+	}
+	for _, id := range []int64{42, 43} {
+		_, err := st.AdminRemoveMark(ctx, round.ID, id, now+2, store.AuditEntry{ActorTGID: 100})
 		require.NoError(t, err)
 	}
 	summary, err := st.SurveySummary(ctx, survey.ID)
@@ -243,6 +308,7 @@ func TestConcurrentSurveyResponsesCreateOneRow(t *testing.T) {
 	past := newTestMeeting(t, st, time.Now().Add(-24*time.Hour))
 	survey, options := newTestSurvey(t, st, past.ID, now, []string{"Тема"})
 	require.NoError(t, st.SaveUser(ctx, store.ClubUser{TGID: 42, FirstName: "Анна"}))
+	markAttended(t, st, past.ID, now, 42)
 
 	var wg sync.WaitGroup
 	results := make(chan error, 5)

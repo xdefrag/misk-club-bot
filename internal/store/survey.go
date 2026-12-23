@@ -14,6 +14,8 @@ var (
 	ErrSurveyClosed = errors.New("store: feedback survey is closed")
 	// ErrSurveyAlreadyAnswered — пользователь уже отправил ответ на анкету.
 	ErrSurveyAlreadyAnswered = errors.New("store: feedback survey already answered")
+	// ErrSurveyAttendanceRequired — у пользователя нет действующей отметки «Буду».
+	ErrSurveyAttendanceRequired = errors.New("store: feedback survey requires attendance mark")
 	// ErrSurveyOptionsInvalid — выбранные варианты не принадлежат этой анкете или пусты.
 	ErrSurveyOptionsInvalid = errors.New("store: survey options are invalid")
 	// ErrSurveyRatingInvalid — оценка вне допустимого диапазона.
@@ -265,6 +267,29 @@ func (s *Store) ResponseOptions(ctx context.Context, responseID int64) ([]Survey
 	return list, err
 }
 
+// MeetingAttended сообщает, есть ли у пользователя действующая отметка «Буду»
+// в последнем актуальном раунде встречи.
+func (s *Store) MeetingAttended(ctx context.Context, meetingID, userID int64) (bool, error) {
+	return meetingAttended(ctx, s.db, meetingID, userID)
+}
+
+func meetingAttended(ctx context.Context, q reader, meetingID, userID int64) (bool, error) {
+	round, err := latestValidRSVPRound(ctx, q, meetingID)
+	if ErrNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var count int64
+	if err := getSelect(ctx, q, &count, squirrel.Select("COUNT(*)").
+		From("attendance_mark").
+		Where(squirrel.Eq{"round_id": round.ID, "user_tg_id": userID, "state": "yes"})); err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
 // SaveSurveyResponse атомарно сохраняет полный ответ и выбранные темы.
 func (s *Store) SaveSurveyResponse(ctx context.Context, response SurveyResponse, optionIDs []int64, now int64, audit AuditEntry) (SurveyResponse, error) {
 	if response.Rating.Valid && (response.Rating.Int64 < 1 || response.Rating.Int64 > 10) {
@@ -304,6 +329,14 @@ func (s *Store) SaveSurveyResponse(ctx context.Context, response SurveyResponse,
 		}
 		if existing > 0 {
 			return ErrSurveyAlreadyAnswered
+		}
+
+		attended, err := meetingAttended(ctx, tx, survey.MeetingID, response.UserTGID)
+		if err != nil {
+			return err
+		}
+		if !attended {
+			return ErrSurveyAttendanceRequired
 		}
 
 		var validCount int64

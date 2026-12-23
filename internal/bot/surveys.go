@@ -156,6 +156,22 @@ func (s *Service) launchSurvey(ctx context.Context, user models.User, meetingID 
 	} else if err != nil && !store.ErrNoRows(err) {
 		return fmt.Errorf("load survey by meeting: %w", err)
 	}
+	// Отвечают только участники с отметкой «Буду»: без них анкета бесполезна и
+	// зря закрыла бы предыдущую.
+	attendees := int64(0)
+	round, err := s.store.LatestValidRSVPRound(ctx, meetingID)
+	switch {
+	case err == nil:
+		if attendees, err = s.store.RoundYesCount(ctx, round.ID); err != nil {
+			return fmt.Errorf("count attendees: %w", err)
+		}
+	case !store.ErrNoRows(err):
+		return fmt.Errorf("load rsvp round: %w", err)
+	}
+	if attendees == 0 {
+		s.sendKey(ctx, user.ID, "bot.survey.no_attendees", nil, telegram.Markup{})
+		return nil
+	}
 	if s.clubChatID == 0 {
 		s.sendCommonError(ctx, user.ID)
 		return nil

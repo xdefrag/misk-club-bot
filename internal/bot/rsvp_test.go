@@ -66,6 +66,29 @@ func seedPastMeeting(t *testing.T, st *store.Store, start time.Time, topics []st
 	return m
 }
 
+// seedAttendees открывает раунд прошедшей встречи и ставит отметки «Буду».
+func seedAttendees(t *testing.T, st *store.Store, meeting store.Meeting, now int64, users ...int64) {
+	t.Helper()
+	ctx := context.Background()
+	round, err := st.CreateRSVPRound(ctx, store.RSVPRound{
+		MeetingID:  meeting.ID,
+		StartsAt:   meeting.StartsAt,
+		LocalDate:  meeting.LocalDate,
+		LocalTime:  meeting.LocalTime,
+		TZ:         meeting.TZ,
+		Place:      meeting.Place,
+		PublishAt:  now - 7200,
+		DeadlineAt: now + 7200,
+	}, store.AuditEntry{Action: "rsvp.round_created"})
+	require.NoError(t, err)
+	require.NoError(t, st.MarkRoundOpen(ctx, round.ID, fmt.Sprintf("poll-seed-%d", round.ID), -100, 1, now))
+	for _, id := range users {
+		require.NoError(t, st.SaveUser(ctx, store.ClubUser{TGID: id, FirstName: "Участник"}))
+		_, err := st.ApplyPollAnswer(ctx, round.ID, id, "yes", "Участник", 0, now, store.AuditEntry{})
+		require.NoError(t, err)
+	}
+}
+
 func pollAnswerUpdate(fake *fakeTelegram, userID int64, pollID string, options []int) *models.Update {
 	fake.nextUpdate++
 	return &models.Update{
@@ -563,6 +586,7 @@ func TestLaunchSurveySendsDirectLinkAndViewsResponses(t *testing.T) {
 	setClock(service, &now)
 
 	past := seedPastMeeting(t, st, now.Add(-24*time.Hour), []string{"Тема A", "Тема B"})
+	seedAttendees(t, st, past, now.Unix(), 42)
 	fake.callback(service, 100, fmt.Sprintf("srv:launch:%d", past.ID))
 
 	require.Len(t, fake.urlTexts, 1)
@@ -596,6 +620,7 @@ func TestLaunchSurveySendsDirectLinkAndViewsResponses(t *testing.T) {
 
 	// Новая анкета закрывает предыдущую.
 	another := seedPastMeeting(t, st, now.Add(-48*time.Hour), []string{"Тема C"})
+	seedAttendees(t, st, another, now.Unix(), 42, 44)
 	fake.callback(service, 100, fmt.Sprintf("srv:launch:%d", another.ID))
 	require.Len(t, fake.urlTexts, 2)
 	closed, err := st.Survey(ctx, survey.ID)
@@ -657,6 +682,7 @@ func TestLaunchSurveyLinkFailureClosesSurveyAndAudits(t *testing.T) {
 	setClock(service, &now)
 	fake.urlErr = errors.New("chat unavailable")
 	past := seedPastMeeting(t, st, now.Add(-24*time.Hour), []string{"Тема"})
+	seedAttendees(t, st, past, now.Unix(), 42)
 
 	fake.callback(service, 100, fmt.Sprintf("srv:launch:%d", past.ID))
 	assert.Empty(t, fake.urlTexts)
@@ -694,6 +720,13 @@ func TestLaunchSurveyRequiresTopicsAndAdmin(t *testing.T) {
 	fake.callback(service, 999, fmt.Sprintf("srv:launch:%d", pastWithTopics.ID))
 	assert.Contains(t, fake.lastText().text, "администраторов")
 	assert.Empty(t, fake.urlTexts)
+
+	// Без отметок «Буду» отвечать некому.
+	fake.callback(service, 100, fmt.Sprintf("srv:launch:%d", pastWithTopics.ID))
+	assert.Contains(t, fake.lastText().text, "нет отметок «Буду»")
+	assert.Empty(t, fake.urlTexts)
+	_, err := st.OpenSurvey(context.Background())
+	assert.True(t, store.ErrNoRows(err))
 }
 
 func runSchedulerUntil(t *testing.T, service *botpkg.Service, check func() bool) {

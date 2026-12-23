@@ -359,7 +359,7 @@
         }
         var open = root.querySelector("[data-survey-open]");
         if (open) {
-            open.hidden = survey.state !== "open" || survey.answered;
+            open.hidden = survey.state !== "open" || survey.answered || !survey.eligible;
             // Анкета, которая ждёт ответа, важнее результатов игр.
             var games = root.querySelector("[data-games]");
             if (!open.hidden && games && surveyBlock) {
@@ -369,7 +369,7 @@
         var link = root.querySelector("[data-survey-link]");
         if (link) {
             link.href = "/app/survey/" + survey.id;
-            link.hidden = survey.state !== "open" || survey.answered;
+            link.hidden = survey.state !== "open" || survey.answered || !survey.eligible;
         }
         var available = root.querySelector("[data-summary-available]");
         var locked = root.querySelector("[data-summary-locked]");
@@ -589,6 +589,10 @@
                         setStatus("closed");
                         return;
                     }
+                    if (data.status === "attendance_required") {
+                        setStatus("attendance-required");
+                        return;
+                    }
                     if (data.answered) {
                         setStatus("accepted");
                         return;
@@ -660,8 +664,10 @@
                             return null;
                         }
                         if (response.status === 403) {
-                            setStatus("member-required");
-                            return null;
+                            return response.json().then(function (body) {
+                                setStatus(body.error === "attendance_required" ? "attendance-required" : "member-required");
+                                return null;
+                            });
                         }
                         if (response.status === 409) {
                             return response.json().then(function (body) {

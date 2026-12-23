@@ -148,7 +148,7 @@ scripts/character-anims.sh
 2. Положить `persona.json`: `frame` с положительными размерами; для игры с диалогом кадр 128×128 и обязательны `eyes`; `voice` необязателен, но без него персона молчит. Для остальных страниц достаточно кадра своего размера (например, лемур 50×42 без `eyes` и `voice`).
 3. Приготовить `still.png` ровно в один кадр и `anims.png` с числом ячеек, кратным кадру.
 4. Описать в `clips.json` анимации. `idle` обязателен; `from >= 0`, длительности больше нуля, клип не выходит за число ячеек ленты. Персона для игры с диалогом должна иметь `idle`, `talk`, `wink` и `camera` — это проверяет `persona.CheckActor`.
-5. Добавить тексты `persona.<slug>.name` и `persona.<slug>.alt` миграцией (`INSERT` в `template` и `template_version`) и обновить ожидаемое число шаблонов в `TestSeedSettingsAndTemplates` (сейчас 373).
+5. Добавить тексты `persona.<slug>.name` и `persona.<slug>.alt` миграцией (`INSERT` в `template` и `template_version`) и обновить ожидаемое число шаблонов в `TestSeedSettingsAndTemplates` (сейчас 375).
 6. Для персонажа из pxl добавить рисунок и позы в `art/knowledge-characters.px.js` и в список `scripts/character-anims.sh`, затем пересобрать. Проверить каталог: `go test ./internal/persona`.
 
 ## 6. Как заменить персону в уровне

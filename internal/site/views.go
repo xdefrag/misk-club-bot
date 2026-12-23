@@ -160,6 +160,7 @@ type appTexts struct {
 	SurveyClosed           string
 	SurveyAccepted         string
 	SurveyMemberRequired   string
+	SurveyAttendance       string
 	SurveyTopicsLabel      string
 	SurveyRatingLabel      string
 	SurveyCommentLabel     string
@@ -420,6 +421,7 @@ func (s *Server) loadAppTexts(ctx context.Context) (appTexts, error) {
 		{"site.miniapp.survey.closed", &texts.SurveyClosed},
 		{"site.miniapp.survey.accepted", &texts.SurveyAccepted},
 		{"site.miniapp.survey.member_required", &texts.SurveyMemberRequired},
+		{"site.miniapp.survey.attendance_required", &texts.SurveyAttendance},
 		{"site.miniapp.survey.topics_label", &texts.SurveyTopicsLabel},
 		{"site.miniapp.survey.rating_label", &texts.SurveyRatingLabel},
 		{"site.miniapp.survey.comment_label", &texts.SurveyCommentLabel},
