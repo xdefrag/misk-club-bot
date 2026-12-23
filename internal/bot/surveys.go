@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -361,6 +362,17 @@ func (s *Service) surveyCard(ctx context.Context, chatID, surveyID int64) error 
 	if !ok {
 		return nil
 	}
+	text := card.Text
+	if count > 0 {
+		results, ok, err := s.surveyResults(ctx, surveyID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		text += "\n\n" + results
+	}
 	responses, ok := s.button(ctx, "bot.btn.survey_responses")
 	if !ok {
 		return nil
@@ -373,10 +385,41 @@ func (s *Service) surveyCard(ctx context.Context, chatID, surveyID int64) error 
 		{{Text: responses, Data: fmt.Sprintf("%s%d:0", cbSurveyResults, survey.ID)}},
 		{{Text: back, Data: cbSurveyList}},
 	}
-	if _, err := s.tg.SendMessage(ctx, chatID, card.Text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
+	if err := s.sendMessageChunks(ctx, chatID, text, telegram.Markup{Inline: &telegram.InlineKeyboard{Rows: rows}}); err != nil {
 		return fmt.Errorf("send survey card: %w", err)
 	}
 	return nil
+}
+
+// surveyResults собирает итоги для администратора: оценку, голоса по темам и
+// комментарии с именами. Порог раскрытия участникам здесь не действует.
+func (s *Service) surveyResults(ctx context.Context, surveyID int64) (string, bool, error) {
+	results, err := s.store.SurveyResults(ctx, surveyID)
+	if err != nil {
+		return "", false, fmt.Errorf("load survey results: %w", err)
+	}
+	comments, err := s.store.SurveyComments(ctx, surveyID)
+	if err != nil {
+		return "", false, fmt.Errorf("load survey comments: %w", err)
+	}
+	sort.SliceStable(results.Topics, func(i, j int) bool {
+		return results.Topics[i].Count > results.Topics[j].Count
+	})
+	topicLines := make([]string, 0, len(results.Topics))
+	for _, topic := range results.Topics {
+		topicLines = append(topicLines, fmt.Sprintf("%d — %s", topic.Count, topic.Text))
+	}
+	commentLines := make([]string, 0, len(comments))
+	for _, comment := range comments {
+		commentLines = append(commentLines, responseName(comment)+": "+strings.TrimSpace(comment.Comment))
+	}
+	out, ok := s.render(ctx, "bot.survey.results", map[string]any{
+		"Rating":    strconv.FormatFloat(results.RatingAverage, 'f', 1, 64),
+		"Attendees": results.Attendees,
+		"Topics":    strings.Join(topicLines, "\n"),
+		"Comments":  strings.Join(commentLines, "\n\n"),
+	})
+	return out.Text, ok, nil
 }
 
 // surveyResponses показывает страницу ответов анкеты.

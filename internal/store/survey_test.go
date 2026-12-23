@@ -251,6 +251,14 @@ func TestSurveySummaryThresholdAndAggregates(t *testing.T) {
 	assert.Empty(t, summary.Topics)
 	assert.Zero(t, summary.RatingAverage)
 
+	// Администратору итоги доступны и до порога.
+	results, err := st.SurveyResults(ctx, survey.ID)
+	require.NoError(t, err)
+	assert.False(t, results.Available)
+	require.Len(t, results.Topics, 2)
+	assert.Equal(t, int64(1), results.Topics[0].Count)
+	assert.InDelta(t, 8.0, results.RatingAverage, 0.001)
+
 	_, err = st.SaveSurveyResponse(ctx, store.SurveyResponse{
 		SurveyID: survey.ID, UserTGID: 43,
 		Rating: sql.NullInt64{Int64: 6, Valid: true},

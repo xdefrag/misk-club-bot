@@ -713,6 +713,48 @@ func TestLaunchSurveyLinkFailureClosesSurveyAndAudits(t *testing.T) {
 	assert.True(t, failed)
 }
 
+func TestSurveyCardShowsResultsToAdminBeforeThreshold(t *testing.T) {
+	st, fake, service := newService(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, texts.Location())
+	setClock(service, &now)
+	past := seedPastMeeting(t, st, now.Add(-24*time.Hour), []string{"Тема A", "Тема B"})
+	seedAttendees(t, st, past, now.Unix(), 42, 43, 44, 45, 46, 47)
+	fake.callback(service, 100, fmt.Sprintf("srv:launch:%d", past.ID))
+	survey, err := st.OpenSurvey(ctx)
+	require.NoError(t, err)
+
+	// Без ответов карточка остаётся короткой.
+	fake.callback(service, 100, fmt.Sprintf("srv:open:%d", survey.ID))
+	assert.Contains(t, fake.lastText().text, "Ответов: 0")
+	assert.NotContains(t, fake.lastText().text, "Средняя оценка")
+
+	options, err := st.SurveyOptionsForSurvey(ctx, survey.ID)
+	require.NoError(t, err)
+	require.Len(t, options, 2)
+	answer := func(userID, rating int64, comment string, ids ...int64) {
+		_, err := st.SaveSurveyResponse(ctx, store.SurveyResponse{
+			SurveyID: survey.ID, UserTGID: userID,
+			Rating: sql.NullInt64{Int64: rating, Valid: true}, Comment: comment,
+		}, ids, now.Unix(), store.AuditEntry{})
+		require.NoError(t, err)
+	}
+	answer(42, 8, "Очень <понравилось>", options[1].ID)
+	answer(43, 7, "  ", options[0].ID, options[1].ID)
+
+	fake.callback(service, 100, fmt.Sprintf("srv:open:%d", survey.ID))
+	last := fake.lastText()
+	assert.Contains(t, last.text, "Отметок «Буду»: 6")
+	assert.Contains(t, last.text, "Средняя оценка: 7.5 из 10")
+	assert.Contains(t, last.text, "2 — Тема B\n1 — Тема A")
+	assert.True(t, strings.HasSuffix(last.text, "Комментарии:\nУчастник: Очень <понравилось>"), last.text)
+	require.NotNil(t, last.markup.Inline)
+
+	// Не администратору итоги недоступны.
+	fake.callback(service, 999, fmt.Sprintf("srv:open:%d", survey.ID))
+	assert.NotContains(t, fake.lastText().text, "Средняя оценка")
+}
+
 func TestLaunchSurveyPinFailureKeepsSurveyOpen(t *testing.T) {
 	st, fake, service := newService(t)
 	ctx := context.Background()

@@ -451,8 +451,37 @@ type SurveySummary struct {
 	Attendees     int64
 }
 
-// SurveySummary считает обезличенные агрегаты и порог раскрытия.
+// SurveySummary возвращает сводку для участников: до порога раскрытия в ней
+// нет ни тем, ни оценки.
 func (s *Store) SurveySummary(ctx context.Context, surveyID int64) (SurveySummary, error) {
+	summary, err := s.SurveyResults(ctx, surveyID)
+	if err != nil {
+		return SurveySummary{}, err
+	}
+	if !summary.Available {
+		summary.Topics = nil
+		summary.RatingAverage = 0
+	}
+	return summary, nil
+}
+
+// SurveyComments возвращает ответы анкеты с непустым комментарием от старых к новым.
+func (s *Store) SurveyComments(ctx context.Context, surveyID int64) ([]SurveyResponseView, error) {
+	var list []SurveyResponseView
+	err := selectSelect(ctx, s.db, &list, squirrel.Select(
+		"r.id", "r.survey_id", "r.user_tg_id", "r.rating", "r.comment", "r.submitted_at",
+		"u.first_name", "u.last_name", "u.username").
+		From("survey_response r").
+		Join("club_user u ON u.tg_id = r.user_tg_id").
+		Where(squirrel.Eq{"r.survey_id": surveyID}).
+		Where("TRIM(r.comment) <> ''").
+		OrderBy("r.submitted_at, r.id"))
+	return list, err
+}
+
+// SurveyResults считает агрегаты для администраторов независимо от порога.
+// Available показывает, раскрыта ли сводка участникам.
+func (s *Store) SurveyResults(ctx context.Context, surveyID int64) (SurveySummary, error) {
 	var survey FeedbackSurvey
 	if err := getSelect(ctx, s.db, &survey, squirrel.Select(surveyColumns...).
 		From("feedback_survey").
@@ -476,14 +505,8 @@ func (s *Store) SurveySummary(ctx context.Context, surveyID int64) (SurveySummar
 		}
 		summary.Attendees = attendees
 	}
-	if summary.Attendees <= 0 {
-		return summary, nil
-	}
 	threshold := (summary.Attendees + 1) / 2
-	if responses < threshold {
-		return summary, nil
-	}
-	summary.Available = true
+	summary.Available = summary.Attendees > 0 && responses >= threshold
 
 	var topics []struct {
 		ID    int64  `db:"id"`
