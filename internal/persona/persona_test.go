@@ -18,8 +18,8 @@ func TestBuiltinCatalog(t *testing.T) {
 	require.NoError(t, err)
 
 	all := catalog.All()
-	require.Len(t, all, 3)
-	assert.Equal(t, []string{"burroughs", "lemur", "mission"}, []string{all[0].Slug, all[1].Slug, all[2].Slug})
+	require.Len(t, all, 4)
+	assert.Equal(t, []string{"burroughs", "infant-jesus", "lemur", "mission"}, []string{all[0].Slug, all[1].Slug, all[2].Slug, all[3].Slug})
 
 	burroughs, ok := catalog.Get("burroughs")
 	require.True(t, ok)

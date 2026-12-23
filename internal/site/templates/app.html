@@ -59,8 +59,8 @@
 {{template "app_meeting_body" (dict "M" .Next "Link" (printf "/app/meetings/%s" .Next.Slug) "FallbackName" .FallbackName "ApplyURL" .ApplyURL "ApplyText" .ApplyText "TopicsHeading" .TopicsHeading)}}
 </article>
 {{else}}
-<section class="app-empty">
-<p class="app-empty__line empty__line--caret">{{.WaitingText}}</p>
+<section class="app-empty{{if .Seasonal}} app-empty--seasonal{{end}}">
+{{template "seasonal" .Seasonal}}<p class="app-empty__line empty__line--caret">{{.WaitingText}}</p>
 </section>
 {{if .ApplyURL}}<a class="bar bar--link app-cta" href="{{.ApplyURL}}" data-telegram-link data-apply hidden target="_blank" rel="noopener">{{.ApplyText}}</a>{{end}}
 {{end}}

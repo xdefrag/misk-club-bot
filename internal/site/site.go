@@ -62,6 +62,7 @@ type Server struct {
 	gameJS        string
 	personas      *persona.Catalog
 	personaAssets map[string]personaAsset
+	seasonStyles  map[string]template.CSS
 	static        http.Handler
 	miniapp       MiniAppDependencies
 	membership    *membershipCache
@@ -97,6 +98,10 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 			Still: "/static/personas/" + p.Slug + "/still.png?v=" + hex.EncodeToString(stillSum[:4]),
 			Anims: "/static/personas/" + p.Slug + "/anims.png?v=" + hex.EncodeToString(animsSum[:4]),
 		}
+	}
+	seasonal, err := seasonStyles(seasons, personas, personaAssets)
+	if err != nil {
+		return nil, err
 	}
 	css, err := readCSS("static/base.css", "static/style.css")
 	if err != nil {
@@ -154,6 +159,7 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 		gameJS:        "/static/game.js?v=" + hex.EncodeToString(gameJSSum[:4]),
 		personas:      personas,
 		personaAssets: personaAssets,
+		seasonStyles:  seasonal,
 		static:        http.FileServer(http.FS(staticFS)),
 		miniapp:       miniapp,
 		membership:    newMembershipCache(membershipCacheTTL, now),
@@ -457,6 +463,15 @@ func (s *Server) appHome(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		page.Next = &view
+	} else {
+		page.Seasonal, err = s.seasonal(r.Context(), now)
+		if err != nil {
+			s.fail(w, r, errorCode(err), err)
+			return
+		}
+		if page.Seasonal != nil {
+			page.AppCSS += page.Seasonal.CSS
+		}
 	}
 	s.render(r.Context(), w, "app_home", page)
 }

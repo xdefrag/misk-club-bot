@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Собирает анимации встроенных персонажей из art/knowledge-characters.px.js:
-# пишет anims.png и clips.json в каталог персоны.
+# Собирает анимации встроенных персонажей из art/*.px.js: пишет anims.png и clips.json
+# в каталог персоны, а праздничным персонажам — ещё и still.png.
 # Нужны Node ≥ 22.18, pxl и ImageMagick 7. Описание: docs/pixel-characters.md
 #
 #   scripts/character-anims.sh          # PXL=<путь к pxl.js>, если он лежит не в ~/.claude/skills
@@ -9,26 +9,37 @@ cd "$(dirname "$0")/.."
 
 PXL="${PXL:-$HOME/.claude/skills/pxl-pixel-art/bin/pxl.js}"
 PERSONAS=internal/persona/builtin
+GAME=(burroughs mission)
+HOLIDAY=(infant-jesus)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
+# Прозрачные пиксели одного цвета, палитра и без метаданных: файл не меняется от сборки к сборке.
+pack() {
+  magick "$1" -background '#050F04' -alpha background -strip \
+    -define png:exclude-chunks=date,time PNG8:"$2"
+}
+
 node "$PXL" build art/knowledge-characters.px.js --out "$tmp" --no-preview
-for id in burroughs mission; do
-  # Прозрачные пиксели одного цвета, палитра и без метаданных: файл не меняется от сборки к сборке.
-  magick "$tmp/${id}_anims.png" -background '#050F04' -alpha background -strip \
-    -define png:exclude-chunks=date,time PNG8:"$PERSONAS/$id/anims.png"
+node "$PXL" build art/holiday-characters.px.js --out "$tmp" --no-preview
+for id in "${GAME[@]}" "${HOLIDAY[@]}"; do
+  pack "$tmp/${id}_anims.png" "$PERSONAS/$id/anims.png"
+done
+for id in "${HOLIDAY[@]}"; do
+  pack "$tmp/sprites/$id.png" "$PERSONAS/$id/still.png"
 done
 
-node - "$tmp" "$PERSONAS" <<'JS'
+node - "$tmp" "$PERSONAS" "${GAME[@]}" "${HOLIDAY[@]}" <<'JS'
 const fs = require("fs");
 const path = require("path");
-const [dir, root] = process.argv.slice(2);
-for (const id of ["burroughs", "mission"]) {
+const [dir, root, ...ids] = process.argv.slice(2);
+for (const id of ids) {
   const sheet = JSON.parse(fs.readFileSync(`${dir}/${id}_anims.json`));
+  const size = JSON.parse(fs.readFileSync(path.join(root, id, "persona.json"))).frame;
   const frames = Object.values(sheet.frames);
-  const columns = sheet.meta.size.w / 128;
+  const columns = sheet.meta.size.w / size.w;
   frames.forEach(({frame}, i) => {
-    if (frame.x !== (i % columns) * 128 || frame.y !== Math.floor(i / columns) * 128) {
+    if (frame.x !== (i % columns) * size.w || frame.y !== Math.floor(i / columns) * size.h) {
       throw new Error(`${id}: кадр ${i} не на своём месте в ленте`);
     }
   });

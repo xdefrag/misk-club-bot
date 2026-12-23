@@ -481,6 +481,15 @@ a:hover {
     animation: loader-wait 1s steps(1, end);
 }
 
+/* Праздничная пасхалка вместо афиши: размер, картинку и кадры задаёт seasonal.go.
+   Масштаб целый, чтобы пиксели рисунка были одинаковыми. */
+.seasonal {
+    --seasonal-scale: 1;
+
+    max-width: none;
+    image-rendering: pixelated;
+}
+
 /* В Mini App — по центру экрана ожидания, над текстом. */
 .loading {
     display: flex;

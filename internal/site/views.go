@@ -64,6 +64,8 @@ type homePage struct {
 	ArchiveHeading  string
 	NoTopics        string
 	Next            *meetingView
+	// Seasonal — праздничная пасхалка; только когда нет предстоящей встречи.
+	Seasonal *seasonalPersona
 	// Recent — превью архива: последние прошедшие встречи.
 	Recent  []meetingView
 	OGImage string
@@ -339,9 +341,11 @@ type appPage struct {
 	PosterAlt      string
 	FallbackName   string
 	Next           *meetingView
-	Meetings       []meetingView
-	Meeting        *meetingView
-	SurveyID       int64
+	// Seasonal — праздничная пасхалка; только когда нет предстоящей встречи.
+	Seasonal *seasonalPersona
+	Meetings []meetingView
+	Meeting  *meetingView
+	SurveyID int64
 }
 
 // gameBannerPersona — готовая картинка и подпись персонажа баннера раздела «Игры».
@@ -672,6 +676,14 @@ func (s *Server) homeData(ctx context.Context, now time.Time, next store.Meeting
 			return homePage{}, err
 		}
 		page.JSONLD = s.eventJSONLD(view, now)
+		return page, nil
+	}
+	page.Seasonal, err = s.seasonal(ctx, now)
+	if err != nil {
+		return homePage{}, err
+	}
+	if page.Seasonal != nil {
+		page.CSS += page.Seasonal.CSS
 	}
 	return page, nil
 }

@@ -11,7 +11,9 @@
 | `internal/persona/builtin/burroughs/still.png`, `anims.png`, `persona.json`, `clips.json` | Берроуз-чан: шляпа, круглые очки, костюм |
 | `internal/persona/builtin/mission/still.png`, `anims.png`, `persona.json`, `clips.json` | Капитан Миссион с лемуром на плече |
 | `internal/persona/builtin/lemur/still.png`, `anims.png`, `persona.json`, `clips.json` | Лемур заставки медленной загрузки: 16 кадров 50×42 |
+| `internal/persona/builtin/infant-jesus/still.png`, `anims.png`, `persona.json`, `clips.json` | Младенец Иисус, праздничная пасхалка: 22 кадра 256×256 |
 | `art/knowledge-characters.px.js` | исходник анимаций Берроуза и Миссиона для pxl |
+| `art/holiday-characters.px.js` | исходник праздничных персонажей для pxl |
 
 - `persona.json` задаёт `frame` (`{"w": 128, "h": 128}`), необязательные `eyes` (`{"x": 62, "y": 52}` — середина глаз по горизонтали и верх полосы глаз высотой 32 пикселя) и `voice` (`{"type": "sawtooth", "pitch": 92, "spread": 0.08, "duration": 0.055, "volume": 0.32, "shift": 0.85, "q": 3}`; тип — `sine`, `square`, `sawtooth` или `triangle`).
 - `clips.json` — карта клипов `{"idle": {"from": 0, "ms": [700, 260]}, ...}`: с какого кадра ленты начинается клип и длительности кадров. Клип `idle` обязателен; для игры с диалогом нужны ещё `talk`, `wink`, `camera`.
@@ -135,11 +137,12 @@ ctx.drawImage(image, Math.round(x), Math.round(y), 128 * scale, 128 * scale); //
 scripts/character-anims.sh
 ```
 
-Скрипт пишет `anims.png` и `clips.json` в `internal/persona/builtin/burroughs` и `internal/persona/builtin/mission`; `still.png` остаётся отдельным файлом. Повторный запуск не меняет файлы в git.
+Скрипт пишет `anims.png` и `clips.json` в `internal/persona/builtin/burroughs`, `mission` и `infant-jesus`. У персонажей игры `still.png` остаётся отдельным файлом, у праздничных его тоже пишет скрипт. Повторный запуск не меняет файлы в git.
 
 - Рисунок в исходнике — копия PNG персонажа. Если `still.png` заменён, заменить и сетку.
 - Итог нажатия виден 1,2 секунды, поэтому главный кадр реакции должен появиться в первые полсекунды.
 - `wink` и `camera` начинаются без паузы: их запускает нажатие.
+- Младенец Иисус нарисован акцентом сайта `#EE080E` вместо `#69EE61` и собран из слоёв: нимб, тело, голова, кисть, рукав; лицо и нимб рисует код. Поза задаёт сдвиг кисти (рукав идёт за ней вполовину), кивок и глаза. Клип `idle` — благословение крестом: вверх, вниз, затем для зрителя справа налево.
 - Лемур заставки собирается отдельно: `scripts/loader-lemur.py internal/persona/builtin/lemur` пишет `anims.png` и `still.png`; его `clips.json` — один клип `idle` из 16 кадров по 150 мс (цикл 2,4 с).
 
 ## 5. Как добавить персону
@@ -148,8 +151,15 @@ scripts/character-anims.sh
 2. Положить `persona.json`: `frame` с положительными размерами; для игры с диалогом кадр 128×128 и обязательны `eyes`; `voice` необязателен, но без него персона молчит. Для остальных страниц достаточно кадра своего размера (например, лемур 50×42 без `eyes` и `voice`).
 3. Приготовить `still.png` ровно в один кадр и `anims.png` с числом ячеек, кратным кадру.
 4. Описать в `clips.json` анимации. `idle` обязателен; `from >= 0`, длительности больше нуля, клип не выходит за число ячеек ленты. Персона для игры с диалогом должна иметь `idle`, `talk`, `wink` и `camera` — это проверяет `persona.CheckActor`.
-5. Добавить тексты `persona.<slug>.name` и `persona.<slug>.alt` миграцией (`INSERT` в `template` и `template_version`) и обновить ожидаемое число шаблонов в `TestSeedSettingsAndTemplates` (сейчас 376).
+5. Добавить тексты `persona.<slug>.name` и `persona.<slug>.alt` миграцией (`INSERT` в `template` и `template_version`) и обновить ожидаемое число шаблонов в `TestSeedSettingsAndTemplates` (сейчас 378).
 6. Для персонажа из pxl добавить рисунок и позы в `art/knowledge-characters.px.js` и в список `scripts/character-anims.sh`, затем пересобрать. Проверить каталог: `go test ./internal/persona`.
+
+### Праздничная пасхалка на другие даты
+
+Календарь — список `seasons` в `internal/site/seasonal.go`. Чтобы добавить пасхалку:
+
+1. Добавить персону по шагам выше: рисунок — в `art/holiday-characters.px.js`, slug — в список `HOLIDAY` скрипта `scripts/character-anims.sh`. Достаточно клипа `idle`. Ширина кадра — не больше 256: на телефоне рисунок стоит в масштабе 1, на экране шире 900 px — в масштабе 2.
+2. Добавить в `seasons` строку со slug, первым и последним днём. Обе даты входят в период, год не указывается, период может переходить через Новый год. Если периоды пересекаются, показывается первый в списке.
 
 ## 6. Как заменить персону в уровне
 

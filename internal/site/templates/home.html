@@ -19,8 +19,8 @@
 </div>
 </section>
 {{else}}
-<section class="empty">
-<p class="empty__line empty__line--caret">{{if .BotURL}}<a href="{{.BotURL}}" target="_blank" rel="noopener">{{.WaitingText}}</a>{{else}}{{.WaitingText}}{{end}}</p>
+<section class="empty{{if .Seasonal}} empty--seasonal{{end}}">
+{{template "seasonal" .Seasonal}}<p class="empty__line empty__line--caret">{{if .BotURL}}<a href="{{.BotURL}}" target="_blank" rel="noopener">{{.WaitingText}}</a>{{else}}{{.WaitingText}}{{end}}</p>
 </section>
 {{end}}
 <section class="home-archive" aria-labelledby="home-archive-heading">
@@ -30,6 +30,9 @@
 </section>
 <div class="site-spacer"></div>
 {{template "footer" .}}{{template "foot" .}}{{end}}
+
+{{define "seasonal"}}{{if .}}<div class="seasonal" role="img" aria-label="{{.Alt}}"></div>
+{{end}}{{end}}
 
 {{define "meeting_head"}}<div class="meeting__head" aria-hidden="true">
 <p class="dateline"><time datetime="{{.TimeISO}}">{{.DayMonth}}<span class="dateline__year">.{{.Year}}</span></time></p>

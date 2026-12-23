@@ -215,6 +215,42 @@
     border-top: var(--border);
 }
 
+/* Праздничный персонаж стоит на линии, строка ожидания — под ней. */
+.empty--seasonal {
+    grid-template-rows: minmax(0, 1fr) auto;
+    align-items: end;
+    padding: var(--space-3) 0 0;
+}
+
+.empty--seasonal .empty__line {
+    justify-self: stretch;
+    padding: var(--space-3);
+    border-top: var(--border);
+}
+
+/* Невысокое окно ноутбука: строка под фигурой должна поместиться на первый экран. */
+@media (min-width: 901px) and (max-height: 840px) {
+    .site:has(.empty--seasonal) {
+        --header-height: 120px;
+        --logo-width: 72px;
+        --logo-height: 73px;
+    }
+
+    .empty--seasonal {
+        padding-top: 0;
+    }
+
+    .empty--seasonal .empty__line {
+        padding: var(--space-2) var(--space-3);
+    }
+}
+
+@media (min-width: 901px) {
+    .seasonal {
+        --seasonal-scale: 2;
+    }
+}
+
 .empty__line {
     font-size: var(--font-size-display);
     line-height: var(--line-height-display);
@@ -1292,6 +1328,12 @@ body:has(> .site > .tool) {
         --space-3: 20px;
         --space-4: 32px;
         --space-5: 48px;
+    }
+
+    /* На 360 px строка ожидания остаётся в одну строку. */
+    .empty--seasonal .empty__line {
+        padding-inline: var(--space-2);
+        font-size: 1.375rem;
     }
 
     .meeting__poster {
