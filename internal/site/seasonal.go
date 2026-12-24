@@ -60,6 +60,8 @@ func activeSeason(list []season, now time.Time) (season, bool) {
 type seasonalPersona struct {
 	Alt string
 	CSS template.CSS
+	// Preview — адрес картинки превью ссылки.
+	Preview string
 }
 
 // seasonal возвращает пасхалку на сегодня или nil вне сезонов.
@@ -72,7 +74,7 @@ func (s *Server) seasonal(ctx context.Context, now time.Time) (*seasonalPersona,
 	if err != nil {
 		return nil, err
 	}
-	return &seasonalPersona{Alt: alt, CSS: s.seasonStyles[current.persona]}, nil
+	return &seasonalPersona{Alt: alt, CSS: s.seasonStyles[current.persona], Preview: s.seasonPreviews[current.persona].URL}, nil
 }
 
 // seasonStyles готовит стили всех пасхалок календаря.

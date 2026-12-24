@@ -50,23 +50,25 @@ type personaAsset struct {
 
 // Server — HTTP-обработчики сайта.
 type Server struct {
-	store         *store.Store
-	texts         *texts.Texts
-	opts          Options
-	tmpl          *template.Template
-	styles        template.CSS
-	appStyles     template.CSS
-	appJS         string
-	personaJS     string
-	postgenJS     string
-	gameJS        string
-	personas      *persona.Catalog
-	personaAssets map[string]personaAsset
-	seasonStyles  map[string]template.CSS
-	static        http.Handler
-	miniapp       MiniAppDependencies
-	membership    *membershipCache
-	now           func() time.Time
+	store          *store.Store
+	texts          *texts.Texts
+	opts           Options
+	tmpl           *template.Template
+	styles         template.CSS
+	appStyles      template.CSS
+	appJS          string
+	personaJS      string
+	postgenJS      string
+	gameJS         string
+	personas       *persona.Catalog
+	personaAssets  map[string]personaAsset
+	seasonStyles   map[string]template.CSS
+	logoPreview    linkPreview
+	seasonPreviews map[string]linkPreview
+	static         http.Handler
+	miniapp        MiniAppDependencies
+	membership     *membershipCache
+	now            func() time.Time
 }
 
 // New создаёт сайт. Закрытые зависимости Mini App остаются только в памяти сервера.
@@ -100,6 +102,14 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 		}
 	}
 	seasonal, err := seasonStyles(seasons, personas, personaAssets)
+	if err != nil {
+		return nil, err
+	}
+	logoPreview, err := newLogoPreview()
+	if err != nil {
+		return nil, err
+	}
+	seasonalPreviews, err := seasonPreviews(seasons, personas)
 	if err != nil {
 		return nil, err
 	}
@@ -147,23 +157,25 @@ func New(st *store.Store, tx *texts.Texts, opts Options, miniapp MiniAppDependen
 		now = time.Now
 	}
 	return &Server{
-		store:         st,
-		texts:         tx,
-		opts:          opts,
-		tmpl:          tmpl,
-		styles:        template.CSS(css),
-		appStyles:     template.CSS(appCSS),
-		appJS:         "/static/miniapp.js?v=" + hex.EncodeToString(appJSSum[:4]),
-		personaJS:     "/static/persona.js?v=" + hex.EncodeToString(personaJSSum[:4]),
-		postgenJS:     "/static/postgen.js?v=" + hex.EncodeToString(postgenJSSum[:4]),
-		gameJS:        "/static/game.js?v=" + hex.EncodeToString(gameJSSum[:4]),
-		personas:      personas,
-		personaAssets: personaAssets,
-		seasonStyles:  seasonal,
-		static:        http.FileServer(http.FS(staticFS)),
-		miniapp:       miniapp,
-		membership:    newMembershipCache(membershipCacheTTL, now),
-		now:           now,
+		store:          st,
+		texts:          tx,
+		opts:           opts,
+		tmpl:           tmpl,
+		styles:         template.CSS(css),
+		appStyles:      template.CSS(appCSS),
+		appJS:          "/static/miniapp.js?v=" + hex.EncodeToString(appJSSum[:4]),
+		personaJS:      "/static/persona.js?v=" + hex.EncodeToString(personaJSSum[:4]),
+		postgenJS:      "/static/postgen.js?v=" + hex.EncodeToString(postgenJSSum[:4]),
+		gameJS:         "/static/game.js?v=" + hex.EncodeToString(gameJSSum[:4]),
+		personas:       personas,
+		personaAssets:  personaAssets,
+		seasonStyles:   seasonal,
+		logoPreview:    logoPreview,
+		seasonPreviews: seasonalPreviews,
+		static:         http.FileServer(http.FS(staticFS)),
+		miniapp:        miniapp,
+		membership:     newMembershipCache(membershipCacheTTL, now),
+		now:            now,
 	}, nil
 }
 
@@ -211,6 +223,8 @@ func (s *Server) Handler() http.Handler {
 	r.Get("/media/posters/{id}", s.poster)
 	r.Get("/static/personas/{slug}/{file}", s.personaFile)
 	r.Head("/static/personas/{slug}/{file}", s.personaFile)
+	r.Get(logoPreviewPath, s.logoPreviewFile)
+	r.Head(logoPreviewPath, s.logoPreviewFile)
 	r.Handle("/static/*", s.staticFiles())
 	r.Get("/robots.txt", s.robots)
 	r.Get("/sitemap.xml", s.sitemap)
@@ -244,9 +258,22 @@ func (s *Server) Handler() http.Handler {
 	return r
 }
 
-// personaFile отдаёт still.png и anims.png из каталога персон.
+// logoPreviewFile отдаёт превью ссылки с логотипом.
+func (s *Server) logoPreviewFile(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("Content-Type", "image/png")
+	_, _ = w.Write(s.logoPreview.PNG)
+}
+
+// personaFile отдаёт still.png и anims.png из каталога персон и готовое превью ссылки preview.png.
 func (s *Server) personaFile(w http.ResponseWriter, r *http.Request) {
-	data, ok := s.personas.File(chi.URLParam(r, "slug"), chi.URLParam(r, "file"))
+	slug, file := chi.URLParam(r, "slug"), chi.URLParam(r, "file")
+	data, ok := s.personas.File(slug, file)
+	if file == "preview.png" {
+		var preview linkPreview
+		preview, ok = s.seasonPreviews[slug]
+		data = preview.PNG
+	}
 	if !ok {
 		http.NotFound(w, r)
 		return

@@ -2,6 +2,7 @@ package site_test
 
 import (
 	"context"
+	"image/png"
 	"net/http"
 	"regexp"
 	"strings"
@@ -70,4 +71,29 @@ func TestSeasonalPersonaOnHomePages(t *testing.T) {
 			assert.NotContains(t, request(t, handler, http.MethodGet, path).Body.String(), "infant-jesus", path)
 		}
 	})
+}
+
+func TestHomeLinkPreviewWithoutMeeting(t *testing.T) {
+	for path, now := range map[string]time.Time{
+		"/static/personas/infant-jesus/preview.png": time.Date(2026, 12, 25, 12, 0, 0, 0, texts.Location()),
+		"/static/preview.png":                       time.Date(2027, 2, 1, 12, 0, 0, 0, texts.Location()),
+	} {
+		t.Run(path, func(t *testing.T) {
+			st, tx, handler := newSiteAt(t, now)
+			// Афиша прошедшей встречи в превью не попадает.
+			past := seedMeeting(t, st, tx, "past", now.Add(-48*time.Hour), "created", true, nil)
+			addPoster(t, st, past.ID, store.PosterRoleTelegram, "uploaded", 1080, 1350)
+			body := request(t, handler, http.MethodGet, "/").Body.String()
+			match := regexp.MustCompile(`property="og:image" content="https://misk\.club(` + regexp.QuoteMeta(path) + `\?v=[0-9a-f]{8})"`).FindStringSubmatch(body)
+			require.Len(t, match, 2)
+			rec := request(t, handler, http.MethodGet, match[1])
+			require.Equal(t, http.StatusOK, rec.Code)
+			assert.Equal(t, "image/png", rec.Header().Get("Content-Type"))
+			config, err := png.DecodeConfig(rec.Body)
+			require.NoError(t, err)
+			assert.Equal(t, []int{1200, 630}, []int{config.Width, config.Height})
+		})
+	}
+	_, _, handler := newSiteAt(t, time.Now())
+	assert.Equal(t, http.StatusNotFound, request(t, handler, http.MethodGet, "/static/personas/mission/preview.png").Code)
 }

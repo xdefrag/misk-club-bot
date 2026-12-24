@@ -684,6 +684,8 @@ func (s *Server) homeData(ctx context.Context, now time.Time, next store.Meeting
 		WaitingText:     loaded["site.waiting_link_text"],
 		ArchiveHeading:  loaded["site.archive_heading"],
 		NoTopics:        loaded["site.archive.no_topics"],
+		// Превью есть всегда: без og:image Telegram показывает старую афишу из своего кэша.
+		OGImage: s.canonical(s.logoPreview.URL),
 	}
 	recent, err := s.pastViews(ctx, now, visible, homeArchivePreview, func(v meetingView) string { return v.URL })
 	if err != nil {
@@ -696,9 +698,12 @@ func (s *Server) homeData(ctx context.Context, now time.Time, next store.Meeting
 			return homePage{}, err
 		}
 		page.Next = &view
-		page.OGImage, err = s.ogImage(ctx, next.ID)
+		poster, err := s.ogImage(ctx, next.ID)
 		if err != nil {
 			return homePage{}, err
+		}
+		if poster != "" {
+			page.OGImage = poster
 		}
 		page.JSONLD = s.eventJSONLD(view, now)
 		return page, nil
@@ -709,6 +714,7 @@ func (s *Server) homeData(ctx context.Context, now time.Time, next store.Meeting
 	}
 	if page.Seasonal != nil {
 		page.CSS += page.Seasonal.CSS
+		page.OGImage = s.canonical(page.Seasonal.Preview)
 	}
 	return page, nil
 }

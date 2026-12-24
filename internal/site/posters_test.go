@@ -109,10 +109,8 @@ func TestOGImageSelection(t *testing.T) {
 
 	checkNoOG := func() {
 		t.Helper()
-		for _, path := range []string{"/", "/archive/" + m.Slug} {
-			body := request(t, handler, http.MethodGet, path).Body.String()
-			assert.NotContains(t, body, `property="og:image"`, path)
-		}
+		assert.NotContains(t, request(t, handler, http.MethodGet, "/archive/"+m.Slug).Body.String(), `property="og:image"`)
+		assert.Contains(t, request(t, handler, http.MethodGet, "/").Body.String(), "https://misk.club/static/preview.png?v=")
 	}
 	checkOG := func(id int64) {
 		t.Helper()
